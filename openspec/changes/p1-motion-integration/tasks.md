@@ -35,7 +35,7 @@
 - [x] 2.6 重扫 `realism.rs:453` 的 `ok_step` 假绿分支，改成从 `BEAT_DT` / `DECISION_DT` 字面量推导
   - 落地（2026-11-23）：v11 还没有 `BEAT_DT` 常量，用 test-local `BEAT_INTERVAL_S=0.5`（单一锚）+ 精确 1×/2× 集合；C1 拆分常量时把该值同步到 `BEAT_DT`。定向变异（恒真）已证红
 - [x] 2.7 **基线数据前置**（M5）：确认 Metrica 2 场 + SkillCorner 20 场的授权位置/文件身份/离线可用；缺数据则停在 Phase 0（D7.4）
-  - 落地（2026-12-05）：`notes/baseline-data.md`。Metrica 2 场**已离线可用**（6 CSV 逐文件字节/sha256；转换产物 2 场 sha256 与重跑 `/tmp` 逐位相同）。SkillCorner **20/20 场完整**：实体在 `/dev/shm/pitch-skillcorner/tracking`，合计 **1,823,448,331 B**，逐场按 LFS 指针 **size+sha256** 校验；摘要 `/tmp/skillcorner-download-summary.json`（`n=20`、`failed=[]`、`bad=[]`）。⚠ tmpfs 易失：当前会话可离线复算，重启/清空后需重跑下载并重新校验。
+  - 落地（2026-12-05/06）：`notes/baseline-data.md`。Metrica 2 场**已离线可用**（6 CSV 逐文件字节/sha256；转换产物 2 场 sha256 与重跑 `/tmp` 逐位相同）。SkillCorner **20/20 场完整并已落盘**于 `.scratch/tracking-data/skillcorner/tracking`，合计 **1,823,448,331 B**，逐场按 LFS 指针 **size+sha256** 校验；摘要 `/tmp/skillcorner-download-summary.json`（`n=20`、`failed=[]`、`bad=[]`）。`.scratch` 仍 gitignored；若清理/迁移导致丢失，按同一 fetch 命令重下并重新校验。
   - 完整重基线链路验证（2026-12-05）：转换 **20/20、0 失败，161.9 s，439,437 帧 / 425.0 MB**；`benchmark-baseline.mjs` **47.6 s**，产物 106,457 B；与入库基线 2,539 叶中 **2,537 逐位相同**，仅 wasm/source 指纹因当前 worktree S0/S1 改动不同，引擎指标零差异；把两字段恢复后逐字节一致。证据 `/tmp/{skillcorner-convert-timing,baseline-v11-regen,baseline-compare}.json`、`/tmp/baseline-compare-table.txt`；**S8b 可完整重生成，数据链路无阻塞**（详见 `notes/baseline-data.md` §2.5）。
 - [ ] 2.8 **测试成本实测**（M1）：用 v11 同配置测 debug/release、p124、L1、spacing-sweep、5min/90min viewer（加载/seek/帧耗时、JSON 字节、峰值内存），替换 D7.5 的「估算」列
   - 第一刀（2026-11-23）：v11 分母已落盘 `notes/phase0-perf-smoke.md`（L1/release/realism、5min/90min viewer、JSON、RSS）；p124、spacing-sweep、C1「5×+规划」待后续

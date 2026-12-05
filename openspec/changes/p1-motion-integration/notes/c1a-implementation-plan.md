@@ -534,7 +534,8 @@ tackle 的 beat/tackle 同 t 顺序会变，相关 golden/L2 `same_t_order` 断�
 ### S2b — 分离插桩（只计数/报告，不改行为；S3a 后、S2c/S3b 前）
 
 **目标（审阅 H4 修复）**：在预测层就位前**不阻断**分离；只把现有端点分离、
-`sweep_pair_lateral`、rescue 的触发次数与超预算量记录下来，供 S5a 定预算和 20-seed 门。
+`sweep_pair_lateral`、rescue 的触发次数与超预算量记录下来，供 S5a 参考定预算；
+**20-seed 门只由 S5a 硬口径计数判定，不用 S2b 的 decision 拍计数**。
 本切片**行为零变化**，不得产生 `constraint_infeasible` 或裁剪。
 
 **改动**
@@ -546,12 +547,22 @@ tackle 的 beat/tackle 同 t 顺序会变，相关 golden/L2 `same_t_order` 断�
 - 记录 `separation_push` 候选（B 应急口径）但不启用；不得放宽 2.2m。
 - 明确 S2b 不做的事：不裁剪、不置 `constraint_infeasible`、不改 `budget=6.6m`、不改
   sweep/rescue 的几何；S5a 预测层 + 硬预算才做这些。
+- **两套口径（审阅 S2b 修订）**：
+  - **观测口径（S2b 专用）**：按 decision 拍 `dt_D=DECISION_DT`，`|Δpos| > A_MAX·dt_D`
+    （2Hz 下阈值 = 4m/拍）。`separation_over_amax_count/m` 只用于观察，不得当硬门。
+  - **硬口径（D4.4#7/D4.5 层 3）**：`|Δv| ≤ A_MAX·dt_sim`；等价分离位置上界
+    `|Δpos| ≤ A_MAX·dt_sim²`（0.1s 下 0.08m）。只有
+    `motion::apply_separation_correction`（及 S5a/S3b 的 SIM_DT 子步）能判硬门。
+  - 两者不可混用：S2b 的 5m/0.5s 是观测超限；0.2m/0.1s 是硬口径超限（0.2>0.08），
+    但在观测口径下**不超**（0.2<4）。同一 fixture 两条断言都要写。
 
 **测试**
 - `separation_instrumentation_counts`：构造端点/sweep/rescue 触发，三个计数均 >0。
-- `separation_over_budget_reported_not_enforced`：构造 `Δpos/dt>A_MAX`
-  （S2b 的 2Hz 拍用 5m/0.5s；S3b 起用 0.2m/0.1s）⇒ 报告计数/量 >0，但位置/事件流与
-  未插桩版本逐字节相同。
+- `separation_over_budget_reported_not_enforced`：分两口径断言——
+  观测口径用 5m/0.5s（5>4）⇒ `separation_over_amax_count/m` >0；
+  硬口径用 0.2m/0.1s（Δv=2>A_MAX 且 0.2>A_MAX·SIM_DT²=0.08）⇒ 在
+  `apply_separation_correction` 的预算断言中判超；同一 0.2m/0.1s fixture 在观测口径下
+  **不计数**（0.2<4），证明两口径未混用。位置/事件流与未插桩版本逐字节相同。
 - `separation_instrumentation_does_not_change_stream`：同 seed 与**前一切片 S3a**
   的事件流逐字节相同（不引 v11 golden 作判据）。
 - `full_match_same_team_spacing_ge_2m`：本切片仍按旧行为跑，报告而非硬门。
@@ -634,13 +645,19 @@ cd engine && cargo test --lib p53_
   sweep/rescue 只能在预算内作防御网且计数。
 - `dt` 由调用方传入：S5a 的既有 2Hz 路径用 `DECISION_DT`；S3b 起用 `SIM_DT`。
   S5a 同时提供未接线的 `integrate_substeps` 预算 harness，用 SIM_DT 预演 S3b。
+- **硬门口径（审阅修订）**：S5a/S3b 的硬预算只认
+  `motion::apply_separation_correction` 的 `|Δv|≤A_MAX·dt_sim`，等价
+  `|Δpos|≤A_MAX·dt_sim²`（S3b 的 `SIM_DT=0.1` ⇒ 0.08m）；**禁止**把 S2b 的
+  decision 拍 `|Δpos|>A_MAX·DECISION_DT` 计数/阈值当 20-seed 门或缩减依据。
 - 20 seed 投影触发目标 **0 次**（S5a 用 harness；S3b 用实际 scheduler 复跑）。
 - **2Hz 先跑硬预算可能较多 `constraint_infeasible`**：S5a 保留逐 seed 次数/量报告，
   **不在 S5a 判门/停止**；S3b 10Hz 实际调度才是硬预算/投影 0 的验收点。
 
 **测试**
 - `separation_budget_all_paths`（端点/sweep/rescue 三路径 ≤A_MAX·dt）。
-- `projection_budget_enforced_hard`（`Δpos/dt>A_MAX` ⇒ 缩减或 infeasible，不静默推端点）。
+- `projection_budget_enforced_hard`：只经 `motion::apply_separation_correction`
+  判 `|Δv|≤A_MAX·dt_sim`/`|Δpos|≤A_MAX·dt_sim²`；0.2m/0.1s 判超（0.2>0.08），
+  1.0m/0.1s 也应判超；不得用 S2b 的 `|Δpos|>A_MAX·DECISION_DT` 替代。
 - `projection_trigger_zero_over_20_seeds_harness`（失败即停）。
 - `separation_side_choice_deterministic`、`separation_prediction_horizon_075`。
 - `full_match_same_team_spacing_ge_2m`：S5a 的 2Hz 路径**只报告**（infeasible 可能偏多）；
@@ -679,8 +696,12 @@ cd engine && cargo test --lib p53_
 - `beat_dt_matches_next_segment`：每条 beat `t+dt` == 下一条 beat/切段事件的 t。
 - `open_play_mover_continuity`：任意球员 `from(N+1)==to(N)`（EPS 1e-9；浮点用序列化前后允许 1e-4）。
 - `substep_budget_never_exceeds_amax`：S5a 已启用硬预算；S3b 在**实际 10Hz scheduler**
-  上逐子步断言 `|Δv_total|≤A_MAX·SIM_DT`，并复核 `constraint_infeasible` 计数/量。
-  不得留无预算路径，也不得把 S5a 的 harness 结果当 S3b 的实际调度证据。
+  上逐子步断言 `|Δv_total|≤A_MAX·SIM_DT`（等价 `|Δpos|≤A_MAX·SIM_DT²`），并复核
+  `constraint_infeasible` 计数/量。**0.2m/0.1s fixture 两口径都断言**：
+  观测口径（S2b `|Δpos|>A_MAX·DECISION_DT`=4m）判**不超**；硬口径
+  `apply_separation_correction` 判**超**（0.2>0.08）。另加 5m/0.5s 观测/硬均超的
+  对照（观测 5>4、硬 Δv=10>A_MAX）。不得留无预算路径，也不得把 S5a 的 harness
+  结果当 S3b 实际调度证据。
 - `arrival_no_dead_zone_stall`：目标在 1.5m 外时仍减速到点，不整拍冻结。
 - `no_dead_zone_freeze_in_any_state`：开放/门将/重开走位/松球/死球五类状态均无
   `d<2m` 整拍冻结（可用 `st.pos` 连续两拍不变 + 目标 >1m 构造）。
@@ -1546,7 +1567,8 @@ saved shot 段内采样（`save_t` 在段中不闪回门线）。
        engine/src/motion.rs、engine/tests 的分离计数测试。
 验收：cd engine && cargo test --lib separation_instrumentation；
        cd engine && cargo test --lib stream_fingerprint_equals_s3a
-证据：三类计数 >0；构造 5m/0.5s 超预算 ⇒ 只报告；与 S3a 同 seed 流逐字节相同。
+证据：三类计数 >0；观测口径 5m/0.5s（5>4）计数>0；硬口径 0.2m/0.1s（0.2>0.08）
+       只作插桩测试、不阻断；同一 0.2/0.1 在观测口径下不计数；与 S3a 流逐字节相同。
 禁止：裁剪/置 infeasible/改 6.6m/改 sweep/rescue 几何；把本切片当硬预算；
        调大 A_MAX/降低 2.2m。
 回滚：S3a 绿点；硬预算/不可行在 S5a。
@@ -1580,8 +1602,10 @@ saved shot 段内采样（`save_t` 在段中不闪回门线）。
 允许改：engine/src/lib.rs（separate_same_team_m_metric/sweep/rescue/commit 调用）、
        engine/src/motion.rs、engine/tests 的 p53/分离断言。
 验收：cd engine && cargo test --lib separation_；cargo test --lib projection_
-证据：三路径逐子步 ≤A_MAX·dt；超限不推端点；投影触发=0；S3b 可继承预算；
-       2Hz 的 infeasible 逐 seed 只报告，不在 S5a 判门（硬门在 S3b 10Hz）。
+证据：三路径经 `motion::apply_separation_correction` 判 |Δv|≤A_MAX·dt（等价
+       |Δpos|≤A_MAX·SIM_DT²）；0.2/0.1 硬超（0.2>0.08）；不得用 S2b 决策拍
+       |Δpos|>A_MAX·DECISION_DT 计数当 20-seed 门；投影触发=0；S3b 可继承预算；
+       2Hz infeasible 逐 seed 只报告，不在 S5a 判门。
 禁止：保留 6.6m/无预算推移；S2b 本切片前阻断；放宽 A_MAX/A0/a_lat/2.2m；
        B 分支未预注册即启用。
 回滚：S2c 绿点；S3b 不得在 S5a 未绿时开始。
@@ -1855,3 +1879,4 @@ saved shot 段内采样（`save_t` 在段中不闪回门线）。
 | owner：SkillCorner | §5.5、S8b、§7.4 | 已决完整下载 20 场 tracking + 转换 + 全量重生成；不 engine-only/不手改 JSON |
 | owner：L1 | §0.2、§5.6、S8b、§7.5 | 已决 gate 401–600、留出 201–320；留出不参与调参 |
 | owner：viewer | §0.1、§5.3、§7.3 | 已决 viewer 最小兼容是 C1a 前置（S8a），先于 S9a/S8b |
+| S2b 审阅：两套预算口径 | §S2b、§S5a、S3b、S2b/S5a/S3b brief | 观测口径 = decision 拍 `|Δpos|>A_MAX·DECISION_DT`，只报告；硬口径 = `motion::apply_separation_correction` 的 `|Δv|≤A_MAX·dt_sim`/`|Δpos|≤A_MAX·dt_sim²`（0.1s=0.08m）；S5a/S3b 硬门只认后者，禁止拿 S2b 计数当 20-seed 门；0.2m/0.1s 两口径都断言（观测不超、硬超），5m/0.5s 为观测超限对照 |

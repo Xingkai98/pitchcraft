@@ -10,15 +10,16 @@
 | 数据集 | 授权/来源 | 文件身份 | 本地离线状态 | 能否离线复算 |
 |---|---|---|---|---|
 | Metrica sample-data（2 场用） | 仓库公开；README 未声明正式许可，要求注明来源、负责任使用（开发/研究） | 6 个 CSV + README + events PDF，逐文件 sha256 见 §1.2 | **已离线可用**（原始 CSV + 转换产物都在） | **能**；2026-12-05 重跑转换到 `/tmp`，两场产物 sha256 与原产物逐位相同 |
-| SkillCorner opendata（20 场） | 仓库根 `LICENSE` = MIT；README 要求注明 SkillCorner | 20 个 `*_match.json`（普通文件）+ 20 个 `*_tracking_extrapolated.jsonl`（Git LFS 指针）见 §2.3 | **20/20 场完整**：实体在 `/dev/shm/pitch-skillcorner/tracking`（**1,823,448,331 B**，1.7 GiB）；逐场按 LFS 指针 **size+sha256 逐字节校验**，摘要 `/tmp/skillcorner-download-summary.json`（`n=20`、`failed=[]`、`bad=[]`）。⚠ tmpfs 易失：**当前会话可离线复算；重启/清空后需重跑下载** | **能**（当前会话；tmpfs 内；完整重基线链路已验证，见 §2.5） |
+| SkillCorner opendata（20 场） | 仓库根 `LICENSE` = MIT；README 要求注明 SkillCorner | 20 个 `*_match.json`（普通文件）+ 20 个 `*_tracking_extrapolated.jsonl`（Git LFS 指针）见 §2.3 | **20/20 场完整，已离线落盘**于 `.scratch/tracking-data/skillcorner/tracking`（**1,823,448,331 B**，1.7 GiB）；逐场按 LFS 指针 **size+sha256 逐字节校验**，摘要 `/tmp/skillcorner-download-summary.json`（`n=20`、`failed=[]`、`bad=[]`）。`.scratch` 仍 gitignored；重启后若丢失，可按同一 fetch 命令重下并重新校验 | **能**（已落盘；完整重基线链路已验证，见 §2.5） |
 | 已入库基线 `viewer/data/benchmark-baseline.json` | P37 生成，含 Metrica + SkillCorner 两侧读数 | 106,457 B，sha256 `5208eea3…`；`engineFingerprint` 见 §3 | 文件在；但 SkillCorner 帧序列不在本地 | **不能重生成**；SkillCorner 在 `tools/benchmark-baseline.mjs` 的 `DATASETS` 里是 `primary: true`，缺帧序列会直接 `throw new Error(MISSING_REAL_HINT)`（**硬阻断**，不是警告跳过） |
 
-> **D7.4 判定（2026-12-05 更新）**：Metrica 2 场与 SkillCorner 20 场均满足**当前会话**
-> 的离线复算（SkillCorner 实体在 tmpfs `/dev/shm`，按 LFS size+sha256 逐场校验）。
-> **完整重基线链路已验证**（§2.5）：20/20 转换成功、`benchmark-baseline.mjs` 重生成
-> 与入库文件 2,537/2,539 叶子逐位相同（仅 2 个引擎指纹因 worktree 改动不同）。
-> **tmpfs 易失**：重启/清空后需重跑下载并重新校验，之后才能再次离线复算。
-> 数据前置本身不再阻断 `benchmark-baseline.json` 的重生成；重生成动作不在本任务范围。
+> **D7.4 判定（2026-12-06 更新）**：Metrica 2 场与 SkillCorner 20 场均满足**离线复算**
+> （SkillCorner 实体已落盘 `.scratch/tracking-data/skillcorner/tracking`，按 LFS
+> size+sha256 逐场校验）。**完整重基线链路已验证**（§2.5）：20/20 转换成功、
+> `benchmark-baseline.mjs` 重生成与入库文件 2,537/2,539 叶子逐位相同（仅 2 个引擎指纹
+> 因 worktree 改动不同）。`.scratch` 仍 gitignored；若清理/迁移导致实体丢失，可按同一
+> fetch 命令重下并重新校验。数据前置本身不再阻断 `benchmark-baseline.json` 的重生成；
+> 重生成动作不在本任务范围。
 
 ## 1. Metrica Sports sample-data（2 场）
 
@@ -141,22 +142,23 @@ node tools/convert-tracking-to-frames.mjs \
 
 - 现盘：`data/matches/<id>/` 下有 `*_match.json`、`*_dynamic_events.csv`、
   `*_phases_of_play.csv`，以及 **3 行 LFS 指针** `*_tracking_extrapolated.jsonl`。
-- **下载状态（2026-12-05，已完成）**：20 场 tracking 实体在
-  `/dev/shm/pitch-skillcorner/tracking`（`.scratch/.../skillcorner/tracking` 是指向它的
-  symlink）。实际文件 **20/20**、合计 **1,823,448,331 B**（与 §2.3 的 LFS size 总和一致），
+- **下载状态（2026-12-06，已完成并落盘）**：20 场 tracking 实体在
+  `.scratch/tracking-data/skillcorner/tracking`（真实目录；`.scratch` 仍 gitignored）。
+  实际文件 **20/20**、合计 **1,823,448,331 B**（与 §2.3 的 LFS size 总和一致），
   0 个 `.part`。**本任务未重复下载**。
 - **校验方式**：逐场按 LFS 指针的精确 `size` 与 `sha256`（`oid`）验证实体；
   摘要文件 `/tmp/skillcorner-download-summary.json`：`n=20`、`failed=[]`、`bad=[]`。
-- **当前会话可离线复算**：`node tools/convert-skillcorner-to-frames.mjs` 可把 20 场转成
-  viewer 帧序列；`tools/benchmark-baseline.mjs` 的 SkillCorner 侧（`primary: true`）也可
-  重生成。转换器 sha256：`92c1aae0f999f7cc5611580a98841123f410b5c34ba09a4846d2a5e218dc8a14`。
+- **已离线可复算**：`node tools/convert-skillcorner-to-frames.mjs` 可把 20 场转成 viewer
+  帧序列；`tools/benchmark-baseline.mjs` 的 SkillCorner 侧（`primary: true`）也可重生成。
+  转换器 sha256：`92c1aae0f999f7cc5611580a98841123f410b5c34ba09a4846d2a5e218dc8a14`。
   （本任务只更新数据前置，**未重跑转换/未重生成 baseline**。）
-- **tmpfs 易失性 caveat**：`/dev/shm` 是内存盘；当前会话可用，**重启/清空后实体消失**，
-  需按同一 LFS size+sha256 流程重跑下载并重新校验，才能再次离线复算。未做持久化副本
-  （磁盘余量不足）。
+- **持久性 caveat**：实体已落盘于 `.scratch`（gitignored，不随仓库分发）；若清理/迁移/
+  换机导致丢失，**按同一 fetch 命令重下**（`node tools/fetch-tracking-data.mjs
+  --dataset skillcorner-opendata`）并重新按 LFS size+sha256 校验。重建帧序列需另跑
+  §2.5 的转换命令。
 - 历史记录：下载前 `node tools/fetch-tracking-data.mjs --check` 报 0/0 场完整；
   `node tools/benchmark-baseline.mjs --out /tmp/...` 因缺 SkillCorner 帧序列 **exit 1**。
-  该阻断在本次下载+校验后解除（当前会话）。
+  该阻断在下载+校验后解除（当前已落盘）。
 
 ### 2.5 完整重基线链路验证（2026-12-05）
 
@@ -169,8 +171,10 @@ node tools/convert-tracking-to-frames.mjs \
 
 - `node tools/convert-skillcorner-to-frames.mjs` 逐场：**20/20 成功、0 失败**；
   **161.9 s（161,854 ms）**；**439,437 帧**、**425.0 MB**（424,995,170 B）。
-- 输出 `/dev/shm/pitch-skillcorner/frames/skillcorner-<id>.json`；`viewer/data/` 下
-  20 个 `skillcorner-<id>.json` 符号链接均可解析到这些文件（tmpfs 易失，同 §2.4）。
+- 输出（2026-12-05 验证时）`/dev/shm/pitch-skillcorner/frames/skillcorner-<id>.json`；
+  `viewer/data/` 下 20 个 `skillcorner-<id>.json` 符号链接当时均可解析。
+  ⚠ 会话重启后 `/dev/shm` 帧序列已丢失，当前这些符号链接悬空；tracking 实体已落盘
+  `.scratch`，重跑上面的转换命令即可重建 frames（本任务未重跑）。
 
 **基线重生成与对比**
 
@@ -200,16 +204,17 @@ node tools/convert-tracking-to-frames.mjs \
 | `engineFingerprint.wasmSha256` | `f6a9f9ec7a5effaa3b3df6d68e380263f308e7c86e54ad09ea5febb9760ec92f` |
 | 转换器指纹 | `convert-tracking-to-frames.mjs` / `convert-skillcorner-to-frames.mjs` 与当前文件 sha256 一致（见 §1.3/§2.4） |
 
-当前会话 SkillCorner 实体完整（tmpfs `/dev/shm`，20/20、size+sha256 校验）：**可以**用
-Metrica 2 场跑 `ratchet`/`like-football`，也**可以**完整重生成带 SkillCorner 20 场的
-`benchmark-baseline.json`（本任务未重生成）。D7.3/D7.4 要求 C1 行为变更后重生成该基线——
-数据前置当前满足；但 tmpfs 重启/清空后需重跑下载并重新校验。
+SkillCorner 实体已离线落盘 `.scratch/tracking-data/skillcorner/tracking`（20/20、
+size+sha256 校验）：**可以**用 Metrica 2 场跑 `ratchet`/`like-football`，也**可以**完整
+重生成带 SkillCorner 20 场的 `benchmark-baseline.json`（本任务未重生成）。D7.3/D7.4
+要求 C1 行为变更后重生成该基线——数据前置当前满足；若 `.scratch` 被清理/迁移，按同一
+fetch 命令重下并重新校验。
 
 ## 4. 未决风险
 
-1. **SkillCorner 实体在 tmpfs（易失，非缺失）**：1,823,448,331 B / 20 场已下载并按
-   size+sha256 校验；当前会话可离线复算。**重启/清空 `/dev/shm` 后实体消失**，需重跑
-   下载+校验；未做持久化副本（磁盘余量不足）。
+1. **SkillCorner 实体已落盘（gitignored）**：1,823,448,331 B / 20 场已下载并按
+   size+sha256 校验，位于 `.scratch/tracking-data/skillcorner/tracking`。若清理/迁移/
+   换机导致丢失，按同一 fetch 命令重下并重新校验；帧序列需重跑转换。
 2. **SkillCorner 上游分支是 `master` 且无 commit pin**：tarball 解包无 `.git`；未来若重新
    拉取，须用 §2.3 的 match.json sha256 / LFS oid+size 核对，防止上游漂移。
 3. **Metrica 无正式许可证**：只有 README 的注明来源/负责任使用要求；仓库内不复制原始 CSV，
