@@ -37,6 +37,7 @@ pub const SCHEMA_TAG: &str = "p17a-behavior-chain-baseline/1";
 /// 守卫 `engine_source_fingerprint_covers_all_simulation_sources` 会核对本清单与源码一一对应。
 pub const ENGINE_SOURCES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("../../src/lib.rs")),
+    ("motion.rs", include_str!("../../src/motion.rs")),
     ("observation.rs", include_str!("../../src/observation.rs")),
     ("rng.rs", include_str!("../../src/rng.rs")),
 ];
@@ -240,7 +241,7 @@ pub fn build_provenance(
         // "口径快照"会让 reviewer 用错误的常量核对判据。此处改为列 P28/P31 的行动机会 deadline 族，
         // 它们才是持球-出球节奏的真实驱动（见 `anomalies.rs` A1 注释）。
         caliber: vec![
-            ("tick_seconds", fm_engine::TICK_SECONDS),
+            ("tick_seconds", fm_engine::DECISION_DT),
             ("loose_max_ticks", fm_engine::LOOSE_MAX_TICKS as f64),
             ("transition_ticks", fm_engine::TRANSITION_TICKS as f64),
             ("intercept_d_tight_m", fm_engine::INTERCEPT_D_TIGHT_M),

@@ -365,10 +365,10 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
     let dm = observe(2);
     // ① 条数 == tick 数。tick = 主循环 `while t < dur`，t 取 1.0, 2.0, ..., dur-TICK。
     //    与 beat 数**不等**（实测 seed 1：5399 tick / 5365 beat）——本断言正是要抓这一点。
-    // 主循环逐字：`let mut t = TICK_SECONDS; while t < dur { tick(..); t += TICK_SECONDS; }`
+    // 主循环逐字：`let mut t = DECISION_DT; while t < dur { tick(..); t += DECISION_DT; }`
     // ⇒ 迭代的 t = TICK, 2·TICK, …, < dur。**t=0 不在其中**（首个 tick 从 TICK 起）。
     // 故条数 = ⌈dur/TICK⌉ − 1；dur=5400、TICK=1 时为 **5399**（实测一致）。
-    let expected_ticks = (DUR / fm_engine::TICK_SECONDS).ceil() as usize - 1;
+    let expected_ticks = (DUR / fm_engine::DECISION_DT).ceil() as usize - 1;
     assert_eq!(
         dm.state_snapshots.len(),
         expected_ticks,
@@ -403,7 +403,7 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
             w[1].t.value
         );
     }
-    assert_eq!(dm.state_snapshots[0].t.value, fm_engine::TICK_SECONDS);
+    assert_eq!(dm.state_snapshots[0].t.value, fm_engine::DECISION_DT);
     assert_eq!(
         dm.state_snapshots[0].t.basis,
         TimeBasis::StateCommit,

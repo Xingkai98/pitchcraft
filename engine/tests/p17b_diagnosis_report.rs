@@ -1532,7 +1532,7 @@ fn loose_census_reproduces_the_design_caliber_and_differs_from_the_card_caliber(
     // （R6 复核：wasm 事件流里 `Beat` 与 `t` 一一对应——seed 1/7 的 `max beat per t = 1`，
     // 无同刻多条；见 RECORD 研究门重扫节的验证记录）。design §4.4.1 的 **3.02** 是在
     // **1 Hz**（1 beat = 1 s）下量的。R6 把 tick 改成 0.5 s，同一物理段长变成 **6.43 beat**；
-    // 换算回秒 = 6.43 × TICK_SECONDS = **3.215 s**，与 design 的 3.02 s 同量级（+6.5%）。
+    // 换算回秒 = 6.43 × DECISION_DT = **3.215 s**，与 design 的 3.02 s 同量级（+6.5%）。
     // 故这里按**秒**判，不再按 beat——判据（同量级、同口径）未变，变的是单位换算
     // （不是放宽：带宽仍是 2.8–3.3 s 的 ±10%）。
     //
@@ -1540,11 +1540,11 @@ fn loose_census_reproduces_the_design_caliber_and_differs_from_the_card_caliber(
     // （0.14%）——任何轻微的事件密度改动都会红。这是有意的记录门（它守「普查口径没漂」），
     // 但改引擎密度时**先看这里**，不要把它当噪声忽略。
     let mean = beats as f64 / runs as f64;
-    let mean_s = mean * fm_engine::TICK_SECONDS;
+    let mean_s = mean * fm_engine::DECISION_DT;
     assert!(
         (2.8..=3.3).contains(&mean_s),
         "普查均长 {mean_s:.2} s（{mean:.2} beat × {:.1} s）偏离 design §4.4.1 的 3.02 s 太多",
-        fm_engine::TICK_SECONDS
+        fm_engine::DECISION_DT
     );
     // **任一 mover** 口径应与 design 的 57.2% 同量级（这才是设计那个数的口径）。
     let both_p = *presence.get("both").unwrap_or(&0) as f64 / runs as f64;

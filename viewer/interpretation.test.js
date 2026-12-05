@@ -134,8 +134,8 @@ test('tackle success: 持球→逼近→捅开→防守者拿球', () => {
   assert.ok(Math.abs(tacklerEnd.y - ballEnd.y) < 1e-6);
 });
 
-test('tackle 高亮终点 = t + tickSeconds（与引擎 t_end = t + TICK_SECONDS 同步）', () => {
-  // 引擎 `emit_tackle_highlight_impl` 的 t_end = t + TICK_SECONDS；viewer 不得写死 1 s。
+test('tackle 高亮终点 = t + tickSeconds（与引擎 t_end = t + DECISION_DT 同步）', () => {
+  // 引擎 `emit_tackle_highlight_impl` 的 t_end = t + DECISION_DT；viewer 不得写死 1 s。
   // v2 事件（带 carrier）走 [t0, t0+tick] 分支；v1 旧格式仍用捡球演绎（不在当前事件流里）。
   const e = { t: 27, type: 'tackle', subject: 10, x: 0.55, y: 0.5, carrier: 16, x2: 0.45, y2: 0.55,
     result: 'success', carrier_from_x: 0.55, carrier_from_y: 0.5, loose_x: 0.43, loose_y: 0.51,
@@ -160,12 +160,13 @@ test('buildTimeline: tackle 高亮在 t+tick 结束，下一拍参与者不被�
   assert.ok(beatMovers.length > 0, `t+tick 的 beat 不应被 tackle 高亮排除（TICK=${TICK}）`);
 });
 
-test('viewer tickSeconds 与引擎 TICK_SECONDS 同步（防手工漂移）', () => {
+test('viewer tickSeconds 与引擎 DECISION_DT 同步（防手工漂移）', () => {
   // 两处是手工同步（引擎常量 ↔ viewer config）；没有任何测试守的话，一边改错仍全绿。
-  const src = readFileSync(new URL('../engine/src/lib.rs', import.meta.url), 'utf8');
-  const m = src.match(/pub const TICK_SECONDS: f64 = ([0-9.]+);/);
-  assert.ok(m, 'engine/src/lib.rs 应声明 pub const TICK_SECONDS');
-  assert.equal(Number(m[1]), TICK, `引擎 TICK_SECONDS=${m[1]} ≠ viewer config tickSeconds=${TICK}`);
+  // C1a S1 起常量唯一来源是 motion.rs（lib.rs 只 re-export）。
+  const src = readFileSync(new URL('../engine/src/motion.rs', import.meta.url), 'utf8');
+  const m = src.match(/pub const DECISION_DT: f64 = ([0-9.]+);/);
+  assert.ok(m, 'engine/src/motion.rs 应声明 pub const DECISION_DT');
+  assert.equal(Number(m[1]), TICK, `引擎 DECISION_DT=${m[1]} ≠ viewer config tickSeconds=${TICK}`);
 });
 
 test('tackle fail: 原持球人拿回球，防守者停在接触点', () => {

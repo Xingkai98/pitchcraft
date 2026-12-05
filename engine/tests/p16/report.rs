@@ -21,6 +21,7 @@ use fm_engine::MODEL_VERSION;
 /// 本 change 改了 `lib.rs` 与 `observation.rs`，故 P17A 己落盘产物须重生成才与源码同源。
 pub const ENGINE_SOURCES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("../../src/lib.rs")),
+    ("motion.rs", include_str!("../../src/motion.rs")),
     ("observation.rs", include_str!("../../src/observation.rs")),
     ("rng.rs", include_str!("../../src/rng.rs")),
 ];
@@ -169,7 +170,7 @@ pub fn build_provenance(mode: &str, seed_first: u64, seed_last: u64, duration: f
         seed_last,
         config_duration_seconds: duration,
         caliber: vec![
-            ("tick_seconds", fm_engine::TICK_SECONDS),
+            ("tick_seconds", fm_engine::DECISION_DT),
             ("window_seconds", crate::features::WINDOW_SECONDS),
             ("support_max_dist_m", crate::features::SUPPORT_MAX_DIST_M),
             (

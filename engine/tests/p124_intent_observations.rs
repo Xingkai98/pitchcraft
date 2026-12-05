@@ -2118,7 +2118,7 @@ fn p124_fingerprint_covers_its_own_sources() {
     }
     // 引擎侧与 P16 同清单（改 `engine/src/*` 会同时反映在两处）。
     let eng: Vec<&str> = crate::report::ENGINE_SOURCES.iter().map(|(n, _)| *n).collect();
-    assert_eq!(eng, vec!["lib.rs", "observation.rs", "rng.rs"]);
+    assert_eq!(eng, vec!["lib.rs", "motion.rs", "observation.rs", "rng.rs"]);
     let _ = p;
 }
 
@@ -2265,10 +2265,10 @@ fn window_features_are_mechanically_tied_to_shots() {
                 .collect();
             *hist.entry(ticks.len()).or_insert(0) += 1;
             total += 1;
-            // 「全部窗口拍都是射门前一拍」——**一拍**的时长由 `TICK_SECONDS` 决定
+            // 「全部窗口拍都是射门前一拍」——**一拍**的时长由 `DECISION_DT` 决定
             // （R6 起 2 Hz，`t + 500ms` 才是下一拍；旧写法写死 `t + 1000` 是 1 Hz 口径，
             // 在 2 Hz 下比例归零——不是机制松了，是尺子没换）。
-            let tick_ms = (fm_engine::TICK_SECONDS * 1000.0).round() as i64;
+            let tick_ms = (fm_engine::DECISION_DT * 1000.0).round() as i64;
             if !ticks.is_empty() && ticks.iter().all(|t| shot_ts.contains(&(*t + tick_ms))) {
                 pre_shot += 1;
             }

@@ -589,8 +589,13 @@ async function freezeAction(argv) {
   }
 
   const srcText = readFileSync(join(ROOT, 'engine/src/lib.rs'), 'utf8');
+  // C1a S1 起 `DECISION_DT` 的唯一来源是 `motion.rs`（lib.rs 只 re-export）。
+  const motionText = readFileSync(join(ROOT, 'engine/src/motion.rs'), 'utf8');
   const modelVersion = Number((srcText.match(/pub const MODEL_VERSION: u32 = (\d+);/) || [])[1]);
-  const tickSeconds = Number((srcText.match(/pub const TICK_SECONDS: f64 = ([0-9.]+);/) || [])[1]);
+  const tickSeconds = Number((motionText.match(/pub const DECISION_DT: f64 = ([0-9.]+);/) || [])[1]);
+  if (!Number.isFinite(tickSeconds)) {
+    throw new Error('engine/src/motion.rs 应声明 pub const DECISION_DT: f64');
+  }
 
   const stimulus = {
     version: 'p155-stimulus-v1',
@@ -642,7 +647,7 @@ function stimulusMarkdown(s) {
     '# 冻结刺激集（Change 0 / A）',
     '',
     `- 协议：\`${s.version}\`，冻结于 ${s.frozenAt}`,
-    `- 引擎：wasm sha256 \`${s.engine.wasmSha256}\`；MODEL_VERSION=${s.engine.modelVersion}；TICK_SECONDS=${s.engine.tickSeconds}`,
+    `- 引擎：wasm sha256 \`${s.engine.wasmSha256}\`；MODEL_VERSION=${s.engine.modelVersion}；DECISION_DT=${s.engine.tickSeconds}`,
     `- 构建：\`${s.engine.buildCommand}\`（从本 worktree 源码现构建；不拷旧实验产物）`,
     `- viewer：config.interpretation.tickSeconds=${s.viewer.tickSeconds}；源码哈希见 stimulus.json \`viewer.sourceHashes\``,
     '',

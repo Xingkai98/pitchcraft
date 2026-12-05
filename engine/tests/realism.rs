@@ -16,7 +16,7 @@
 //! 风格对齐 lib.rs tests 内的 helper。
 
 use fm_engine::{
-    simulate, MatchConfig, TICK_SECONDS, CARRIER_SPEED_MS, PITCH_LENGTH_M, PITCH_WIDTH_M,
+    simulate, MatchConfig, DECISION_DT, CARRIER_SPEED_MS, PITCH_LENGTH_M, PITCH_WIDTH_M,
     TACKLE_DISTANCE_THRESHOLD_METERS, MODEL_VERSION,
 };
 
@@ -30,10 +30,10 @@ const PENALTY_AREA_HALF_W_M: f64 = 20.16;
 
 /// **协议 beat 名义间隔（秒）**——本条 L2 门断言的唯一锚。
 ///
-/// 为什么不直接写 `TICK_SECONDS`（P1 2.6 / #170 D7.2）：`TICK_SECONDS` 在 C1 里会被
-/// 拆成 `SIM_DT=0.1` / `DECISION_DT=0.5` / `BEAT_DT=0.2` 三重语义。若本门继续挂
-/// `TICK_SECONDS` 并带 `±0.001` 容差，把引擎常量改成 `0.1` 后 `{0.1, 0.2}` 会让
-/// **10Hz/5Hz 流也判合法**（旧写法 `(dt−TICK)||(dt−2×TICK)` 的假绿分支）。
+/// 为什么不直接写 `DECISION_DT`（P1 2.6 / #170 D7.2）：C1 已把旧常量（现 `DECISION_DT`）
+/// 拆成 `SIM_DT=0.1` / `DECISION_DT=0.5` / `BEAT_DT=0.2` 三重语义。若本门挂 `DECISION_DT`
+/// （或 `BEAT_DT`）并带 `±0.001` 容差，S3b 把 beat cadence 切到 0.2 后 `{0.2, 0.1}`
+/// 会让 **10Hz/5Hz 流也判合法**（旧写法 `(dt−TICK)||(dt−2×TICK)` 的假绿分支）。
 /// 这里把「v11 的 2Hz beat 间隔」**独立钉死**，合法集合只由它派生：
 /// `{BEAT_INTERVAL_S, 2×BEAT_INTERVAL_S}`（2× 只用于重开准备拍的已知跳段，见调用点）。
 /// 容差只吸收浮点/序列化误差，**不得**宽到能吸收相邻网格倍数——`0.5` 与 `1.0` 之间
@@ -125,9 +125,9 @@ const TACKLE_FAR_EPS_M: f64 = 0.05;
 /// 合计 0.06m；本树的拍长换成 0.5 s 后同法重推）。
 const PASS_FLIGHT_QUANT_EPS_M: f64 = 0.04;
 
-/// 本引擎的传球飞行填拍时长（秒）：`0.95 × TICK_SECONDS`（见 `lib.rs::tick_filling_flight`）。
+/// 本引擎的传球飞行填拍时长（秒）：`0.95 × DECISION_DT`（见 `lib.rs::tick_filling_flight`）。
 /// 测试侧显式写死，并由 `l2_pass_fill_constant_matches_engine_tick` 与**引擎导出的**
-/// `TICK_SECONDS` 断言同步——拍频改动时该测试会红，不会静默漂移。
+/// `DECISION_DT` 断言同步——拍频改动时该测试会红，不会静默漂移。
 const PASS_FILL_FLIGHT_S: f64 = 0.95 * 0.5;
 
 /// 填拍门检查的最小序列化距离（米）。低于 0.52m 跳过：坐标量化（±0.0126m）使「内部距离
@@ -784,6 +784,16 @@ fn l1_stats() -> &'static Vec<MatchStats> {
     STATS.get_or_init(|| run_many(SEEDS_L1))
 }
 
+/// P1 Phase 0 / 2.9：逐 seed 指标输出（**只打印，不参与断言/RNG/模拟参数**）。
+/// 行格式固定，便于外层脚本解析：
+/// `L1_SEED_METRIC seed=<u64> metric=<name> value=<f64 9dp>`
+fn print_l1_seed_metric(seed: u64, metric: &str, value: f64) {
+    println!(
+        "L1_SEED_METRIC seed={} metric={} value={:.9}",
+        seed, metric, value
+    );
+}
+
 /// chi-square 拟合优度（3 桶，df=2）。返回统计量。
 /// 阈值用 13.82（α=0.001）：单测试、联合检验三桶，能容忍 n≈124 的采样坏样本，
 /// 同时捕获分布翻转等大偏差（30/40/30 在 n=124 下 chi-sq≈43）。
@@ -813,6 +823,33 @@ fn chi_sq_gof(observed: &[usize; 3], expected_p: &[f64; 3]) -> f64 {
 fn l1_shot_result_distributions() {
     let stats = l1_stats();
     let n = SEEDS_L1 as f64;
+
+    // 2.9 逐 seed 输出（只打印；断言/模拟不变）。
+    for (i, s) in stats.iter().enumerate() {
+        let seed = SEEDS_L1_START + i as u64;
+        if s.n_box > 0 {
+            let d = s.n_box as f64;
+            print_l1_seed_metric(seed, "box_goal_r", s.n_box_goal as f64 / d);
+            print_l1_seed_metric(seed, "box_saved_r", s.n_box_saved as f64 / d);
+            print_l1_seed_metric(seed, "box_off_r", s.n_box_off as f64 / d);
+        }
+        if s.n_arc > 0 {
+            let d = s.n_arc as f64;
+            print_l1_seed_metric(seed, "arc_goal_r", s.n_arc_goal as f64 / d);
+            print_l1_seed_metric(seed, "arc_saved_r", s.n_arc_saved as f64 / d);
+            print_l1_seed_metric(seed, "arc_off_r", s.n_arc_off as f64 / d);
+        }
+        if s.n_far > 0 {
+            let d = s.n_far as f64;
+            print_l1_seed_metric(seed, "far_goal_r", s.n_far_goal as f64 / d);
+            print_l1_seed_metric(seed, "far_saved_r", s.n_far_saved as f64 / d);
+            print_l1_seed_metric(seed, "far_off_r", s.n_far_off as f64 / d);
+        }
+        let regular = s.n_box + s.n_arc + s.n_far;
+        if regular > 0 {
+            print_l1_seed_metric(seed, "box_shot_share", s.n_box as f64 / regular as f64);
+        }
+    }
 
     // P9 三桶分布（普通射门按起脚距离）：box/arc/far
     let (b, bg, bsv, bof) = (
@@ -1164,6 +1201,13 @@ fn l1_pass_completion_rate() {
 fn l1_home_away_goal_asymmetry() {
     let stats = ha_stats();
     let n = SEEDS_HA as f64;
+
+    // 2.9 逐 seed 输出（只打印；断言/模拟不变）。
+    for (i, s) in stats.iter().enumerate() {
+        let seed = SEEDS_HA_START + i as u64;
+        print_l1_seed_metric(seed, "home_goals_per_match", s.n_goal_home as f64);
+        print_l1_seed_metric(seed, "away_goals_per_match", s.n_goal_away as f64);
+    }
     let gh: usize = stats.iter().map(|s| s.n_goal_home).sum();
     let ga: usize = stats.iter().map(|s| s.n_goal_away).sum();
     let gh_pm = gh as f64 / n;
@@ -1289,6 +1333,28 @@ fn l1_fouls_and_cards() {
 #[ignore]
 fn l3_shot_ratios() {
     let stats = l1_stats();
+
+    // 2.9 逐 seed 输出（只打印；断言/模拟不变）。
+    for (i, s) in stats.iter().enumerate() {
+        let seed = SEEDS_L1_START + i as u64;
+        let shots = s.n_shot_goal
+            + s.n_shot_saved
+            + s.n_shot_off
+            + s.n_header_goal
+            + s.n_header_saved
+            + s.n_header_off;
+        if shots > 0 {
+            let goals = s.n_shot_goal + s.n_header_goal;
+            let saved = s.n_shot_saved + s.n_header_saved;
+            print_l1_seed_metric(
+                seed,
+                "shots_on_target_ratio",
+                (goals + saved) as f64 / shots as f64,
+            );
+            print_l1_seed_metric(seed, "conversion_ratio", goals as f64 / shots as f64);
+        }
+    }
+
     let regular: usize = stats.iter().map(|s| s.n_shot_goal + s.n_shot_saved + s.n_shot_off).sum();
     let header: usize = stats.iter().map(|s| s.n_header_goal + s.n_header_saved + s.n_header_off).sum();
     let shots = regular + header;
@@ -1381,10 +1447,10 @@ fn p13_side_effect_snapshot() {
 fn l2_pass_fill_constant_matches_engine_tick() {
     assert_eq!(
         PASS_FILL_FLIGHT_S,
-        0.95 * TICK_SECONDS,
-        "测试侧的填拍时长 {PASS_FILL_FLIGHT_S}s 与引擎 0.95×TICK_SECONDS={}s 不同步——\
+        0.95 * DECISION_DT,
+        "测试侧的填拍时长 {PASS_FILL_FLIGHT_S}s 与引擎 0.95×DECISION_DT={}s 不同步——\
          改拍频时必须同步重推 L2 填拍门的填充时长与容差",
-        0.95 * TICK_SECONDS
+        0.95 * DECISION_DT
     );
     // 填拍门的容差按同一填充时长推导：坐标 4 位小数的距离重算误差 ≤0.0126m +
     // speed `{:.1}` 的量化项 FILL×0.05。两项之和才是硬上界（审阅 P3-R2-3：
@@ -1399,7 +1465,7 @@ fn l2_pass_fill_constant_matches_engine_tick() {
 
 /// **P1 2.6 非空转守卫**：合法 beat 间隙集合必须精确等于 `{BEAT_INTERVAL_S, 2×}`。
 ///
-/// 旧写法把合法集合挂 `TICK_SECONDS` 并带 `±0.001` 容差。C1 拆分常量后若把它改成
+/// 旧写法把合法集合挂旧常量（现 `DECISION_DT`）并带 `±0.001` 容差。C1 拆分常量后若把它改成
 /// `SIM_DT=0.1`，`{0.1, 0.2}` 会让 10Hz/5Hz 流在**毫无违例**的数据上假绿。本测试对
 /// 「允许集合」本身做断言：把 `beat_gap_ok` 改成恒真、或放宽到吸收 0.4/0.75，都会红。
 #[test]

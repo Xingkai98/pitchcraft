@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 /// 判据：**凡是能改变 `simulate_with_behavior_observations` 输出的 `engine/src/` 源码**。
 pub const ENGINE_SOURCES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("../../src/lib.rs")),
+    ("motion.rs", include_str!("../../src/motion.rs")),
     ("observation.rs", include_str!("../../src/observation.rs")),
     ("rng.rs", include_str!("../../src/rng.rs")),
 ];
@@ -121,7 +122,7 @@ pub fn build_provenance(mode: &str, first: u64, last: u64, duration: f64) -> Pro
         seed_last: last,
         config_duration_seconds: duration,
         caliber: vec![
-            ("tick_seconds", fm_engine::TICK_SECONDS),
+            ("tick_seconds", fm_engine::DECISION_DT),
             ("tail_ticks", crate::evidence::TAIL_TICKS as f64),
             (
                 "support_max_dist_m",
@@ -1219,14 +1220,14 @@ pub fn to_markdown(r: &Report) -> String {
     let cb = r.mover_counts.get("census_beats").copied().unwrap_or(0);
     // ⚠️ **单位换算（R6，2 Hz）**：`census_beats` 是**拍**（beat），而 design §4.4.1 的
     // 3.02 是**秒**（1 Hz 下 1 beat = 1 s）。产物必须同时给出 beat 与秒，否则读者会把
-    // 6.43（beat）与 3.02（s）直接比成 2.1× 的口径分叉。`fm_engine::TICK_SECONDS` = 0.5。
+    // 6.43（beat）与 3.02（s）直接比成 2.1× 的口径分叉。`fm_engine::DECISION_DT` = 0.5。
     let mean_beat = if cr > 0 { cb as f64 / cr as f64 } else { f64::NAN };
-    let mean_s = mean_beat * fm_engine::TICK_SECONDS;
+    let mean_s = mean_beat * fm_engine::DECISION_DT;
     o.push_str(&format!(
         "- 段数 **{cr}**，总拍数 {cb}，均长 {mean_beat:.2} beat = **{mean_s:.2} s**\
          （design §4.4.1 载 946 段 / 均长 3.02 s，**1 Hz 口径**；R6 的 beat 按 \
-         `TICK_SECONDS`={:.1}s 换算成秒后再比）\n",
-        fm_engine::TICK_SECONDS
+         `DECISION_DT`={:.1}s 换算成秒后再比）\n",
+        fm_engine::DECISION_DT
     ));
     for (label, key) in [
         ("`chase` 口径（靶点恒为球）", "census_chase_class"),

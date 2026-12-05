@@ -397,7 +397,7 @@ pub const EVIDENCE_TABLE: &[EvidenceRow] = &[
         quantity: "episode 起止时刻",
         locus: Locus::EpisodeStartT,
         kind: EvidenceKind::Observed,
-        how_verified: "`state_commit` 基准；步长实测恒 1.0 s（`TICK_SECONDS`），故时刻与拍数一一对应",
+        how_verified: "`state_commit` 基准；步长实测恒 0.5 s（`DECISION_DT`），故时刻与拍数一一对应",
     },
     EvidenceRow {
         quantity: "episode 结束时刻",

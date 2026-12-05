@@ -40,8 +40,8 @@
 //      `carrier_hold` / `carrier_dribble` / `highlight_flight` / `loose` / `restart_dead`。
 //      来源只由事件语义决定；**静止率仍按渲染帧的球速测**（与旧 ballStaticFrac 同帧口径）。
 //      - `carrier_hold`：beat.main 的米制位移 < `HOLD_MAX_M`（1.0m）。依据：引擎 hold 分支
-//        抖幅 = `TICK_SECONDS`（0.5）× 归一化 ±0.011 ⇒ x ≤0.58m、y ≤0.37m、合成 ≤0.69m；
-//        普通带球每拍被 `CARRIER_SPEED_MS × TICK_SECONDS`(=2.5m) 截流 ⇒ d≥2.5m。
+//        抖幅 = `DECISION_DT`（0.5）× 归一化 ±0.011 ⇒ x ≤0.58m、y ≤0.37m、合成 ≤0.69m；
+//        普通带球每拍被 `CARRIER_SPEED_MS × DECISION_DT`(=2.5m) 截流 ⇒ d≥2.5m。
 //        1.0m 在两簇之间，不靠“感觉”分界。
 //      - `carrier_dribble`：beat.main 位移 ≥ `HOLD_MAX_M`。
 //      - `highlight_flight`：pass / shot / tackle / kickoff 的飞行与高亮段。

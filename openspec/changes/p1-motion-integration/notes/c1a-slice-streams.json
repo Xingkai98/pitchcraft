@@ -1,0 +1,77 @@
+{
+  "slice": "s1",
+  "description": "C1a S1 切片流指纹：固定 seed 1..=8 的完整事件流 sha256 + event/beat 计数。S2a 以本文件为行为对照（v11 golden 只在 S2a 前成立）。",
+  "created_at": "2026-12-05",
+  "engine": {
+    "model_version": 11,
+    "duration_seconds": 5400,
+    "config": { "match_duration_seconds": 5400 },
+    "wasm_path": "engine/target/wasm32-unknown-unknown/release/fm_engine.wasm",
+    "wasm_sha256": "96914d445c1a58557145a3098931f496db71cb63c3bd338bda80ad77583c64a2",
+    "build_command": "(cd engine && cargo build --target wasm32-unknown-unknown --release)",
+    "hash_note": "wasm 文件哈希随注释行号/工具链变化，不是行为哨兵；本文件的逐 seed 事件流哈希才是。"
+  },
+  "measurement": {
+    "seed_set": [1, 2, 3, 4, 5, 6, 7, 8],
+    "stream_sha256_basis": "wasm.simulate(seed, cfg) 返回的原始 UTF-8 JSON 串（不 parse/re-stringify）的 sha256",
+    "event_count_basis": "JSON.parse(raw).length",
+    "beat_count_basis": "JSON.parse(raw).filter(e => e.type === 'beat').length",
+    "command": "node --input-type=module -e 'import {readFileSync} from \"node:fs\"; import {createHash} from \"node:crypto\"; const wasmBytes=readFileSync(\"engine/target/wasm32-unknown-unknown/release/fm_engine.wasm\"); const {instance}=await WebAssembly.instantiate(wasmBytes,{}); const w=instance.exports; const enc=new TextEncoder(), dec=new TextDecoder(); for(let seed=1;seed<=8;seed++){const cfg=enc.encode(JSON.stringify({match_duration_seconds:5400})); new Uint8Array(w.memory.buffer,1024,cfg.length).set(cfg); w.simulate(BigInt(seed),1024,cfg.length); const raw=dec.decode(new Uint8Array(w.memory.buffer,w.get_json_ptr(),w.get_json_length())); const ev=JSON.parse(raw); console.log(seed, createHash(\"sha256\").update(raw).digest(\"hex\"), ev.length, ev.filter(e=>e.type===\"beat\").length);}'",
+    "workdir": "/root/code/pitchcraft"
+  },
+  "pre_s1_reference": {
+    "wasm_sha256": "caf97f03bdf23e14a6ffd22f54d13554a458a36a7238ad3d7f006a7f1c795795",
+    "all_seed_streams_identical": true,
+    "note": "S1 改动前的 viewer/engine.wasm（工作树 = S0 状态）用同一命令实测；8/8 seed 的 stream sha256、event/beat 计数与 S1 一致 ⇒ S1 行为零变化。"
+  },
+  "seeds": [
+    {
+      "seed": 1,
+      "stream_sha256": "01fc5801a3975848c9ca40564f4bdc4fd897b930641e45cda6832bbc8bfdf91b",
+      "event_count": 11715,
+      "beat_count": 10741
+    },
+    {
+      "seed": 2,
+      "stream_sha256": "7e34a07b45149b31cdc659166154ab4a4432192eea706cd46dd9118e6563305c",
+      "event_count": 11724,
+      "beat_count": 10749
+    },
+    {
+      "seed": 3,
+      "stream_sha256": "b55a46e720e62732ffd0b80f5efe6a2691b0e3a8080c0ad80be5c61aa6268c1c",
+      "event_count": 11705,
+      "beat_count": 10740
+    },
+    {
+      "seed": 4,
+      "stream_sha256": "496a1371eae0192e55e73af523cbe7e674b9542b562d333028533cb99a2c45d7",
+      "event_count": 11713,
+      "beat_count": 10735
+    },
+    {
+      "seed": 5,
+      "stream_sha256": "bc15fc90c75dff953b1cc4b370faddc0c66b86412d5d38b416b3d662a9b648c2",
+      "event_count": 11734,
+      "beat_count": 10743
+    },
+    {
+      "seed": 6,
+      "stream_sha256": "7ed973f3f647677239c1408274a283e52dd7b7fa1d0b45fa396de7b4f818063c",
+      "event_count": 11732,
+      "beat_count": 10742
+    },
+    {
+      "seed": 7,
+      "stream_sha256": "813de9da86b8c93b66ea489dba7704f6509c47fe30d8817c843218acfa318eb5",
+      "event_count": 11691,
+      "beat_count": 10727
+    },
+    {
+      "seed": 8,
+      "stream_sha256": "718d27f2aa9fbe285c69b1d9fab9e1026275b029f45abf33f8dbf8c0f7c3b970",
+      "event_count": 11729,
+      "beat_count": 10739
+    }
+  ]
+}

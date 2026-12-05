@@ -38,6 +38,13 @@ impl SeededRng {
     pub fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
+
+    /// 仅供测试读取内部状态：用于断言「某段代码零 RNG 消费」/「抽取前后消费序列相同」。
+    /// `#[cfg(test)]` 保证不进生产构建。
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> u64 {
+        self.state
+    }
 }
 
 #[cfg(test)]
