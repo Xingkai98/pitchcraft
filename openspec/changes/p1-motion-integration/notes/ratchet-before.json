@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "metrics": {
+    "lf.disp": {
+      "value": 16.36,
+      "real": 13.46
+    },
+    "lf.lat": {
+      "value": 0.43,
+      "real": 0.43
+    },
+    "lf.mix": {
+      "value": 0.8,
+      "real": 0.8
+    },
+    "lf.hd": {
+      "value": 24.79,
+      "real": 18.31
+    },
+    "lf.ad": {
+      "value": 24.35,
+      "real": 18.45
+    },
+    "lf.spread": {
+      "value": 15.5,
+      "real": 12.76
+    },
+    "lf.gap": {
+      "value": 6.62,
+      "real": 5.24
+    },
+    "lf.ballDist": {
+      "value": 15.19,
+      "real": 14.97
+    },
+    "lf.distance": {
+      "value": 0.153,
+      "real": null
+    },
+    "p38.hd": {
+      "value": 24.726,
+      "real": 23.385
+    },
+    "p38.spread": {
+      "value": 15.444,
+      "real": 13.41
+    },
+    "p38.gap": {
+      "value": 6.628,
+      "real": 6.54
+    },
+    "p38.latSd": {
+      "value": 7.877,
+      "real": 7.015
+    },
+    "p38.swarm": {
+      "value": 0.61,
+      "real": 0.451
+    },
+    "p38.fault": {
+      "value": 3.88,
+      "real": 2.45
+    },
+    "p38.balance": {
+      "value": 1.104,
+      "real": 0.84
+    },
+    "p38.shotsReg": {
+      "value": 25.1,
+      "real": null
+    },
+    "p18.a1": {
+      "value": 26.9994,
+      "real": 10.1814
+    },
+    "p18.a2": {
+      "value": 5.5955,
+      "real": 3.201
+    },
+    "p18.b4": {
+      "value": 0.9272,
+      "real": 0.5609
+    },
+    "p18.a3": {
+      "value": 4.956,
+      "real": 3.1081
+    },
+    "p18.c1": {
+      "value": 0.1397,
+      "real": 0.0749
+    }
+  },
+  "provenance": {
+    "commit": "8dc5057",
+    "wasmSha": "caf97f03bdf23e14",
+    "libSha": "cde28b684da0986f",
+    "node": "v22.23.5",
+    "realGames": 2,
+    "at": "2026-12-04T17:47:14.572Z"
+  }
+}

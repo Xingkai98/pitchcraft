@@ -16,6 +16,7 @@
 - [x] 1.8 M/L 修复：M1 成本预算（D7.5）、M2 运动学数值（D4.2）、M3 单步算法（D4.4）、M4 快照（D2.4）、M5 数据依赖（D7.4）、M6 fill 域（D5.3）、L1 措辞、L2 golden/研究门（D7.3）
 - [x] 1.9 Round 2 修复：权威调度与 Trace C（R2-H1）、零位移状态首锚点（R2-H2）、参与者进入 movers + 真实 T/精确到达/finalize 连续（R2-H5）、turnsPerPlayer/等效性盲测/7 真实簇（R2-H6）、总向量预算 A_MAX + 米制边界（R2-N1）、M2 体积上界、M3 save 否决分母、L1/L2 转述（**M1 旧流选择后来被 G3-Q7 改为删除旧流**）
 - [ ] 1.10 Phase 0/实现时收紧非阻塞残余：Round 6 的 M1/M2/M3/L1（1.7 对账表、重试成功夹具、RNG 守卫对象、P_eff 摘要）+ Round 9 的 M1/L1（`save_t=1.43→P_save=1.5` 同刻 decision、viewer 段内采样断言）；不阻塞 design 批准
+  - 2026-12-05 Phase 0 收尾：**未做**（Phase 0 行为零变化，只允许 notes/tasks；这些需要 engine 测试/spec/viewer 改动）。逐条处置建议见 `notes/phase0-closeout.md` §4：R6-M1 随 C1a 调度器接线修；R6-M2/R6-M3 转 C1b `CommittedPlan` 测试；R6-L1 与 C1a 代码同批改 `P_eff` 措辞；R9-M1 与 6.20 同批；R9-L1 在 C1a 视觉门前补 viewer 段内采样断言。
 
 ## 2. Phase 0：前置（design 批准后先做）
 
@@ -27,19 +28,29 @@
 - [x] 2.2 p53/p31/p6/p32 改为「显式构造场景 + 条件断言 + 多 seed 置信范围」夹具；保留契约
 - [x] 2.1b **规范同步**（Phase 0-B 审阅 P0B-H1）：`specs/match-engine/spec.md` 补两条 MODIFIED——「射门与抢断的体量带」单场角球上界 `≤26`、「涌现频率带的经验体量守卫」角球派生带 `[6.68,13.86]`；`openspec validate --strict` 通过
 - [x] 2.3 **权威 L1 基线**（H6）：在 main 同配置跑 200 场，落盘 `notes/l1-baseline-main.json`（`source_commit` + `engineFingerprint` + seed 列表 + 每条带读数 + 红清单）；历史「4 红」只作对照，不作权威
-- [ ] 2.4 预注册指标：条件 `turn120` **按 `conditional['0.5'].turnsPerPlayer`（Change 0 原口径：24s/121 帧，`turns/nPlayers`，不除窗长）**；另报 `turnsPerEffectivePair`（0.0000934 口径，不混用）；`staticFrac`、速度分位、加速度尾部、路径效率/回环率、低速转向、残余漂移、ballStatic（viewer 链 caveat）
-- [ ] 2.5 保存改动前 ratchet：`node tools/ratchet.mjs save .../notes/ratchet-before.json`
+- [x] 2.4 预注册指标：条件 `turn120` **按 `conditional['0.5'].turnsPerPlayer`（Change 0 原口径：24s/121 帧，`turns/nPlayers`，不除窗长）**；另报 `turnsPerEffectivePair`（0.0000934 口径，不混用）；`staticFrac`、速度分位、加速度尾部、路径效率/回环率、低速转向、残余漂移、ballStatic（viewer 链 caveat）
+  - 落地（2026-12-05）：`notes/preregistered-metrics.md` §1–§10（逐指标口径/阈值/存储合同）；v11 读数引 `notes/motion-census-v11.md` §3，真实锚标「Change 0，本仓不可自证」。未落盘的 v11 分母（路径效率/回环、低速转向、jitterRatio、残余漂移、beat-endpoint 加速度）在 §5–§8 标「未测/待补」。
+- [x] 2.5 保存改动前 ratchet：`node tools/ratchet.mjs save .../notes/ratchet-before.json`
+  - 落地（2026-12-05）：exit 0，墙钟 77.66 s；`notes/ratchet-before.json` 22 项指标；provenance `commit=8dc5057 wasm=caf97f03 lib=cde28b68 realGames=2 node=v22.23.5`。全表见 `notes/phase0-closeout.md` §0.3。
 - [x] 2.6 重扫 `realism.rs:453` 的 `ok_step` 假绿分支，改成从 `BEAT_DT` / `DECISION_DT` 字面量推导
   - 落地（2026-11-23）：v11 还没有 `BEAT_DT` 常量，用 test-local `BEAT_INTERVAL_S=0.5`（单一锚）+ 精确 1×/2× 集合；C1 拆分常量时把该值同步到 `BEAT_DT`。定向变异（恒真）已证红
-- [ ] 2.7 **基线数据前置**（M5）：确认 Metrica 2 场 + SkillCorner 20 场的授权位置/文件身份/离线可用；缺数据则停在 Phase 0（D7.4）
+- [x] 2.7 **基线数据前置**（M5）：确认 Metrica 2 场 + SkillCorner 20 场的授权位置/文件身份/离线可用；缺数据则停在 Phase 0（D7.4）
+  - 落地（2026-12-05）：`notes/baseline-data.md`。Metrica 2 场**已离线可用**（6 CSV 逐文件字节/sha256；转换产物 2 场 sha256 与重跑 `/tmp` 逐位相同）。SkillCorner **20/20 场完整**：实体在 `/dev/shm/pitch-skillcorner/tracking`，合计 **1,823,448,331 B**，逐场按 LFS 指针 **size+sha256** 校验；摘要 `/tmp/skillcorner-download-summary.json`（`n=20`、`failed=[]`、`bad=[]`）。⚠ tmpfs 易失：当前会话可离线复算，重启/清空后需重跑下载并重新校验。
+  - 完整重基线链路验证（2026-12-05）：转换 **20/20、0 失败，161.9 s，439,437 帧 / 425.0 MB**；`benchmark-baseline.mjs` **47.6 s**，产物 106,457 B；与入库基线 2,539 叶中 **2,537 逐位相同**，仅 wasm/source 指纹因当前 worktree S0/S1 改动不同，引擎指标零差异；把两字段恢复后逐字节一致。证据 `/tmp/{skillcorner-convert-timing,baseline-v11-regen,baseline-compare}.json`、`/tmp/baseline-compare-table.txt`；**S8b 可完整重生成，数据链路无阻塞**（详见 `notes/baseline-data.md` §2.5）。
 - [ ] 2.8 **测试成本实测**（M1）：用 v11 同配置测 debug/release、p124、L1、spacing-sweep、5min/90min viewer（加载/seek/帧耗时、JSON 字节、峰值内存），替换 D7.5 的「估算」列
   - 第一刀（2026-11-23）：v11 分母已落盘 `notes/phase0-perf-smoke.md`（L1/release/realism、5min/90min viewer、JSON、RSS）；p124、spacing-sweep、C1「5×+规划」待后续
-- [ ] 2.9 **盲测/旧红预注册**（R3-M3/R5-M2）：冻结 source×seed 配对矩阵、裁判/重复窗处理、多向聚类 bootstrap、证据等级 A/B/C、扩样上限 140 clip、7 真实簇下限；在候选调参前冻结每个已有红的逐指标非恶化边界（来源=base 逐 seed 分布不确定度/预注册扰动块/领域容忍，见 D9.3）；**存储合同=JSON 0–1 比例/粒度 0.001、展示 0.1pp、向恶化侧 ceiling 到 0.001**；计数类每场次数/0.1
-- [ ] 2.10 **前视规划 smoke**（R4-M1）：1 seed 专测规划次数/平均与最大视野/候选拒绝与重试/缓存内存/执行复用率/计划段测试时长；超预算只优化或停止设计，不得回退「先写锚点再推位置」
+  - 第二刀（2026-12-05）：debug 默认套件 **exit 0，362 passed / 0 failed / 21 ignored，墙钟 3751.64 s（62 m 31.64 s，超过 30 min 后跑完、未杀进程）**；viewer/tools 单测基线 401 pass / 537 pass。**仍缺** p124 debug 30 seed 产物门（`--ignored p124_canary`）、spacing-sweep、C1 活体 5×+规划、Canvas 光栅帧耗时 ⇒ **不整项勾选**。逐 binary 读数见 `notes/phase0-closeout.md` §0.4/§1.2。
+- [x] 2.9 **盲测/旧红预注册**（R3-M3/R5-M2）：冻结 source×seed 配对矩阵、裁判/重复窗处理、多向聚类 bootstrap、证据等级 A/B/C、扩样上限 140 clip、7 真实簇下限；在候选调参前冻结每个已有红的逐指标非恶化边界（来源=base 逐 seed 分布不确定度/预注册扰动块/领域容忍，见 D9.3）；**存储合同=JSON 0–1 比例/粒度 0.001、展示 0.1pp、向恶化侧 ceiling 到 0.001**；计数类每场次数/0.1
+  - 已完成（2026-12-05）：`notes/preregistered-metrics.md` §11–§13 已冻结**来源规则**（`boundary=max(①,③)`、②验证①、单向非恶化、ceiling 合同）、§12 已冻结**盲测协议**（δ=0.15、CI 完全落入 [0.35,0.65]、7 真实簇、140 clip 上限、≥5 裁判、多向聚类 bootstrap、证据等级 A/B/C、无结论≠通过）、§10 存储合同；具体 match 分配见 §12。
+  - **L1 seed 口径已由 owner 于 2026-12-05 裁决**：**401–600 为门**；**201–320 为 L1 留出**（不参与调参）；**321–440 保留给盲测 engine seed**。`design.md` D9.1 已同步修订并记录日期/理由；`preregistered-metrics.md` §12/§13 已同步。
+  - 完成（2026-12-05）：`notes/l1-baseline-main.json` 只有聚合读数/`raw_dump`，**无逐 seed 向量**；owner 授权**仅改测试输出**后，在 `engine/tests/realism.rs` 增加逐 seed `println!`（未改断言/RNG/模拟参数），补跑 L1（exit 101，3 passed / 2 failed / 1320.32 s；S3/H2 红、T9/T10 绿）与 L3（exit 101，L3-2 红；L3-3 聚合 0.0597）。逐 seed 数据 `notes/l1-seed-metrics-2026-12-05.json`；边界/算法/红清单见 `notes/preregistered-metrics.md` §11.3 与 `notes/l1-non-degradation-boundaries.json`（10 条既有红全部落盘）。
+- [ ] 2.10 **前视规划 smoke**（R4-M1；**归属 C1b 前置**；owner 2026-12-05 批准，见 `design.md` D12/D13）：1 seed 专测规划次数/平均与最大视野/候选拒绝与重试/缓存内存/执行复用率/计划段测试时长；超预算只优化或停止设计，不得回退「先写锚点再推位置」
+  - 2026-12-05 **owner 已批准：归 C1b 前置**（C1a 按 D1.3 不建全状态 `CommittedPlan`，规划/拒绝/缓存/复用率在 C1a 不存在；Phase 0 无对象可测）。预算表与理由见 `notes/phase0-closeout.md` §2；C1b 首个 smoke 必须逐项实测。
 - [x] 2.11 **移植 motion-census**（G1-Q4）：从 `p155-measurement-instrument/2026-11-19` 移植 `tools/visual-review/motion-census.mjs`；引擎侧过滤 `action:"highlight"`；在 v11 上复算并与 Change 0 对齐（不一致则停止说明，不静默换锚）；补口径守护测试
 - [x] 2.12 **L1 带分类审计**（G3-Q9）：把每条带分为真实拟合/护栏/过时，落盘 `notes/l1-bands.md`；护栏按方向判、过时重标/退役但不删塌缩守卫；候选调参前冻结
-- [ ] 2.13 **性能门**（G2-Q5）：Phase 0 1 seed release+wasm 实测「活体 5×+规划」；硬门 L1 ≤2× v11、wasm 90min simulate ≤10s；超预算只允许保真度不变的优化，不达标停在 Phase 0
+- [ ] 2.13 **性能门**（G2-Q5；**归属 C1a S8b**；owner 2026-12-05 批准，见 `design.md` D12/D13）：C1a S8b 1 seed release+wasm 实测「活体 5×+规划」；硬门 L1 ≤2× v11、wasm 90min simulate ≤10s；超预算只允许保真度不变的优化，不达标停在 C1a
   - 第一刀（2026-11-23）：v11 分母（L1 11m11s、wasm 90min simulate 0.909s、viewer 加载/seek/RSS）已落盘 `notes/phase0-perf-smoke.md`；C1 的「5×+规划」须待 C1a，Phase 0 不提前判
+  - 2026-12-05 **owner 已批准：移到 C1a S8b 执行**（规划属 C1b、运动子步属 C1a，Phase 0 无「活体 5×+规划」可测）。硬门与 v11 分母换算见 `notes/phase0-closeout.md` §3（L1 ≤1341.9 s、wasm 90min simulate ≤10 s）；不达标停在 C1a、只允许保真度不变优化。
 
 ## 3. 运动执行层（C1a → 视觉门/Go-No-Go → C1b）
 
@@ -58,10 +69,10 @@
 - [ ] 3.8 所有 `*_TICKS` 重新挂到 decision 拍；核 17 个换域常量（#170 清单 + v11 现状）
 - [ ] 3.9 `p16` / `p124` 观测快照按 D2.4：边界状态（事件/decision 后），同 t 对 `beat.from`，不是窗口末态
 - [ ] 3.10 新状态首段强制发 `main`/`ball`（状态键：球权/carrier id/controlled↔loose/mode/重开/save-caught），零位移也发（D5.1）
-- [ ] 3.11 `reachable()` 用真实 T（整步 + 部分步，不用 ceil）；参与者用 `PRECISION_ARRIVE_RADIUS_M`；finalize 取连续积分结果（D5.4）
+- [ ] 3.11 `reachable()` 用真实 T（整步 + 部分步，不用 ceil）；参与者用 `PRECISION_ARRIVE_RADIUS_M`；finalize 取连续积分结果（D5.4）；事件锚点（真实 `t_end`）与 finalize 网格端点之差 ≤ `max(REACH_TOL_M, v_end·dt_rem)`（`dt_rem∈[0,SIM_DT)`，采样网格允许项，不是投影；不放松 reachable 的真实 T 判据）
 - [ ] 3.12 save 几何否决只在固定球路内：不改 off-target；三分母（全部 shot / 原 save / 尝试修复的 save）+ 逐 seed + ≤2% 原 save + L1 非恶化门（D5.4/D9.1）
 - [ ] 3.14 四态驱动状态机（R3-H2）：`controlled`/`loose`/`highlight`/`restart`；高亮开始事件=首锚点、禁 main/ball；高亮结束后首个 controlled/loose 段强制 main/ball（D5.1）
-- [ ] 3.18 扑救/到达语义（G2-Q2/Q4）：saved shot 调度 `t_end=save_t`、扑救点写 `save_x/save_y`、状态在 `P_end` 提交；`x2/y2` 仅 L2 门线投影；settle/impact 判据；save 否决只对原 save、三分母/≤2% 原 save
+- [ ] 3.18 扑救/到达语义（G2-Q2/Q4）：saved shot 调度 `t_end=save_t`、扑救点写 `save_x/save_y`、状态在 `P_end` 提交；`x2/y2` 仅 L2 门线投影；settle/impact 判据；save 否决只对原 save、三分母/≤2% 原 save；`save_t` 与 `P_end` 网格端点的对账容差 = `max(REACH_TOL_M, v_end·dt_rem)`（采样网格允许项，不是投影）
 - [ ] 3.21 分离预算（G2-Q3）：先 A——预测视野 ≥0.75s（或到最近接近时间），投影触发预注册 20 seed 0 次、触发即停；B 作预注册应急（每 0.1s ≤2.2m + `separation_push`），不得静默放宽 A0/a_lat
 - [ ] 3.22 save_t/P_end（R8-H1/R9-H1）：saved shot 调度 `t_end=save_t`；save_t 精确锚点；P_end=ceil(t_end/SIM_DT)·SIM_DT；save_t→P_end 门将零速保持在 save_x/save_y、球停扑救点、不发事件/decision；P_end 提交 save-caught/transition；`x2/y2` 仅 L2 投影、不产生第二终点；save_t 不切 beat 段
 

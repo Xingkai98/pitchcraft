@@ -43,7 +43,7 @@ beat SHALL 描述一个**段**（segment），不是固定 1s 的 tick。段边�
 
 ### Requirement: 非网格状态转移
 
-非终场状态转移 SHALL 只在 `SIM_DT=0.1s` 网格边界确认：连续停点/减速在段内轨迹表现（宿主段 `to` 为该网格边界状态），SHALL NOT 新增任意短 dt（非末段 `dt` 只能是 0.1 或 0.2；终场末段短 dt 是唯一例外）。
+非终场状态转移 SHALL 只在 `SIM_DT=0.1s` 网格边界确认：连续停点/减速在段内轨迹表现（宿主段 `to` 为该网格边界状态），SHALL NOT 新增任意短 dt（非末段 `dt` 只能是 0.1 或 0.2；终场末段短 dt 是唯一例外）。事件锚点（真实 `t_end`）与 finalize 网格端点（第一个 ≥ `t_end` 的 0.1s 网格步）之差 SHALL ≤ `max(REACH_TOL_M, v_end · dt_rem)`，`dt_rem = finalize_grid − t_end ∈ [0, SIM_DT)`；该差值定性为**采样网格允许项**，不是位置投影/瞬移。
 
 #### Scenario: 非网格停点不切短段
 

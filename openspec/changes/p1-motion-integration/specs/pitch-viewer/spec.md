@@ -16,7 +16,7 @@
 
 - **GIVEN** 一条 pass 飞行终点 `t_end=0.975`，宿主段为 [0.9,1.0]
 - **WHEN** 画面层渲染段内球与接球者
-- **THEN** 球 SHALL 按事件锚点 `[t_start,t_end]` 在 0.975 落地并保持到 1.0；接球者 SHALL 按 `movers` 端点插值（与引擎同一条轨迹），SHALL NOT 用事件起终点合成直线；两者在 `t_end` 的差 SHALL ≤ `REACH_TOL_M`
+- **THEN** 球 SHALL 按事件锚点 `[t_start,t_end]` 在 0.975 落地并保持到 1.0；接球者 SHALL 按 `movers` 端点插值（与引擎同一条轨迹），SHALL NOT 用事件起终点合成直线；两者在 `t_end` 的差 SHALL ≤ `max(REACH_TOL_M, v_end · dt_rem)`（`dt_rem = finalize_grid − t_end ∈ [0, SIM_DT)`，采样网格允许项，不是投影/瞬移）
 
 #### Scenario: 默认关闭二次运动
 

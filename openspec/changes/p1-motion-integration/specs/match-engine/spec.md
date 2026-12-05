@@ -124,6 +124,12 @@
 - **WHEN** 事件字段写入 `x2/y2` / `subject_end` / `carrier_end`
 - **THEN** 这些值 SHALL 等于参与者（含分离）连续积分到 `t_end` 的位置（容差 `REACH_TOL_M`）；SHALL NOT 用投影或另一条直线凑终点
 
+#### Scenario: finalize 网格采样允许项
+
+- **GIVEN** 一条高亮事件的真实 `t_end` 不在 0.1s 网格上，finalize 网格端点 = 第一个 ≥ `t_end` 的 0.1s sim step
+- **WHEN** 对账事件锚点与 finalize 端点
+- **THEN** 两者位置差 SHALL ≤ `max(REACH_TOL_M, v_end · dt_rem)`，`dt_rem = finalize_grid − t_end ∈ [0, SIM_DT)`；该差值 SHALL 定性为**采样网格允许项**，不是位置投影/瞬移；`reachable()` 仍按真实 T 判 `REACH_TOL_M`
+
 ### Requirement: 落点与时长一致
 
 pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = dist/(t_end − t)`，使 viewer 的 `dist/speed` 推导与引擎 finalize 边界一致。重开 pass 的 `x/y` SHALL 用发球者积分位置（目标=固定点，在 `REACH_TOL_M` 内），不要求与固定点精确相等。
@@ -266,7 +272,7 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 - **GIVEN** 一条高亮事件在 `t_end` finalize，finalize 边界为第一个 ≥ `t_end` 的 0.1s 网格步；**save 的 finalize 是 `P_end=ceil(save_t/SIM_DT)·SIM_DT`**
 - **WHEN** 检查参与者位置
-- **THEN** `st.pos` SHALL 等于**连续积分（含分离）结果**；`save_t→P_end` 门将零速保持；事件锚点在 `t_end`（save 为 `save_t`）与积分轨迹的差 SHALL ≤ 一个 sim step 的采样差且 ≤ `REACH_TOL_M`；SHALL NOT 用「≤ `V_MAX·SIM_DT` 的位置投影」当连续性；除合法断点表外，任何跳变 SHALL 使守卫红
+- **THEN** `st.pos` SHALL 等于**连续积分（含分离）结果**；`save_t→P_end` 门将零速保持；事件锚点在 `t_end`（save 为 `save_t`）与 finalize 网格端点的差 SHALL ≤ `max(REACH_TOL_M, v_end · dt_rem)`（`dt_rem = finalize_grid − t_end ∈ [0, SIM_DT)`；**采样网格允许项**，不是投影/瞬移）；SHALL NOT 用「≤ `V_MAX·SIM_DT` 的位置投影」当连续性；除合法断点表外，任何跳变 SHALL 使守卫红
 
 ### Requirement: 段边界执行顺序
 
