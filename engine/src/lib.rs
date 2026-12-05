@@ -85,6 +85,18 @@ pub struct MainAction {
     pub touch_freq: f64,
 }
 
+/// C1a S3a：一个段边界待发射的 beat。
+///
+/// 生产段所有 `emit_*` / `finalize_*` / `advance_*` 只写 [`MatchState::pending_beat`]，
+/// 由 `emit_segment` 在每个边界统一 push（全生产段唯一 beat 发射点）。同一界面的
+/// finalize 与 decision 两个 producer 按字段合并，见 [`MatchState::set_pending_beat`]。
+#[derive(Debug, Clone)]
+struct BeatPayload {
+    main: Option<MainAction>,
+    ball: Option<BallState>,
+    movers: Vec<Mover>,
+}
+
 /// C1a S2a：无球目标/动作分类（mover 的 `action` 字符串的强类型镜像）。
 ///
 /// 值只用于把 planner 的目标与旧 mover 的 `action` 串一一对应；`as_str` 必须逐字保持
@@ -2777,6 +2789,12 @@ struct MatchState {
     target_action: [ActionKind; 22],
     /// C1a S2a：每个 id 的运动模式（只作规划结果记录；S2a 不参与步进）。
     target_mode: [MotionMode; 22],
+    /// C1a S3a：本边界待发射的 beat（`movers`/`main`/`ball`）。
+    ///
+    /// **生产段唯一 beat 发射点 `emit_segment` 的输入**：pass/shot/tackle/out/goal-kick/
+    /// corner/throw-in/free-kick/dead-ball/restart 等 emit/finalize/advance 内部只能写这里，
+    /// 不得直接 push beat。`emit_segment` 在边界所有非 beat 事件之后 take 并 push 一次。
+    pending_beat: Option<BeatPayload>,
 }
 
 /// 两犯规之间的最短间隔（tick）。犯规后哨停/任意球重开在槽位模型中表现为后续事件重排，
@@ -2929,6 +2947,40 @@ impl MatchState {
             targets: [None; 22],
             target_action: [ActionKind::Run; 22],
             target_mode: [MotionMode::Run; 22],
+            pending_beat: None,
+        }
+    }
+
+    /// C1a S3a：写入本边界待发射的 beat（**唯一 beat 生产入口**）。
+    ///
+    /// 同一界面可能有两个 producer（finalize 先、decision/emit 后）；合并规则按字段、
+    /// 按 produce 顺序：
+    /// 1. `main`/`ball` 以**后写者**为准（decision 后的状态权威；后写 `None` 也覆盖）；
+    /// 2. `movers` 按 id 合并——后写覆盖同 id、其他 id 保留，**不重复 id、不拼接两条 beat**；
+    /// 3. `emit_segment` 每边界只 flush 一条，且在所有非 beat 事件之后。
+    fn set_pending_beat(
+        &mut self,
+        main: Option<MainAction>,
+        ball: Option<BallState>,
+        movers: Vec<Mover>,
+    ) {
+        match self.pending_beat.as_mut() {
+            None => {
+                self.pending_beat = Some(BeatPayload { main, ball, movers });
+            }
+            Some(p) => {
+                // 后写者为准（main/ball 整体替换；decision 后的状态即使缺省也权威）。
+                p.main = main;
+                p.ball = ball;
+                for m in movers {
+                    if let Some(existing) = p.movers.iter_mut().find(|x| x.id == m.id) {
+                        // 同 id 后写覆盖（保持首次出现的位置，不新增第二条）。
+                        *existing = m;
+                    } else {
+                        p.movers.push(m);
+                    }
+                }
+            }
         }
     }
 }
@@ -3397,11 +3449,29 @@ fn match_events(
         obs_bind(&events, obs, obs_last_event(&events));
     }
 
-    let mut t = DECISION_DT;
-    while t < dur {
-        tick(&mut st, &mut rng, &mut events, t, obs);
-        // P16（#116）位置快照：**主 tick 循环内、`tick` 返回之后**——此刻该 tick 的全部
-        // 状态变更（含 `tick` 内部的高亮 finalize）已结束，`st.pos` 是本拍终态。
+    // C1a S3a scheduler 骨架（仍 2 Hz beat、旧快照点）：
+    //   s=0.5; while s<dur {
+    //       process_boundary_events(s);
+    //       if decision_due(s) { sync bridge; decision_at(s); }
+    //       snapshot(s);                       # 旧快照点：decision 后、flush 前（状态不受 flush 影响）
+    //       dt = next_decision_or_dur(s);
+    //       integrate_or_legacy(s, dt);        # 本切片 legacy 已在 decision_at 内完成
+    //       emit_segment(s, dt);               # 本切片唯一 beat 发射点
+    //       s += dt;
+    //   }
+    // `t >= dur` 不进入循环；终场排空循环保留到 S7。
+    let mut s = DECISION_DT;
+    while s < dur {
+        // A. 边界事件：本切片 finalize 仍在 decision_at 内（见 process_boundary_events 注释）。
+        process_boundary_events(&mut st, &mut rng, &mut events, s, obs);
+        // A'. decision：边界 A1 桥在 decision_at 之前刷新（planner 入口另有按需 sync）。
+        if decision_due(s) {
+            sync_pos_m_from_pos(&mut st);
+            decision_at(&mut st, &mut rng, &mut events, s, obs);
+        }
+        // C. P16（#116）位置快照：**decision/tick 之后**——此刻该 tick 的全部状态变更
+        // （含 `tick` 内部的高亮 finalize）已结束，`st.pos` 是本拍终态；beat 尚未 flush，
+        // 但 `emit_segment` 不改状态，快照值与旧实现逐位相同。
         //
         // ⚠️ 三点口径（见 `observation` 的 `StateSnapshot` 与 P16 的
         // `POSITION-EXPORT-DESIGN.md` §2.4）：
@@ -3410,14 +3480,14 @@ fn match_events(
         //    丢弃的那段）——本循环退出后即停止记录；
         // 3. `frozen` = **本拍结束时仍活跃的**高亮参与者 id（`finalize_highlight` 可能链式
         //    建新高亮，如 `start_goal_kick`，故取 `st.highlight` 的当前值）。
-        {
+        if decision_due(s) {
             let frozen: Vec<i32> = st
                 .highlight
                 .as_ref()
                 .map(|h| h.participants.iter().map(|(id, _)| *id).collect())
                 .unwrap_or_default();
             obs.observe_state(
-                observation::ObservedTime::state_commit(t),
+                observation::ObservedTime::state_commit(s),
                 &st.pos,
                 st.ball_pos,
                 &frozen,
@@ -3425,9 +3495,13 @@ fn match_events(
             // P124（#124）意图快照：**同一采样点、同一拍**——`intent_snapshots[i]` 与
             // `state_snapshots[i]` 的 `t` 逐位相同（由测试守）。两条通道分两次提交，
             // 但必须相邻且共用同一个 `t`，否则下游按拍对齐会静默错位。
-            obs.observe_intent(observation::ObservedTime::state_commit(t), intent_state_of(&st));
+            obs.observe_intent(observation::ObservedTime::state_commit(s), intent_state_of(&st));
         }
-        t += DECISION_DT;
+        // D. 段推进 + 统一 beat flush（终场段允许短 dt；t >= dur 不再进循环）。
+        let dt = next_decision_or_dur(s, dur);
+        integrate_or_legacy(&mut st, s, dt);
+        emit_segment(&mut st, &mut events, s, dt);
+        s += dt;
     }
     // 终场前若高亮未 finalize（射门/传球飞行跨过 dur）：在 dur 时刻强制交接，比分按结局确认。
     // 循环到无悬空高亮：P9 forward-pass → 射门 的链式高亮（PassCaught 接 shot）可能续产新高亮，
@@ -3455,6 +3529,9 @@ fn match_events(
     obs.suspend_event_index_binding(true);
     while st.highlight.is_some() {
         finalize_highlight(&mut st, &mut rng, &mut events, dur, obs);
+        // C1a S3a：finalize 只写 `pending_beat`；终场排空仍要在 `dur` 逐条 flush
+        // （旧实现在 finalize 内部 push，后续按时间戳去重的行为不变）。
+        emit_segment(&mut st, &mut events, dur, 0.0);
     }
     obs.suspend_event_index_binding(false);
     {
@@ -3572,15 +3649,12 @@ fn reset_targets(st: &mut MatchState) {
     st.target_mode = [MotionMode::Run; 22];
 }
 
-/// 单个 tick：推进状态 + 产事件（beat 或高亮）。
+/// 单个 tick 的 decision 部分：清空本拍目标槽位 → 跑整拍逻辑（S2a 旧 `tick_inner`）。
 ///
-/// S2a 的 decision 边界适配器：起点清空本拍目标槽位，再跑整拍逻辑，最后在**返回前**
-/// 建立 A1 单向桥（此时本拍事件/决策/位置提交已全部结束，桥反映决策后状态）。S3a 由
-/// 显式 scheduler 在 `decision_at(s)` 前做同样的清理/建桥。
-///
-/// `obs` 只被**透传**给下游 emit/finalize 提交点，本函数自身不读它做任何判断
-/// （P15：recorder 不得参与决策）。
-fn tick(
+/// **不发射 beat**：生产段由 `emit_*`/`finalize_*`/`advance_*` 写 `pending_beat`，由
+/// [`emit_segment`] 在边界统一 flush。直接调用本函数的测试需自行调用 `emit_segment`
+/// （或使用保留旧语义的 [`tick`] 包装器）。
+fn decision_at(
     st: &mut MatchState,
     rng: &mut SeededRng,
     events: &mut Vec<Event>,
@@ -3591,7 +3665,84 @@ fn tick(
     // （被排除/旧 carrier/罚下）不会残留上一拍目标（S3 积分不得移动冻结球员）。
     reset_targets(st);
     tick_inner(st, rng, events, t, obs);
+}
+
+/// 单个 tick（S3a 之前的直接调用入口）：decision + A1 桥 + flush 待发射 beat。
+///
+/// 保留此包装器是为了：
+/// 1. 既有单测/工具直接按 tick 驱动比赛（`cargo test --lib` 内多处）；
+/// 2. `lib.rs` 的源扫描（`p31_slot_layer_is_gone`）以 `fn tick(` 作为生产段定位锚；
+/// 3. S3a 生产调度由 `match_events` 显式调用 `decision_at` + `emit_segment`，本包装器
+///    只在测试/工具路径使用，二者语义逐位一致。
+///
+/// `obs` 只被**透传**给下游 emit/finalize 提交点，本函数自身不读它做任何判断
+/// （P15：recorder 不得参与决策）。
+fn tick(
+    st: &mut MatchState,
+    rng: &mut SeededRng,
+    events: &mut Vec<Event>,
+    t: f64,
+    obs: &mut observation::BehaviorObservationRecorder,
+) {
+    decision_at(st, rng, events, t, obs);
+    // A1 桥：反映 decision 后的状态（与旧 tick 的尾部 sync 一致）。
     sync_pos_m_from_pos(st);
+    // 旧 tick 在 tick_inner 内部 push beat；S3a 收口后统一在 decision 结束后 flush。
+    emit_segment(st, events, t, DECISION_DT);
+}
+
+/// C1a S3a scheduler 骨架：边界事件统一入口。
+///
+/// 本切片（仍 2 Hz beat、旧快照点）段边界 = decision 边界，`finalize_highlight` 的
+/// `t >= t_end` 仍由 `decision_at` 内部的 `tick_inner` 处理（保留旧 tick 的「finalize 后
+/// 立即返回」早退语义——若在此处提前 finalize，`decision_at` 会在同一 tick 继续走死球/
+/// 重开/松散球分支，产生旧实现没有的事件）。因此本函数暂为空实现 + 迁移占位：
+/// S3b/S7 把 finalize 搬到这里并让 `decision_at` 跳过已处理边界时，才由 scheduler 统一。
+fn process_boundary_events(
+    _st: &mut MatchState,
+    _rng: &mut SeededRng,
+    _events: &mut Vec<Event>,
+    _t: f64,
+    _obs: &mut observation::BehaviorObservationRecorder,
+) {
+}
+
+/// C1a S3a：`s` 是否 decision 边界（`D = {0.5 + 0.5m}`）。
+///
+/// 本切片 scheduler 的每个段边界都落在 decision 网格上（`next_decision_or_dur` 只会
+/// 返回下一个 decision 或 `dur`），此函数是骨架的显式合同；S3b 起 beat 网格 `B` 也会
+/// 进边界集合，届时非 decision 的 beat 边界不调 `decision_at`、不采样快照。
+fn decision_due(s: f64) -> bool {
+    let k = (s - DECISION_DT) / DECISION_DT;
+    (k - k.round()).abs() < 1e-9
+}
+
+/// C1a S3a：从 `s` 到下一个 decision 边界或 `dur` 的段长。
+///
+/// 本切片 beat 网格仍等于 decision 网格，故下一个边界就是 `s + DECISION_DT`（封顶 `dur`）；
+/// 终场段允许短 dt，但旧 tick 仍只按 decision 拍推进（`t >= dur` 不进循环）。
+fn next_decision_or_dur(s: f64, dur: f64) -> f64 {
+    let next_decision = s + DECISION_DT;
+    let next = if next_decision < dur { next_decision } else { dur };
+    next - s
+}
+
+/// C1a S3a scheduler 骨架：段推进。
+///
+/// legacy 路径下整拍推进已在 `decision_at` 的 `tick_inner` 内完成；本函数是 S3b 起
+/// `motion` 积分（dt ∈ {0.1, 0.2}）的固定接线位，本切片保持空实现。
+fn integrate_or_legacy(_st: &mut MatchState, _s: f64, _dt: f64) {
+}
+
+/// C1a S3a：段边界统一 beat 发射点（**生产段唯一 `beat_event` 调用点**）。
+///
+/// 每个边界至多 flush 一条：各 producer 在 emit/finalize/advance 内写
+/// [`MatchState::pending_beat`]，本函数在该边界所有非 beat 事件之后 take 并 push。
+/// 重开判定段（finalize 进入 restart_prep、corner/throw-in 等）不写 pending → 不产 beat。
+fn emit_segment(st: &mut MatchState, events: &mut Vec<Event>, s: f64, _dt: f64) {
+    if let Some(p) = st.pending_beat.take() {
+        events.push(beat_event(s, p.main, p.ball, p.movers));
+    }
 }
 
 /// 旧 `tick` 函数体（S2a 原样保留；由 [`tick`] 包装并在尾部建桥）。
@@ -3666,7 +3817,7 @@ fn tick_inner(
             st.ball_pos = highlight_ball_end(st.highlight.as_ref().unwrap());
             let excluded: Vec<i32> = st.highlight.as_ref().unwrap().participants.iter().map(|(id, _)| *id).collect();
             let movers = beat_movers(st, rng, t, &excluded, &excluded);
-            events.push(beat_event(t, None, None, movers));
+            st.set_pending_beat(None, None, movers);
         }
         return;
     }
@@ -3718,7 +3869,7 @@ fn highlight_ball_end(h: &Highlight) -> (f64, f64) {
 /// P34（#53 D2）统一分离路径：carrier 候选 + mover 候选 → 同一分离 solver → 统一写回。
 /// `main.x/y` 保留起点；`main.x2/y2` 与 `st.pos[carrier]`/`ball_pos`/`carrier_from`/
 /// `last_emitted[carrier]` 全部取分离后终点（五处一致，缺一即事件与状态不一致）。
-fn emit_beat_with_main(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Event>, t: f64) {
+fn emit_beat_with_main(st: &mut MatchState, rng: &mut SeededRng, _events: &mut Vec<Event>, t: f64) {
     let main = carrier_move(st, rng);
     // `ball_pos` 先按候选更新：`compute_mover_candidates` 的队形目标读它（与重构前
     // 「先写 st.pos[carrier] 再置 ball_pos 再算 movers」的读取顺序一致）。carrier 自身
@@ -3728,7 +3879,7 @@ fn emit_beat_with_main(st: &mut MatchState, rng: &mut SeededRng, events: &mut Ve
     let movers = beat_movers_main(st, rng, t, main.subject, (main.x2, main.y2), true);
     // 分离后的 carrier 终态（分离可能把 carrier 推离队友）→ 同步 main 与状态。
     let main = sync_main_after_commit(st, main, true);
-    events.push(beat_event(t, Some(main), None, movers));
+    st.set_pending_beat(Some(main), None, movers);
 }
 
 /// carrier 带球（main）**候选相**：多数 tick 零位移控球/短带，步进 ≤ speed×DECISION_DT；
@@ -3770,7 +3921,8 @@ fn tick_filling_flight(dist_m: f64, speed: f64) -> (f64, f64) {
 ///
 /// **RNG 抽取顺序/次数逐位不变**：先 `roll` 一次；hold/GK 分支再抽 `ox`、`oy` 两次，
 /// transition/普通分支再抽 `y` 一次。任何重排都会改变事件流
-/// （`motion::target::stream_fingerprint_equals_s1` 守）。返回**未按 max_step 截断**的
+/// （`motion::target::stream_multiset_equals_s2a` / `target_planner_rng_order_unchanged`
+/// 守；S3a 起判据是顺序无关的事件/beat 多重集）。返回**未按 max_step 截断**的
 /// 归一化目标；旧步长公式留在适配器 `carrier_move` 里。
 fn plan_carrier_target(st: &mut MatchState, rng: &mut SeededRng) -> CarrierTarget {
     // A1 桥：planner 读桥值（S2c 起）前必须反映**当前** st.pos/st.ball_pos——本 tick
@@ -4695,7 +4847,7 @@ fn emit_pass_highlight_inner(
                 },
             });
             let movers = beat_movers(st, rng, t, &[from], &[from]);
-            events.push(beat_event(t, None, None, movers));
+            st.set_pending_beat(None, None, movers);
             return;
         }
     }
@@ -4769,7 +4921,7 @@ fn intercept_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &m
         },
     });
     let movers = beat_movers(st, rng, t, &[from, interceptor], &[from, interceptor]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// 传失（失准）：球没传到队友脚下——球到落点附近变松散球（双方可争）。事件 result=lost、to=原目标、
@@ -4826,7 +4978,7 @@ fn lost_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &mut Ve
         },
     });
     let movers = beat_movers(st, rng, t, &[from], &[from]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// 普通传球高亮（出界 roll 未命中时复用）
@@ -4884,7 +5036,7 @@ fn normal_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &mut 
         },
     });
     let movers = beat_movers(st, rng, t, &[from, to], &[from, to]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// 普通传球 h 分类（设计 D6）：短传 ≤20m → h=0；中长传 >20m → h>0（0.2-0.4）
@@ -5013,7 +5165,7 @@ fn emit_shot_highlight(
         outcome,
     });
     let movers = beat_movers(st, rng, t, &[shooter, gk_id], &[shooter, gk_id]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// P29 D1：标记 `shot_setup` 进入起脚窗口，并记录方向性观测（按起脚距离 / 进入时压迫分桶）。
@@ -5036,7 +5188,7 @@ fn enter_shot_window(st: &mut MatchState, dist_m: f64) {
 
 /// 起脚窗口的过渡 beat（主 beat 落在 carrier 当前点，无位移）：进窗口 tick 与「转」tick 的
 /// 通用输出，保持 tick 有 beat（beat 间隙契约）。
-fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Event>, t: f64) {
+fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut Vec<Event>, t: f64) {
     let carrier = st.carrier;
     let p = st.pos[carrier as usize];
     st.ball_pos = p; // 队形目标读球位；须在 compute_mover_candidates 之前（保持重构前顺序）
@@ -5046,7 +5198,7 @@ fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, events: &mut 
         subject: carrier, x: p.0, y: p.1, x2: p.0, y2: p.1,
         speed: 0.0, touch_freq: 1.5,
     }, false);
-    events.push(beat_event(t, Some(main), None, movers));
+    st.set_pending_beat(Some(main), None, movers);
 }
 
 /// P9/P29 射门推进 + 起脚窗口（D1 两相状态机）。
@@ -5095,7 +5247,7 @@ fn advance_shot_setup(
         subject: carrier, x: p.0, y: p.1, x2: nx, y2: p.1,
         speed: CARRIER_SPEED_MS, touch_freq: 1.5,
     }, false);
-    events.push(beat_event(t, Some(main), None, movers));
+    st.set_pending_beat(Some(main), None, movers);
 }
 
 /// P29 起脚窗口的一个决策 tick（D1/D2/D3）。
@@ -5232,7 +5384,7 @@ fn emit_forward_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events:
     });
     st.shot_pending_after_pass = true;
     let movers = beat_movers(st, rng, t, &[from, to], &[from, to]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// P30（D3）：结果只有 success/fail **两态**（`TACKLE_SUCCESS_RATE`）——`same_pair`/`far` 的
@@ -5277,8 +5429,9 @@ fn emit_tackle_highlight_impl(
     // 硬门（`tackle_stream_participants_not_overlapping`）冲突。
     let t_end = t + DECISION_DT;
     st.highlight = Some(Highlight {
-        // P15：抢断的**动作事件**（`EventType::Tackle`）在本函数**末尾**才 push（先出 beat
-        // 再出事件），故此刻无法取到它的下标——占位 `None`，push 之后显式回填。
+        // P15：抢断的**动作事件**（`EventType::Tackle`）在本函数**末尾**才 push
+        // （S3a 起顺序为「事件先、beat 后」：beat 只写 `pending_beat`，由 `emit_segment`
+        // 在边界统一 flush），故此刻无法取到它的下标——占位 `None`，push 之后显式回填。
         // 若在这里写 `obs_last_event(events)`，绑到的是**上一拍**的事件（实测：13 次 tackle
         // 全部没绑到任何 Tackle 事件，而把 `contest_started` 绑到了更早的 beat）。
         obs_event: None,
@@ -5330,7 +5483,7 @@ fn emit_tackle_highlight_impl(
             movers.push(p);
         }
     }
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
     let event = Event {
         t, type_: EventType::Tackle, subject: def_id,
         carrier: Some(victim),
@@ -5502,7 +5655,7 @@ fn finalize_highlight(
             // `OpenEpisode` 目标会自动落空 → 只归 restart。
             obs_bind(events, obs, action_event);
             let movers = beat_movers(st, rng, t, &[kickoff_id], &[kickoff_id]);
-            events.push(beat_event(t, None, None, movers));
+            st.set_pending_beat(None, None, movers);
         }
         HighlightOutcome::ShotSavedCaught { gk, save_pos } => {
             st.ball_pos = save_pos;
@@ -5530,6 +5683,9 @@ fn finalize_highlight(
                 source: TransitionSource::SaveCaught,
             });
             emit_beat_with_main(st, rng, events, t);
+            // S3a：`obs_bind_last` 把事实绑到「本拍最后一条事件」——beat 必须先 flush
+            // （否则它还在 pending_beat 里，最后一条会退化成上一拍的 beat）。
+            emit_segment(st, events, t, DECISION_DT);
             // 门将持球后的这记带球 beat 属于新 episode（控制已在上面的提交点建立）。
             obs_bind_last(events, obs);
         }
@@ -5736,6 +5892,8 @@ fn finalize_highlight(
             // 混进 episode 的事件序列。
             let _ = action_event;
             emit_beat_with_main(st, rng, events, t);
+            // S3a：绑对象同样要求本拍 beat 已在 events 里（见上）。
+            emit_segment(st, events, t, DECISION_DT);
             // 原 carrier 继续带球：本拍 beat 是 episode 的进展事件，故**只绑对象**。
             // 不能用 `obs_bind_last`——它会把自上次扫描以来的遗留事实一并绑到这条 beat 上，
             // 而 Beat 并不是它们的动作来源（tackle 事件才是）。
@@ -5787,7 +5945,7 @@ fn start_goal_kick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Ev
         outcome: HighlightOutcome::GoalKick { land, dir },
     });
     let movers = beat_movers(st, rng, t, &[gk_id], &[gk_id]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// 开始角球重开：按出底线点 x/y 就近取角，发球者 = 攻方离角旗最近外场球员，进入 RestartPrep 准备期
@@ -5859,7 +6017,7 @@ fn advance_restart_prep(
         commit_beat_positions(st, &mut movers, &frozen, &[]);
         for m in &movers { st.last_emitted[m.id as usize] = (m.to_x, m.to_y); }
         let ball = BallState { x: target.0, y: target.1, x2: target.0, y2: target.1, speed: 0.1, loose: true };
-        events.push(beat_event(t, None, Some(ball), movers));
+        st.set_pending_beat(None, Some(ball), movers);
         return;
     }
     // 发球者已到位：角球需继续等攻方包抄（min ticks），期间其他球员继续跑位
@@ -5870,7 +6028,7 @@ fn advance_restart_prep(
         let frozen: [i32; 0] = [];
         let movers = beat_movers(st, rng, t, &[player], &frozen);
         let ball = BallState { x: target.0, y: target.1, x2: target.0, y2: target.1, speed: 0.1, loose: true };
-        events.push(beat_event(t, None, Some(ball), movers));
+        st.set_pending_beat(None, Some(ball), movers);
         return;
     }
     // 包抄到位 → 触发发球高亮
@@ -5938,7 +6096,7 @@ fn emit_corner_kick(
         outcome: HighlightOutcome::CornerKick { land, dir },
     });
     let movers = beat_movers(st, rng, t, &[kicker], &[kicker]);
-    events.push(beat_event(t, None, None, movers));    let _ = obs; // P15：交付的观察提交在 finalize（落点争抢 / 接球控制）
+    st.set_pending_beat(None, None, movers);    let _ = obs; // P15：交付的观察提交在 finalize（落点争抢 / 接球控制）
 }
 
 /// 界外球掷球高亮：出界点（边线）→ 附近队友（pass 短传 h=0），接球者持球（复用 PassCaught）
@@ -5978,7 +6136,7 @@ fn emit_throw_in(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Even
         },
     });
     let movers = beat_movers(st, rng, t, &[thrower, to], &[thrower, to]);
-    events.push(beat_event(t, None, None, movers));    let _ = obs; // P15：交付的观察提交在 finalize（`PassCaught` 建立控制）
+    st.set_pending_beat(None, None, movers);    let _ = obs; // P15：交付的观察提交在 finalize（`PassCaught` 建立控制）
 }
 
 /// 任意球发球高亮（犯规后重开）：犯规点 → 就近队友（pass 短传 h=0、detail=free_kick、subject=发球者），
@@ -6020,7 +6178,7 @@ fn emit_free_kick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Eve
         },
     });
     let movers = beat_movers(st, rng, t, &[kicker, to], &[kicker, to]);
-    events.push(beat_event(t, None, None, movers));    let _ = obs; // P15：交付的观察提交在 finalize（`PassCaught` 建立控制）
+    st.set_pending_beat(None, None, movers);    let _ = obs; // P15：交付的观察提交在 finalize（`PassCaught` 建立控制）
 }
 
 /// 开始松散球（D11）：选追逐者，记录滚动方向
@@ -6090,6 +6248,8 @@ fn advance_loose(
             let branch_event = obs_highlight_event(st);
             obs_bind(events, obs, branch_event);
             if branch_event.is_none() {
+                // S3a：拿球分支的 beat 还在 pending_beat；先 flush 再绑「本拍最后一条事件」。
+                emit_segment(st, events, t, DECISION_DT);
                 obs_bind_last(events, obs);
             }
             return;
@@ -6124,6 +6284,8 @@ fn advance_loose(
             Some(observation::EpisodeEndReason::ControlLost),
             observation::ControlFactBasis::EngineState,
         );
+        // S3a：拾取事实的来源 = 本拍带球 beat；它必须先 flush 才是最后一条事件。
+        emit_segment(st, events, t, DECISION_DT);
         obs_bind_last(events, obs);
         return;
     }
@@ -6164,7 +6326,7 @@ fn advance_loose(
         x: ball_start.0, y: ball_start.1, x2: ball_end.0, y2: ball_end.1,
         speed: speed_now.max(0.1), loose: true,
     };
-    events.push(beat_event(t, None, Some(ball), movers));
+    st.set_pending_beat(None, Some(ball), movers);
 }
 
 // ---- P6 批次1：角球争抢结果分支（battle 攻/防胜）----
@@ -6280,7 +6442,7 @@ fn emit_header_shot(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<E
         outcome,
     });
     let movers = beat_movers(st, rng, t, &[header, gk_id], &[header, gk_id]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// 头球摆渡：pass 给队友（subject=攻方 chaser，无 detail、h=0），接球者持球
@@ -6335,7 +6497,7 @@ fn emit_header_flick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<
         action_event_index,
     );
     let movers = beat_movers(st, rng, t, &[header, to], &[header, to]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
 }
 
 /// 防方胜：防方 chaser 移动到位（carrier=防方 chaser）→ 就地头球解围分支（解围 70% / 出底线 20% / 出边线 10%）
@@ -6494,7 +6656,7 @@ fn emit_clearance(
         outcome,
     });
     let movers = beat_movers(st, rng, t, &[def], &[def]);
-    events.push(beat_event(t, None, None, movers));
+    st.set_pending_beat(None, None, movers);
     let _ = obs; // P15：解围的观察提交在 finalize（落点松散球 / 出界重开）
 }
 
@@ -6516,7 +6678,7 @@ fn advance_dead_ball(
         if t < kickoff_end {
             // 排除开球者（kickoff 事件已由传球者锚点驱动，避免双重驱动）
             let movers = beat_movers(st, rng, t, &[kickoff_id], &[kickoff_id]);
-            events.push(beat_event(t, None, None, movers));
+            st.set_pending_beat(None, None, movers);
         } else {
             st.dead_ball = None;
             // P15（开球专线 2）：**只有这里等飞行**——`st.dead_ball = None` 是「比赛已恢复」的
@@ -6535,6 +6697,8 @@ fn advance_dead_ball(
                 observation::ControlFactBasis::EngineState,
             );
             emit_beat_with_main(st, rng, events, t);
+            // S3a：先 flush 本拍 beat，`obs_bind_last` 才会绑到它而不是上一拍。
+            emit_segment(st, events, t, DECISION_DT);
             // 本拍那记 `main` beat 就是比赛恢复的事件来源。
             obs_bind_last(events, obs);
         }
@@ -6544,7 +6708,7 @@ fn advance_dead_ball(
         // 庆祝阶段（goal 后 2 tick）
         st.dead_ball.as_mut().unwrap().remaining -= 1;
         let movers = beat_movers(st, rng, t, &[kickoff_id], &[kickoff_id]);
-        events.push(beat_event(t, None, None, movers));
+        st.set_pending_beat(None, None, movers);
         return;
     }
     if goal && !preparing {
@@ -6564,7 +6728,7 @@ fn advance_dead_ball(
         obs_bind(events, obs, obs_last_event(events));
         st.dead_ball.as_mut().unwrap().preparing = true;
         let movers = beat_movers(st, rng, t, &[kickoff_id], &[kickoff_id]);
-        events.push(beat_event(t, None, None, movers));
+        st.set_pending_beat(None, None, movers);
         return;
     }
     if preparing {
@@ -6583,7 +6747,7 @@ fn advance_dead_ball(
             let frozen: [i32; 0] = []; // 开球者可被分离推动（分离覆盖全员）
             commit_beat_positions(st, &mut movers, &frozen, &[]);
             for m in &movers { st.last_emitted[m.id as usize] = (m.to_x, m.to_y); }
-            events.push(beat_event(t, None, None, movers));
+            st.set_pending_beat(None, None, movers);
             return;
         }
         // 到中圈 → fall through 到 kickoff
@@ -10386,6 +10550,8 @@ mod tests {
                 t,
                 &mut observation::BehaviorObservationRecorder::disabled(),
             );
+            // S3a：advance_* 只写 pending_beat；直接驱动路径需自行 flush 后才可见 beat。
+            emit_segment(&mut st, &mut events, t, DECISION_DT);
             assert_eq!(st.loose.as_ref().and_then(|l| l.battle), st_before,
                 "第 {} 拍后 battle 双追逐者身份漂移", step);
             let beat = events.iter().find(|e| e.type_ == EventType::Beat)
@@ -11604,13 +11770,15 @@ mod tests {
             &mut st, &mut rng, &mut events, 1.0, 11,
             &mut observation::BehaviorObservationRecorder::disabled(),
         );
-        for e in &events {
-            if e.type_ != EventType::Beat { continue; }
-            let ms = e.movers.as_ref().expect("tackle 拍应有 movers");
-            let mut seen = HashSet::new();
-            for m in ms {
-                assert!(seen.insert(m.id), "beat.movers 同 id 重复：id={}（viewer 会抛 beat mover id duplicate）", m.id);
-            }
+        // S3a：emit 只写 pending_beat；flush 后再检查（否则本测试会空转成「无 beat 可查」）。
+        emit_segment(&mut st, &mut events, 1.0, DECISION_DT);
+        let mut beats = events.iter().filter(|e| e.type_ == EventType::Beat);
+        let beat = beats.next().expect("tackle 拍应有 beat（pending_beat 未 flush？）");
+        assert!(beats.next().is_none(), "tackle 拍不应有第二条 beat");
+        let ms = beat.movers.as_ref().expect("tackle 拍应有 movers");
+        let mut seen = HashSet::new();
+        for m in ms {
+            assert!(seen.insert(m.id), "beat.movers 同 id 重复：id={}（viewer 会抛 beat mover id duplicate）", m.id);
         }
     }
 
@@ -12439,6 +12607,8 @@ mod tests {
         }
         while st.highlight.is_some() {
             finalize_highlight(&mut st, &mut rng, &mut events, dur, &mut observation::BehaviorObservationRecorder::disabled());
+            // S3a：finalize 只写 pending_beat，测试排空需与生产排空一样 flush。
+            emit_segment(&mut st, &mut events, dur, 0.0);
         }
         (st, events)
     }
@@ -13482,10 +13652,588 @@ mod tests {
         );
     }
 
+    // ==== C1a S3a：scheduler 骨架 + pending_beat 单一发射点 ====
 
+    fn fnv1a64(mut h: u64, bytes: &[u8]) -> u64 {
+        for b in bytes {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h
+    }
 
+    /// S3a 切片多重集指纹：对每个事件的 `to_json()` 原始串**排序**后做 FNV-1a 64。
+    ///
+    /// 排序只抹掉**同 t 事件顺序**（S3a 唯一预期变序：tackle 由 beat 先改为事件先），
+    /// 重复项保留 → 是**多重集**判据，不是全流字节哈希、也不是去重集合。
+    /// `notes/c1a-slice-streams.json` 的 Node 测量用同一算法（UTF-8 字节 + `0x1f` 分隔）。
+    pub(crate) fn event_multiset_digest(events: &[Event]) -> u64 {
+        let mut sigs: Vec<String> = events.iter().map(|e| e.to_json()).collect();
+        sigs.sort();
+        let mut h = 0xcbf29ce484222325u64;
+        for s in &sigs {
+            h = fnv1a64(h, s.as_bytes());
+            h ^= 0x1f;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h
+    }
 
+    /// S2a 基线（dur=5400，seed 1..=8）的事件/beat 多重集指纹与计数。
+    ///
+    /// 出处：S3a 改动前 HEAD（S2a）构建的 wasm（sha256 `96914d…`，事件流与 S1 逐位相同）
+    /// 用 `openspec/changes/p1-motion-integration/notes/c1a-slice-streams.json` 记录的
+    /// Node 命令实测。元组 = `(seed, multiset_fnv1a64, event_count, beat_count)`。
+    pub(crate) const S2A_MULTISET: [(u64, u64, usize, usize); 8] = [
+        (1, 0xa6d5be834b47a0d7, 11715, 10741),
+        (2, 0x4d89fe582b1e39c1, 11724, 10749),
+        (3, 0xde551160aee2707a, 11705, 10740),
+        (4, 0x0ed84c772fca34d9, 11713, 10735),
+        (5, 0xb86f1913af0f33d7, 11734, 10743),
+        (6, 0x5d61d47bbc1367b6, 11732, 10742),
+        (7, 0x33d0889466d44e05, 11691, 10727),
+        (8, 0xe00b11278dd361ca, 11729, 10739),
+    ];
 
+    pub(crate) struct SliceMultiset {
+        pub seed: u64,
+        pub digest: u64,
+        pub events: usize,
+        pub beats: usize,
+        pub type_counts: Vec<(&'static str, usize)>,
+    }
+
+    /// 当前代码的 8 seed 切片多重集（`OnceLock` 缓存：lib/motion 两组 S3a 测试共用一次
+    /// ~28s 的 8 场全场比赛，避免重复跑）。
+    fn s2a_slice_under_test() -> &'static [SliceMultiset] {
+        static CACHE: std::sync::OnceLock<Vec<SliceMultiset>> = std::sync::OnceLock::new();
+        CACHE.get_or_init(|| {
+            let cfg = MatchConfig {
+                match_duration_seconds: 5400.0,
+                demo_mode: false,
+                model_version: MODEL_VERSION,
+            };
+            S2A_MULTISET
+                .iter()
+                .map(|&(seed, ..)| {
+                    let events = match_events(
+                        seed,
+                        cfg,
+                        &mut observation::BehaviorObservationRecorder::disabled(),
+                    );
+                    let mut type_counts: Vec<(&'static str, usize)> = Vec::new();
+                    for e in &events {
+                        let name = e.type_.as_str();
+                        match type_counts.iter_mut().find(|(n, _)| *n == name) {
+                            Some((_, c)) => *c += 1,
+                            None => type_counts.push((name, 1)),
+                        }
+                    }
+                    type_counts.sort_by_key(|(n, _)| *n);
+                    SliceMultiset {
+                        seed,
+                        digest: event_multiset_digest(&events),
+                        events: events.len(),
+                        beats: events.iter().filter(|e| e.type_ == EventType::Beat).count(),
+                        type_counts,
+                    }
+                })
+                .collect()
+        })
+        .as_slice()
+    }
+
+    /// 共用断言：当前 8 seed 流与 S2a 的**事件/beat 多重集**逐 seed 相同。
+    ///
+    /// 取代 S2a 的「全流字节哈希与 S1 相同」判据（S3a 有意把 tackle 的 beat 从事件前
+    /// 移到事件后 → 全流字节必变；多重集不变才是「只改序、没改内容」的证据）。
+    pub(crate) fn assert_s2a_multiset_matches() {
+        let got = s2a_slice_under_test();
+        assert_eq!(got.len(), S2A_MULTISET.len(), "切片 seed 数不一致");
+        for (g, &(seed, digest, n_events, n_beats)) in got.iter().zip(S2A_MULTISET.iter()) {
+            assert_eq!(g.seed, seed);
+            assert_eq!(
+                g.events, n_events,
+                "seed {seed}: 事件数 {} != S2a {n_events}",
+                g.events
+            );
+            assert_eq!(
+                g.beats, n_beats,
+                "seed {seed}: beat 数 {} != S2a {n_beats}",
+                g.beats
+            );
+            assert_eq!(
+                g.digest, digest,
+                "seed {seed}: 事件/beat 多重集与 S2a 不同（顺序无关指纹）——\
+                 除 tackle 同 t 变序外，内容/时间戳不得漂移"
+            );
+        }
+    }
+
+    #[test]
+    fn scheduler_preserves_event_beat_multiset() {
+        assert_s2a_multiset_matches();
+        for s in s2a_slice_under_test() {
+            println!(
+                "[s3a multiset] seed={} events={} beats={} digest={:016x} types={:?}",
+                s.seed, s.events, s.beats, s.digest, s.type_counts
+            );
+        }
+    }
+
+    /// 复刻 `match_events` 的初始状态/事件（用于与 scheduler 逐拍 lockstep 对账）。
+    fn fresh_match(seed: u64) -> (MatchState, SeededRng, Vec<Event>) {
+        let lineup = default_lineup();
+        let mut events = Vec::new();
+        events.push(lineup_event(0.0, &lineup));
+        events.push(Event {
+            t: 0.0, type_: EventType::Kickoff, subject: 9,
+            from: Some(9), to: Some(10),
+            x: 0.5, y: 0.5, x2: Some(0.55), y2: Some(0.5),
+            result: Some("success".to_string()), speed: Some(14.0), lead: Some(0.1),
+            receiver_x: Some(0.62), receiver_y: Some(0.65),
+            ..Event::default()
+        });
+        let mut st = MatchState::new(&lineup);
+        st.pos[9] = (0.5, 0.5);
+        st.pos[10] = (0.55, 0.5);
+        st.carrier_from = (0.55, 0.5);
+        (st, SeededRng::new(seed), events)
+    }
+
+    /// scheduler 的 decision 序列 = `[0.5, 1.0, …]`，且每 decision 恰调一次 `decision_at`。
+    ///
+    /// 观察方式：带 recorder 的 `match_events` 每 decision 记一拍快照；与「手动每 decision
+    /// 调一次 tick」逐拍比对 `(t, pos, ball)`。少调/多调任何一拍都会位置漂移或 t 序列错位。
+    #[test]
+    fn scheduler_calls_tick_once_per_decision() {
+        let dur = 30.0;
+        let seed = 7;
+        let cfg = MatchConfig {
+            match_duration_seconds: dur,
+            demo_mode: false,
+            model_version: MODEL_VERSION,
+        };
+        let dm = simulate_with_behavior_observations(seed, cfg);
+
+        let (mut st, mut rng, mut events) = fresh_match(seed);
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let mut s = DECISION_DT;
+        let mut i = 0usize;
+        while s < dur {
+            assert!(decision_due(s), "scheduler 边界 {s} 不是 decision");
+            tick(&mut st, &mut rng, &mut events, s, &mut obs);
+            let snap = dm
+                .state_snapshots
+                .get(i)
+                .unwrap_or_else(|| panic!("decision t={s} 缺快照——scheduler 少调了 tick？"));
+            assert_eq!(
+                snap.t.value.to_bits(),
+                s.to_bits(),
+                "第 {i} 拍快照 t={} != decision t={s}",
+                snap.t.value
+            );
+            assert_eq!(
+                snap.pos, st.pos,
+                "t={s}: 快照位置 != 手动 tick 后位置（scheduler 多调/少调 tick？）"
+            );
+            assert_eq!(
+                snap.ball, st.ball_pos,
+                "t={s}: 快照球位 != 手动 tick 后球位"
+            );
+            i += 1;
+            s += DECISION_DT;
+        }
+        assert_eq!(
+            i,
+            dm.state_snapshots.len(),
+            "decision 数 {i} != 快照数 {}——scheduler 未做到每 decision 恰一次 tick",
+            dm.state_snapshots.len()
+        );
+    }
+
+    /// 旧快照点不变：快照 = 本 tick **决策/事件后**的状态（beat 的 `to`），不是 tick 前/段首。
+    #[test]
+    fn scheduler_snapshot_still_after_tick() {
+        let dur = 60.0;
+        let cfg = MatchConfig {
+            match_duration_seconds: dur,
+            demo_mode: false,
+            model_version: MODEL_VERSION,
+        };
+        let dm = simulate_with_behavior_observations(1, cfg);
+        let by_t: std::collections::BTreeMap<u64, &[(f64, f64); 22]> = dm
+            .state_snapshots
+            .iter()
+            .map(|s| (s.t.value.to_bits(), &s.pos))
+            .collect();
+        let mut checked_moved = 0usize;
+        for e in dm.events.iter().filter(|e| e.type_ == EventType::Beat) {
+            let Some(snap) = by_t.get(&e.t.to_bits()) else {
+                continue; // 终场排空拍（t==dur）不属于 decision 快照
+            };
+            if let Some(main) = &e.main {
+                if main.x != main.x2 || main.y != main.y2 {
+                    assert_eq!(
+                        snap[main.subject as usize],
+                        (main.x2, main.y2),
+                        "t={} main.subject={}：快照 != beat.to（快照不在 tick 之后？）",
+                        e.t, main.subject
+                    );
+                    checked_moved += 1;
+                }
+            }
+            if let Some(ms) = &e.movers {
+                for m in ms {
+                    if m.from_x != m.to_x || m.from_y != m.to_y {
+                        assert_eq!(
+                            snap[m.id as usize],
+                            (m.to_x, m.to_y),
+                            "t={} mover id={}：快照 != beat.to（快照不在 tick 之后？）",
+                            e.t, m.id
+                        );
+                        checked_moved += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            checked_moved > 100,
+            "移动投影检查样本不足（{checked_moved}）——测试空转"
+        );
+    }
+
+    /// 每个段边界至多一条 beat；pass/shot/tackle 边界恰有一条（emit 内部不得再 push）。
+    #[test]
+    fn scheduler_beat_emitted_exactly_once_per_boundary() {
+        let dur = 300.0;
+        let cfg = MatchConfig {
+            match_duration_seconds: dur,
+            demo_mode: false,
+            model_version: MODEL_VERSION,
+        };
+        let boundaries = (dur / DECISION_DT).ceil() as usize - 1;
+        let mut acted = 0usize;
+        for seed in 1..=8u64 {
+            let events = match_events(
+                seed,
+                cfg,
+                &mut observation::BehaviorObservationRecorder::disabled(),
+            );
+            let mut beat_at: std::collections::BTreeMap<u64, usize> =
+                std::collections::BTreeMap::new();
+            for e in events.iter().filter(|e| e.type_ == EventType::Beat) {
+                *beat_at.entry(e.t.to_bits()).or_insert(0) += 1;
+            }
+            for (&t_bits, &n) in &beat_at {
+                let t = f64::from_bits(t_bits);
+                assert_eq!(
+                    n, 1,
+                    "seed {seed} t={t}: 同一边界出现 {n} 条 beat（应恰 1 条）——\
+                     有 emit 内部绕过 pending_beat 直接 push？"
+                );
+                assert!(
+                    (decision_due(t) && t < dur) || t == dur,
+                    "seed {seed}: beat t={t} 不在 decision 网格且非终场排空"
+                );
+            }
+            assert!(!beat_at.is_empty(), "seed {seed}: 没有任何 beat");
+            assert!(
+                beat_at.len() <= boundaries + 1,
+                "seed {seed}: beat 边界数 {} > decision 边界数 {boundaries}+终场 1",
+                beat_at.len()
+            );
+            for e in &events {
+                if matches!(
+                    e.type_,
+                    EventType::Pass | EventType::Shot | EventType::Tackle
+                ) {
+                    assert!(
+                        beat_at.contains_key(&e.t.to_bits()),
+                        "seed {seed}: t={} 的 {} 边界没有 beat（emit 漏写 pending_beat？）",
+                        e.t,
+                        e.type_.as_str()
+                    );
+                    acted += 1;
+                }
+            }
+        }
+        assert!(
+            acted > 100,
+            "pass/shot/tackle 边界样本不足（{acted}）——测试空转"
+        );
+    }
+
+    /// 同 t 顺序合同（D2.3）：非 beat 事件先、beat 后。tackle 由旧「beat 先」改为
+    /// 「事件先」；pass/shot 保持「事件先」。
+    #[test]
+    fn scheduler_same_t_order_events_before_beat() {
+        let dur = 1200.0;
+        let cfg = MatchConfig {
+            match_duration_seconds: dur,
+            demo_mode: false,
+            model_version: MODEL_VERSION,
+        };
+        let mut checked = 0usize;
+        let mut checked_tackle = 0usize;
+        let mut checked_pass_shot = 0usize;
+        for seed in 1..=8u64 {
+            let events = match_events(
+                seed,
+                cfg,
+                &mut observation::BehaviorObservationRecorder::disabled(),
+            );
+            let beat_at: std::collections::BTreeMap<u64, usize> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.type_ == EventType::Beat)
+                .map(|(i, e)| (e.t.to_bits(), i))
+                .collect();
+            for (i, e) in events.iter().enumerate() {
+                if e.type_ == EventType::Beat || e.t >= dur {
+                    continue;
+                }
+                if let Some(&beat_i) = beat_at.get(&e.t.to_bits()) {
+                    assert!(
+                        i < beat_i,
+                        "seed {seed} t={}: 非 beat 事件 {} 出现在 beat 之后（D2.3 要求事件先/beat 后）",
+                        e.t,
+                        e.type_.as_str()
+                    );
+                    checked += 1;
+                }
+                if e.type_ == EventType::Tackle {
+                    let beat_i = events
+                        .iter()
+                        .position(|b| b.type_ == EventType::Beat && b.t == e.t)
+                        .unwrap_or_else(|| panic!("seed {seed} t={}: tackle 边界没有 beat", e.t));
+                    assert!(
+                        i < beat_i,
+                        "seed {seed} t={}: tackle 事件在 beat 之后（beat 索引 {beat_i}）",
+                        e.t
+                    );
+                    checked_tackle += 1;
+                }
+                if matches!(e.type_, EventType::Pass | EventType::Shot) {
+                    let beat_i = events
+                        .iter()
+                        .position(|b| b.type_ == EventType::Beat && b.t == e.t)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "seed {seed} t={}: {} 边界没有 beat",
+                                e.t,
+                                e.type_.as_str()
+                            )
+                        });
+                    assert!(
+                        i < beat_i,
+                        "seed {seed} t={}: {} 顺序改变（应事件先/beat 后）",
+                        e.t,
+                        e.type_.as_str()
+                    );
+                    checked_pass_shot += 1;
+                }
+            }
+        }
+        assert!(checked > 1_000, "同 t 事件样本不足（{checked}）——测试空转");
+        assert!(checked_tackle > 10, "tackle 样本不足（{checked_tackle}）——测试空转");
+        assert!(
+            checked_pass_shot > 300,
+            "pass/shot 样本不足（{checked_pass_shot}）——测试空转"
+        );
+    }
+
+    /// 生产段只允许 `emit_segment`/定义出现 `beat_event(`：所有 emit/finalize/advance
+    /// 必须写 `pending_beat`。
+    #[test]
+    fn scheduler_no_internal_beat_event_calls() {
+        let src = include_str!("lib.rs");
+        let prod = src.split("#[cfg(test)]").next().expect("源文件应有测试段");
+        assert!(
+            prod.contains("fn emit_segment("),
+            "源扫描定位错误（生产段里找不到 emit_segment）"
+        );
+        let mut current = "";
+        let mut hits: Vec<(String, String)> = Vec::new();
+        for line in prod.lines() {
+            if line.starts_with("fn ") {
+                current = line[3..].split(['(', ' ']).next().unwrap_or("");
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if line.contains("beat_event(") {
+                hits.push((current.to_string(), line.trim().to_string()));
+            }
+        }
+        assert!(!hits.is_empty(), "生产段没有 beat_event( 调用——扫描空转？");
+        for (fname, line) in &hits {
+            assert!(
+                fname == "beat_event" || fname == "emit_segment",
+                "`beat_event(` 出现在 `{fname}`——生产段只允许 emit_segment（定义除外）：`{line}`"
+            );
+        }
+        // 反向覆盖：定义与发射点都必须真的存在。
+        assert!(
+            hits.iter().any(|(f, _)| f == "beat_event"),
+            "找不到 beat_event 定义"
+        );
+        assert!(
+            hits.iter().any(|(f, _)| f == "emit_segment"),
+            "找不到 emit_segment 里的唯一 push"
+        );
+    }
+
+    /// finalize 与 decision 同边界（t_end == decision）：按字段合并成**一条** beat；
+    /// main/ball 取后写者（decision 后状态），movers 按 id 后写覆盖且不重复，事件先于 beat。
+    #[test]
+    fn scheduler_pending_beat_merge_finalize_decision() {
+        // 构造高亮 t_end == decision 边界 2.0（PassCaught → finalize 写一条 main beat）。
+        let lineup = default_lineup();
+        let mut st = MatchState::new(&lineup);
+        st.carrier = 10;
+        st.carrier_from = (0.55, 0.5);
+        st.pos[10] = (0.55, 0.5);
+        st.ball_pos = (0.55, 0.5);
+        st.highlight = Some(Highlight {
+            obs_event: None,
+            t_start: 1.0,
+            t_end: 2.0,
+            participants: vec![(10, (0.62, 0.5))],
+            outcome: HighlightOutcome::PassCaught {
+                receiver: 10,
+                catch_pos: (0.62, 0.5),
+            },
+        });
+        let mut rng = SeededRng::new(11);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        finalize_highlight(&mut st, &mut rng, &mut events, 2.0, &mut obs);
+
+        // 记录 finalize 侧 payload（main 主体 + mover ids），随后让 decision 侧覆盖。
+        let (finalize_main_subject, finalize_ids) = {
+            let p = st
+                .pending_beat
+                .as_ref()
+                .expect("finalize 应写 pending_beat（t_end==decision）");
+            (
+                p.main.as_ref().map(|m| m.subject),
+                p.movers.iter().map(|m| m.id).collect::<Vec<i32>>(),
+            )
+        };
+        assert!(
+            !finalize_ids.is_empty(),
+            "finalize 的 beat 应有 movers（否则合并测试空转）"
+        );
+        let overwrite_id = finalize_ids[0];
+
+        let decision_main = MainAction {
+            subject: 10,
+            x: 0.62,
+            y: 0.5,
+            x2: 0.64,
+            y2: 0.51,
+            speed: 5.0,
+            touch_freq: 1.5,
+        };
+        let decision_ball = BallState {
+            x: 0.62,
+            y: 0.5,
+            x2: 0.64,
+            y2: 0.51,
+            speed: 0.1,
+            loose: true,
+        };
+        st.set_pending_beat(
+            Some(decision_main.clone()),
+            Some(decision_ball.clone()),
+            vec![
+                Mover {
+                    id: overwrite_id,
+                    from_x: 0.0,
+                    from_y: 0.0,
+                    to_x: 0.99,
+                    to_y: 0.99,
+                    speed: 9.0,
+                    action: "run".to_string(),
+                },
+                Mover {
+                    id: 3,
+                    from_x: 0.1,
+                    from_y: 0.1,
+                    to_x: 0.2,
+                    to_y: 0.2,
+                    speed: 7.0,
+                    action: "run".to_string(),
+                },
+            ],
+        );
+        // 边界上先落一条非 beat 事件（如 decision 产生的 whistle），flush 必须在其后。
+        let marker_index = events.len();
+        events.push(Event {
+            t: 2.0,
+            type_: EventType::Whistle,
+            ..Event::default()
+        });
+        emit_segment(&mut st, &mut events, 2.0, DECISION_DT);
+        assert!(st.pending_beat.is_none(), "flush 后 pending_beat 应清空");
+
+        let beats: Vec<(usize, &Event)> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.type_ == EventType::Beat && e.t == 2.0)
+            .collect();
+        assert_eq!(beats.len(), 1, "同一边界只应 flush 一条 beat");
+        let (beat_index, beat) = beats[0];
+        assert!(
+            marker_index < beat_index,
+            "非 beat 事件必须在 beat 之前（D2.3）"
+        );
+
+        let main = beat
+            .main
+            .as_ref()
+            .expect("合并后 main 应取后写者（decision）");
+        assert_eq!(main.subject, decision_main.subject);
+        assert_eq!((main.x2, main.y2), (0.64, 0.51));
+        if let Some(fs) = finalize_main_subject {
+            assert_eq!(
+                fs, decision_main.subject,
+                "本测试构造下两侧 main 主体相同（覆盖由坐标断言证明）"
+            );
+        }
+        let ball = beat
+            .ball
+            .as_ref()
+            .expect("合并后 ball 应取后写者（decision；finalize 侧为 None）");
+        assert_eq!(
+            (ball.x, ball.y, ball.x2, ball.y2, ball.speed, ball.loose),
+            (
+                decision_ball.x,
+                decision_ball.y,
+                decision_ball.x2,
+                decision_ball.y2,
+                decision_ball.speed,
+                decision_ball.loose
+            )
+        );
+        let movers = beat.movers.as_ref().expect("merged movers");
+        let ids: Vec<i32> = movers.iter().map(|m| m.id).collect();
+        let mut uniq = ids.clone();
+        uniq.sort_unstable();
+        uniq.dedup();
+        assert_eq!(uniq.len(), ids.len(), "movers 出现重复 id：{ids:?}");
+        for id in &finalize_ids {
+            assert!(ids.contains(id), "finalize-only mover id={id} 被丢弃");
+        }
+        assert!(ids.contains(&3), "后写的新 mover id=3 未保留");
+        let overwritten = movers.iter().find(|m| m.id == overwrite_id).unwrap();
+        assert_eq!(
+            (overwritten.to_x, overwritten.to_y),
+            (0.99, 0.99),
+            "同 id mover 应后写覆盖"
+        );
+    }
 }
 
 

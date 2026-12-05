@@ -73,5 +73,54 @@
       "event_count": 11729,
       "beat_count": 10739
     }
-  ]
+  ],
+  "s3a": {
+    "slice": "s3a",
+    "description": "C1a S3a 切片（scheduler 骨架 + pending_beat 单发射点，仍 2Hz beat/旧快照点）。因 tackle 同 t 顺序由「beat 先/事件后」改为「事件先/beat 后」（D2.3），S3a 与 S2a 的对照判据是 8 seed 的**事件/beat 多重集**（顺序无关）+ 同 t 顺序规则；同时落盘 S3a 自身的 8 seed **全流 sha256** 供 S2b 逐字节对照（S2b 无预期行为变化）。",
+    "measurement": {
+      "seed_set": [1, 2, 3, 4, 5, 6, 7, 8],
+      "duration_seconds": 5400,
+      "config": { "match_duration_seconds": 5400 },
+      "multiset_digest_basis": "对每条事件的 Event::to_json() 原始串排序（重复项保留），逐串取 UTF-8 字节做 FNV-1a 64，串间以 0x1f 分隔。排序只抹掉同 t 事件顺序；任何内容/时间戳/计数变化都会改变 digest。",
+      "multiset_digest_hex_width": 16,
+      "reference_source": "S2a 基线多重集实测自 S1 wasm（sha256 96914d445c1a58557145a3098931f496db71cb63c3bd338bda80ad77583c64a2，见本文件 slice=s1 的 wasm 记录）；S2a commit db0e068 未重基线 wasm，其事件流与 S1 逐位相同（commit 说明与 8 seed 计数/多重集一致）。用该 wasm 的原始 JSON 按上述算法在 Node 侧实测。",
+      "rust_reference": "engine/src/lib.rs tests::S2A_MULTISET（同 8 个 digest）；测试 scheduler_preserves_event_beat_multiset / motion::target::stream_multiset_equals_s2a 逐 seed 对账。",
+      "s3a_stream_reference_source": "当前 S3a 树重建 wasm（sha256 6d174fad1d0f12c1303037756ad2a9a37c82f60599d84815860212e6ef77e579）的 simulate 原始 JSON；用于 S2b「与 S3a 逐字节相同」对照。",
+      "s3a_wasm_path": "engine/target/wasm32-unknown-unknown/release/fm_engine.wasm",
+      "s3a_wasm_sha256": "6d174fad1d0f12c1303037756ad2a9a37c82f60599d84815860212e6ef77e579",
+      "s3a_build_command": "(cd engine && cargo build --target wasm32-unknown-unknown --release)",
+      "stream_sha256_basis": "wasm.simulate(seed, cfg) 返回的原始 UTF-8 JSON 串（不 parse/re-stringify）的 sha256；event/beat 计数是 JSON.parse(raw) 后逐条统计。",
+      "stream_sha256_command": "node --input-type=module -e 'import {readFileSync} from \"node:fs\"; import {createHash} from \"node:crypto\"; const wasmBytes=readFileSync(\"engine/target/wasm32-unknown-unknown/release/fm_engine.wasm\"); const {instance}=await WebAssembly.instantiate(wasmBytes,{}); const w=instance.exports; const enc=new TextEncoder(), dec=new TextDecoder(); for(let seed=1;seed<=8;seed++){const cfg=enc.encode(JSON.stringify({match_duration_seconds:5400})); new Uint8Array(w.memory.buffer,1024,cfg.length).set(cfg); w.simulate(BigInt(seed),1024,cfg.length); const raw=dec.decode(new Uint8Array(w.memory.buffer,w.get_json_ptr(),w.get_json_length())); const ev=JSON.parse(raw); console.log(seed, createHash(\"sha256\").update(raw).digest(\"hex\"), ev.length, ev.filter(e=>e.type===\"beat\").length);}'",
+      "s3a_vs_s2a_multiset_equal": true,
+      "same_t_order_rule": [
+        "非 beat 事件先（引擎发射顺序，确定性），beat 最后（D2.3）",
+        "beat 描述这些事件之后的段；每个段边界至多一条 beat",
+        "重开判定段（finalize 进入 restart_prep：corner/throw-in/free-kick）不产 beat",
+        "进球后 kickoff 发球 tick / 犯规 tick 不产 beat（既有例外，未改）"
+      ],
+      "same_t_order_changes": [
+        {
+          "path": "tackle",
+          "old": "beat 先（emit_tackle_highlight_impl 内 push），Tackle 事件后",
+          "s3a": "Tackle 事件先，beat 在边界末尾统一 flush",
+          "reason": "D2.3「非 beat 事件先、beat 后」"
+        }
+      ],
+      "same_t_order_unchanged": [
+        "pass（success/intercepted/lost/out）", "shot（含 header）",
+        "goal kick", "corner", "throw-in", "free-kick", "dead-ball/restart",
+        "goal finalize（ShotGoal）", "loose-ball beat", "restart-prep beat"
+      ]
+    },
+    "seeds": [
+      { "seed": 1, "stream_sha256_s3a": "badd5747728f4b73be62749ea7631ed61eea19695241127567a56099b0fb012c", "s2a_multiset_fnv1a64": "a6d5be834b47a0d7", "s3a_multiset_fnv1a64": "a6d5be834b47a0d7", "event_count": 11715, "beat_count": 10741, "type_counts": { "beat": 10741, "foul": 28, "kickoff": 4, "lineup": 1, "pass": 886, "shot": 29, "tackle": 22, "whistle": 4 } },
+      { "seed": 2, "stream_sha256_s3a": "cc89d18139d13e5df4d6fd9e81ee53efe54fcbd14c474b0e624eb23a4d35aaf4", "s2a_multiset_fnv1a64": "4d89fe582b1e39c1", "s3a_multiset_fnv1a64": "4d89fe582b1e39c1", "event_count": 11724, "beat_count": 10749, "type_counts": { "beat": 10749, "foul": 24, "kickoff": 2, "lineup": 1, "pass": 891, "shot": 22, "tackle": 33, "whistle": 2 } },
+      { "seed": 3, "stream_sha256_s3a": "64dccaab41a2ea9dbf057b86247538f60445bfe8d6657692207a2e09da004ed8", "s2a_multiset_fnv1a64": "de551160aee2707a", "s3a_multiset_fnv1a64": "de551160aee2707a", "event_count": 11705, "beat_count": 10740, "type_counts": { "beat": 10740, "foul": 21, "kickoff": 1, "lineup": 1, "pass": 896, "shot": 29, "tackle": 16, "whistle": 1 } },
+      { "seed": 4, "stream_sha256_s3a": "45ed56f841944d788fdf40e65388fd4cd6d9a99202d899a651182d47953200f0", "s2a_multiset_fnv1a64": "0ed84c772fca34d9", "s3a_multiset_fnv1a64": "0ed84c772fca34d9", "event_count": 11713, "beat_count": 10735, "type_counts": { "beat": 10735, "foul": 25, "kickoff": 4, "lineup": 1, "pass": 905, "shot": 17, "tackle": 22, "whistle": 4 } },
+      { "seed": 5, "stream_sha256_s3a": "9204c0690a63f35fa36e538cfaf30a9efa1821993e35b8f39891119cfcfa8fd2", "s2a_multiset_fnv1a64": "b86f1913af0f33d7", "s3a_multiset_fnv1a64": "b86f1913af0f33d7", "event_count": 11734, "beat_count": 10743, "type_counts": { "beat": 10743, "foul": 21, "kickoff": 2, "lineup": 1, "pass": 918, "shot": 15, "tackle": 32, "whistle": 2 } },
+      { "seed": 6, "stream_sha256_s3a": "9d488198557982d846157cc79ff8229f6796066fdccbb654046be023e1cbef73", "s2a_multiset_fnv1a64": "5d61d47bbc1367b6", "s3a_multiset_fnv1a64": "5d61d47bbc1367b6", "event_count": 11732, "beat_count": 10742, "type_counts": { "beat": 10742, "foul": 29, "kickoff": 3, "lineup": 1, "pass": 904, "shot": 28, "tackle": 22, "whistle": 3 } },
+      { "seed": 7, "stream_sha256_s3a": "bd0116b01a95e1a7d290d19b253cf023012ec9f4f17daeb42573a5ef9b40de79", "s2a_multiset_fnv1a64": "33d0889466d44e05", "s3a_multiset_fnv1a64": "33d0889466d44e05", "event_count": 11691, "beat_count": 10727, "type_counts": { "beat": 10727, "foul": 28, "kickoff": 4, "lineup": 1, "pass": 858, "shot": 35, "tackle": 34, "whistle": 4 } },
+      { "seed": 8, "stream_sha256_s3a": "5a43360360c05a1383ee8182af5bcae1bd00f4b57857365bd7c9527a87e86e68", "s2a_multiset_fnv1a64": "e00b11278dd361ca", "s3a_multiset_fnv1a64": "e00b11278dd361ca", "event_count": 11729, "beat_count": 10739, "type_counts": { "beat": 10739, "foul": 22, "kickoff": 3, "lineup": 1, "pass": 911, "shot": 20, "tackle": 30, "whistle": 3 } }
+    ]
+  }
 }

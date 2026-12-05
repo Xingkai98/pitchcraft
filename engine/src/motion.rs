@@ -1581,173 +1581,20 @@ mod tests {
 mod target {
     use super::*;
 
-    // ---- S1 切片流指纹（`notes/c1a-slice-streams.json`）----
+    // ---- S2a → S3a 切片流指纹（`notes/c1a-slice-streams.json`）----
     //
-    // S1 的 8 seed 事件流 sha256 / 计数是 S2a「纯抽取、行为逐字节不变」的**权威对照**。
-    // 用 `crate::simulate`（与 wasm 导出同一 `events_to_json` 串）在 Rust 侧复算；
-    // wasm 只影响构建产物哈希，不影响流字节。
-    const S1_STREAMS: [(u64, &str, usize, usize); 8] = [
-        (1, "01fc5801a3975848c9ca40564f4bdc4fd897b930641e45cda6832bbc8bfdf91b", 11715, 10741),
-        (2, "7e34a07b45149b31cdc659166154ab4a4432192eea706cd46dd9118e6563305c", 11724, 10749),
-        (3, "b55a46e720e62732ffd0b80f5efe6a2691b0e3a8080c0ad80be5c61aa6268c1c", 11705, 10740),
-        (4, "496a1371eae0192e55e73af523cbe7e674b9542b562d333028533cb99a2c45d7", 11713, 10735),
-        (5, "bc15fc90c75dff953b1cc4b370faddc0c66b86412d5d38b416b3d662a9b648c2", 11734, 10743),
-        (6, "7ed973f3f647677239c1408274a283e52dd7b7fa1d0b45fa396de7b4f818063c", 11732, 10742),
-        (7, "813de9da86b8c93b66ea489dba7704f6509c47fe30d8817c843218acfa318eb5", 11691, 10727),
-        (8, "718d27f2aa9fbe285c69b1d9fab9e1026275b029f45abf33f8dbf8c0f7c3b970", 11729, 10739),
-    ];
-
-    fn s1_config() -> crate::MatchConfig {
-        crate::MatchConfig {
-            match_duration_seconds: 5400.0,
-            demo_mode: false,
-            model_version: crate::MODEL_VERSION,
-        }
-    }
-
-    /// 顶层事件数：JSON 数组里深度 0→1 的 `{` 个数。
-    fn top_level_event_count(json: &str) -> usize {
-        let mut depth = 0i32;
-        let mut n = 0usize;
-        for c in json.chars() {
-            match c {
-                '{' => {
-                    if depth == 0 {
-                        n += 1;
-                    }
-                    depth += 1;
-                }
-                '}' => depth -= 1,
-                _ => {}
-            }
-        }
-        n
-    }
-
-    fn beat_count(json: &str) -> usize {
-        json.matches("\"type\":\"beat\"").count()
-    }
-
+    // S2a 的「与 S1 逐字节相同」在 S3a 有意失效：tackle 的 beat 从事件前移到事件后
+    // （D2.3）。S3a 的对照判据改为**事件/beat 多重集**（顺序无关）；S2a 参考常量与
+    // digest 算法都在 `crate::tests`（`assert_s2a_multiset_matches`，OnceLock 缓存，
+    // 与 lib 侧 scheduler 测试共用一次 8 场扫描）。
     #[test]
-    fn stream_fingerprint_equals_s1() {
-        for (stream, (seed, want_hash, want_events, want_beats)) in
-            s1_streams().iter().zip(S1_STREAMS.iter())
-        {
-            let got_hash = sha256_hex(stream.as_bytes());
-            let got_events = top_level_event_count(stream);
-            let got_beats = beat_count(stream);
-            assert_eq!(
-                got_hash, *want_hash,
-                "seed {seed}: S2a 事件流 sha256 与 S1 不同（行为不应变化）"
-            );
-            assert_eq!(got_events, *want_events, "seed {seed}: event_count 与 S1 不同");
-            assert_eq!(got_beats, *want_beats, "seed {seed}: beat_count 与 S1 不同");
-        }
-    }
-
-    // ---- 最小 SHA-256（零依赖；只用于测试对账，不进生产路径）----
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-
-    fn sha256_hex(data: &[u8]) -> String {
-        let mut h: [u32; 8] = [
-            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-            0x5be0cd19,
-        ];
-        let bit_len = (data.len() as u64).wrapping_mul(8);
-        let mut msg = data.to_vec();
-        msg.push(0x80);
-        while msg.len() % 64 != 56 {
-            msg.push(0);
-        }
-        msg.extend_from_slice(&bit_len.to_be_bytes());
-        for chunk in msg.chunks_exact(64) {
-            let mut w = [0u32; 64];
-            for i in 0..16 {
-                w[i] = u32::from_be_bytes([
-                    chunk[4 * i],
-                    chunk[4 * i + 1],
-                    chunk[4 * i + 2],
-                    chunk[4 * i + 3],
-                ]);
-            }
-            for i in 16..64 {
-                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-                w[i] = w[i - 16]
-                    .wrapping_add(s0)
-                    .wrapping_add(w[i - 7])
-                    .wrapping_add(s1);
-            }
-            let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
-                (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-            for i in 0..64 {
-                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-                let ch = (e & f) ^ ((!e) & g);
-                let t1 = hh
-                    .wrapping_add(s1)
-                    .wrapping_add(ch)
-                    .wrapping_add(K[i])
-                    .wrapping_add(w[i]);
-                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-                let maj = (a & b) ^ (a & c) ^ (b & c);
-                let t2 = s0.wrapping_add(maj);
-                hh = g;
-                g = f;
-                f = e;
-                e = d.wrapping_add(t1);
-                d = c;
-                c = b;
-                b = a;
-                a = t1.wrapping_add(t2);
-            }
-            h[0] = h[0].wrapping_add(a);
-            h[1] = h[1].wrapping_add(b);
-            h[2] = h[2].wrapping_add(c);
-            h[3] = h[3].wrapping_add(d);
-            h[4] = h[4].wrapping_add(e);
-            h[5] = h[5].wrapping_add(f);
-            h[6] = h[6].wrapping_add(g);
-            h[7] = h[7].wrapping_add(hh);
-        }
-        h.iter().map(|x| format!("{:08x}", x)).collect()
-    }
-    #[test]
-    fn sha256_helper_matches_known_vector() {
-        // FIPS 180-2 标准向量（防空转：测试自带哈希实现的正确性）。
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
+    fn stream_multiset_equals_s2a() {
+        crate::tests::assert_s2a_multiset_matches();
     }
 
     // ---- S2a 抽取等价性 ----
 
     use crate::*;
-
-    fn s1_streams() -> &'static [String] {
-        static STREAMS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-        STREAMS.get_or_init(|| {
-            S1_STREAMS
-                .iter()
-                .map(|(seed, ..)| crate::simulate(*seed, s1_config()))
-                .collect()
-        })
-    }
 
     fn disabled_obs() -> observation::BehaviorObservationRecorder {
         observation::BehaviorObservationRecorder::disabled()
@@ -1988,22 +1835,13 @@ mod target {
 
     /// S2a 的核心合同：planner 抽取不得改变 RNG 消费顺序/次数。
     ///
-    /// (a) 全流仍与 S1 的 8 seed 哈希相同（顺序一变，事件流必变）；
+    /// (a) 8 seed 全流事件/beat **多重集**仍与 S2a 相同（S3a 只允许 tackle 同 t 变序；
+    ///     内容/时间戳/RNG 消费顺序任何漂移都会改变多重集）；
     /// (b) 分支级：hold / transition / 普通 / 门将四类分支，新 planner 的 RNG 末态与旧
     ///     `carrier_move` 逐位相同（抽取次数与顺序的直接证据）。
     #[test]
     fn target_planner_rng_order_unchanged() {
-        for (stream, (seed, want_hash, want_events, want_beats)) in
-            s1_streams().iter().zip(S1_STREAMS.iter())
-        {
-            assert_eq!(
-                sha256_hex(stream.as_bytes()),
-                *want_hash,
-                "seed {seed}: 全流与 S1 不同"
-            );
-            assert_eq!(top_level_event_count(stream), *want_events, "seed {seed}: event_count");
-            assert_eq!(beat_count(stream), *want_beats, "seed {seed}: beat_count");
-        }
+        crate::tests::assert_s2a_multiset_matches();
 
         // (b) 分支级 RNG 末态。
         let hold_seed = (1u64..)
@@ -2360,9 +2198,12 @@ mod target {
             .filter(|&&i| i != def_name_at)
             .map(|&i| enclosing_fn_line(prod, i))
             .collect();
+        // S3a：decision 边界桥从 `tick` 拆到 scheduler（`match_events` 在 `decision_at` 前
+        // 调用）；`tick` 包装器保留旧语义供测试/工具直接驱动，仍在尾部建桥。
         for f in &call_sites {
             assert!(
                 f.starts_with("fn tick(")
+                    || f.starts_with("fn match_events(")
                     || f.starts_with("fn plan_carrier_target(")
                     || f.starts_with("fn plan_mover_targets("),
                 "桥出现未允许的调用点：`{f}`"
@@ -2370,6 +2211,7 @@ mod target {
         }
         for want in [
             "fn tick(",
+            "fn match_events(",
             "fn plan_carrier_target(",
             "fn plan_mover_targets(",
         ] {
