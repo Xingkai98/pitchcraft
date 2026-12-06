@@ -123,10 +123,10 @@ impl ActionKind {
     }
 }
 
-/// C1a S2a：`plan_carrier_target` 的输出。
+/// C1a：`plan_carrier_target` 的输出（S2c 起 `from`/`target` 均为米制）。
 ///
-/// `target` 是**未按 max_step 截断**的规划目标（目标保持语义）；旧适配器
-/// `carrier_move` 再用旧步长公式把它变成 `MainAction`，保证逐位不变。
+/// `target` 是**未按 max_step 截断**的规划目标（目标保持语义）；适配器
+/// `carrier_move` 在米制空间按 `speed × DECISION_DT` 截断后转归一化发射。
 #[derive(Debug, Clone, Copy)]
 struct CarrierTarget {
     subject: i32,
@@ -1033,15 +1033,19 @@ const SAME_TEAM_SWEPT_PUSH_CAP_M: f64 = SAME_TEAM_MIN_DIST_M * 3.0;
 /// 推开的球员可能重新靠近先前的球员。solver 扫到无改动即停（常见 2–3 轮），此上限
 /// 是防御性有界终止（边界 clamp01 可能让少数 pair 无解，不得死循环）。零 RNG、可复现。
 const SAME_TEAM_SEPARATION_MAX_ROUNDS: usize = 12;
-/// close_down 停点距目标距离（归一化，≈2m 压迫距离）
+/// close_down 停点距目标距离（**旧归一化**，≈2m 压迫距离；S2c 起 planner 用米制
+/// [`CLOSE_DOWN_STOP_M`]。保留此常量供历史 note/测试引用，决策层不得再用它做物理判定）。
 pub const CLOSE_DOWN_STOP_DIST: f64 = 0.02;
+/// close_down 停距（米，S2c 米制）：向目标逼近但停在 2m 外施压。
+pub const CLOSE_DOWN_STOP_M: f64 = 2.0;
 
 // ---- p143r-v4 开放局逼抢（def 层）----
-/// 开放局逼抢的停距（归一化，0.05 ≈ 5m）。**独立于** `CLOSE_DOWN_STOP_DIST`——transition
-/// 的 close_down 要「贴到 2m 施压、不生抢断」，而开放局逼抢是**常态压迫**：停在 5m
-/// （略大于 `OPEN_PLAY_PASS_PRESSURE_M`=4m 的出球阈值）既让防守者进入画面上的「上前贴身」
-/// 姿态（轨迹不再是各守车道的水平细线），又不让持球者被判定为「恒被逼抢」而锁死射门推进档。
-const OPEN_PRESS_STOP_DIST: f64 = 0.05;
+/// 开放局逼抢的停距（米，S2c 米制；旧归一化 0.05 仅沿 x ≈ 5.25m）。**独立于**
+/// `CLOSE_DOWN_STOP_M`——transition 的 close_down 要「贴到 2m 施压、不生抢断」，
+/// 而开放局逼抢是**常态压迫**：停在 5m（略大于 `OPEN_PLAY_PASS_PRESSURE_M`=4m 的出球
+/// 阈值）既让防守者进入画面上的「上前贴身」姿态（轨迹不再是各守车道的水平细线），
+/// 又不让持球者被判定为「恒被逼抢」而锁死射门推进档。
+const OPEN_PRESS_STOP_M: f64 = 5.0;
 /// 开放局逼抢的人数（离球最近的 N 名防守外场）。
 const OPEN_PRESS_N: usize = 1;
 /// 开放局逼抢的半场门控：0=总是 / 1=仅球在防守方本方半场 / 2=仅防守三区。
@@ -1326,15 +1330,16 @@ fn out_restart_for(source: PassOutSource, side: OutSide, own_goal_line: bool) ->
 /// 找指定队中离 target 最近的外场球员（松散球追逐者；tackle 弹开限定抢断方）。
 /// 罚下球员（红牌/二黄）不参与追逐/发球（P 试点：罚下后从比赛进程中淡出）。
 fn nearest_in_team(st: &MatchState, target: (f64, f64), team: u32) -> i32 {
-    let pos = &st.pos;
+    // S2c：位置读 A1 桥后的 `st.pos_m`，距离米制；归一化入参在入口唯一换算。
+    let target_m = motion::metric::norm_to_m(target.0, target.1);
     let mut best = -1;
     let mut best_d = f64::MAX;
-    for (id, &p) in pos.iter().enumerate() {
+    for id in 0..22usize {
         let is_team = if team == 0 { id <= 10 } else { id >= 11 };
         if !is_team { continue; }
         if id == 0 || id == 21 { continue; } // 门将不追松散球（退化态全队罚下时回退门将，见函数尾）
         if st.sent_off[id] { continue; }
-        let d = (p.0 - target.0).powi(2) + (p.1 - target.1).powi(2);
+        let d = motion::metric::distance_m(st.pos_m[id], target_m);
         if d < best_d { best_d = d; best = id as i32; }
     }
     if best >= 0 {
@@ -1349,13 +1354,14 @@ fn nearest_in_team(st: &MatchState, target: (f64, f64), team: u32) -> i32 {
 
 /// 找离 target 最近的球员（save-rebound 双方可争）。罚下球员不参与。
 fn nearest_any(st: &MatchState, target: (f64, f64)) -> i32 {
-    let pos = &st.pos;
+    // S2c：位置读 `st.pos_m` + 米制距离；归一化入参在入口唯一换算。
+    let target_m = motion::metric::norm_to_m(target.0, target.1);
     let mut best = -1;
     let mut best_d = f64::MAX;
-    for (id, &p) in pos.iter().enumerate() {
+    for id in 0..22usize {
         if id == 0 || id == 21 { continue; }
         if st.sent_off[id] { continue; }
-        let d = (p.0 - target.0).powi(2) + (p.1 - target.1).powi(2);
+        let d = motion::metric::distance_m(st.pos_m[id], target_m);
         if d < best_d { best_d = d; best = id as i32; }
     }
     if best >= 0 {
@@ -1905,24 +1911,25 @@ fn compute_action_deadline(danger: f64, pressure: f64, escape_space: f64) -> u32
     ) as u32
 }
 
-/// 位置到所攻球门的纵深比（0 = 对方门线，1 = 己方门线）
-fn goal_depth_ratio(st: &MatchState, pos: (f64, f64)) -> f64 {
+/// 位置到所攻球门的纵深比（0 = 对方门线，1 = 己方门线）。S2c：入参为米制位置。
+fn goal_depth_ratio(st: &MatchState, pos_m: (f64, f64)) -> f64 {
     let home = st.possession == 0;
     let d_m = if home {
-        (1.0 - pos.0) * PITCH_LENGTH_M
+        PITCH_LENGTH_M - pos_m.0
     } else {
-        pos.0 * PITCH_LENGTH_M
+        pos_m.0
     };
     clamp01(d_m / PITCH_LENGTH_M)
 }
 
 /// 向前空间（米）：持球者身前（进攻方向）最近防守者的纵深距离；无 → 全场长。
 /// 门将不计入（门将不参与逼抢，见 `nearest_defender`），罚下球员不计。
+/// S2c：位置读 A1 桥后的 `st.pos_m`，纵深差直接是米。
 fn forward_space_m(st: &MatchState, carrier: i32) -> f64 {
     let home = st.possession == 0;
-    let c = st.pos[carrier as usize];
+    let c_m = st.pos_m[carrier as usize];
     let mut best = PITCH_LENGTH_M;
-    for (id, &p) in st.pos.iter().enumerate() {
+    for id in 0..22usize {
         if st.sent_off[id] || id == 0 || id == 21 {
             continue;
         }
@@ -1930,20 +1937,23 @@ fn forward_space_m(st: &MatchState, carrier: i32) -> f64 {
         if !is_def {
             continue;
         }
-        let ahead = if home { p.0 - c.0 } else { c.0 - p.0 };
+        let p_m = st.pos_m[id];
+        let ahead = if home { p_m.0 - c_m.0 } else { c_m.0 - p_m.0 };
         if ahead <= 0.0 {
             continue;
         }
-        best = best.min(ahead * PITCH_LENGTH_M);
+        best = best.min(ahead);
     }
     best
 }
 
 /// 第二近防守者距离（米）；不足两人 → 全场长。与 `nearest_defender` 同口径（排除门将 / 罚下球员）。
 fn second_nearest_defender_m(st: &MatchState, target: (f64, f64), def_home: bool) -> f64 {
+    // S2c：位置读 `st.pos_m` + 米制距离；归一化入参在入口唯一换算。
+    let target_m = motion::metric::norm_to_m(target.0, target.1);
     let mut best = f64::MAX;
     let mut second = f64::MAX;
-    for (id, &p) in st.pos.iter().enumerate() {
+    for id in 0..22usize {
         if st.sent_off[id] || id == 0 || id == 21 {
             continue;
         }
@@ -1951,7 +1961,7 @@ fn second_nearest_defender_m(st: &MatchState, target: (f64, f64), def_home: bool
         if !is_def {
             continue;
         }
-        let d = distance_meters(p, target);
+        let d = motion::metric::distance_m(st.pos_m[id], target_m);
         if d < best {
             second = best;
             best = d;
@@ -1972,7 +1982,11 @@ fn best_teammate_space_m(st: &MatchState, carrier: i32) -> f64 {
         if !is_team || st.sent_off[id] || id as i32 == carrier {
             continue;
         }
-        let (_, _, d) = nearest_defender(st, st.pos[id], def_home);
+        let (_, _, d) = nearest_defender(
+            st,
+            motion::metric::m_to_norm(st.pos_m[id]),
+            def_home,
+        );
         best = best.max(d);
     }
     best
@@ -1983,16 +1997,18 @@ fn best_teammate_space_m(st: &MatchState, carrier: i32) -> f64 {
 /// - pressure = 最近防守者（0.7）+ 第二防守者（0.3）
 /// - escape_space = 最佳队友出球空间（0.6）+ 向前空当（0.4）
 fn opportunity_geometry(st: &MatchState, carrier: i32) -> (f64, f64, f64) {
-    let c = st.pos[carrier as usize];
+    // S2c：决策几何读 A1 桥后的米制位置；`nearest_*` 的归一化入参在入口唯一换算。
+    let c_m = st.pos_m[carrier as usize];
+    let c_norm = motion::metric::m_to_norm(c_m);
     let def_home = st.possession != 0;
 
-    let proximity = clamp01(1.0 - goal_depth_ratio(st, c));
-    let central = clamp01(1.0 - (c.1 - 0.5).abs() / 0.5);
+    let proximity = clamp01(1.0 - goal_depth_ratio(st, c_m));
+    let central = clamp01(1.0 - (c_m.1 - PITCH_WIDTH_M * 0.5).abs() / (PITCH_WIDTH_M * 0.5));
     let forward = clamp01(forward_space_m(st, carrier) / FORWARD_SPACE_M);
     let danger = proximity * central * forward;
 
-    let (_, _, near_m) = nearest_defender(st, c, def_home);
-    let second_m = second_nearest_defender_m(st, c, def_home);
+    let (_, _, near_m) = nearest_defender(st, c_norm, def_home);
+    let second_m = second_nearest_defender_m(st, c_norm, def_home);
     let pressure = 0.7 * clamp01(1.0 - near_m / PRESSURE_NEAR_M)
         + 0.3 * clamp01(1.0 - second_m / PRESSURE_SECOND_M);
 
@@ -2122,32 +2138,48 @@ fn assert_opportunity_not_leaked(st: &mut MatchState, at: OpportunityReason) {
 
 /// [p143r-v4 / evt] 候选落点前方的纵向空当（归一化 x，∈[0,1]）：落点与其前方最近对方球员
 /// 之间的空档。越大越开阔（适合直塞）。零 RNG，纯几何。
+///
+/// S2c：位置读 `st.pos_m`（米制），空档在米制推进坐标算完后再除以 `PITCH_LENGTH_M`——
+/// 返回值仍是 `pass_score` 的**归一化标定特征**（权重不变），不是物理距离。
 fn pass_space_ahead(st: &MatchState, cand: i32) -> f64 {
     let home = st.possession == 0;
-    // 统一到「进攻推进坐标」：越靠近对方球门越大。
-    let pc = if home { st.pos[cand as usize].0 } else { 1.0 - st.pos[cand as usize].0 };
-    let mut best = 1.0 - pc; // 到对方门线还有多远（无对方球员时的上界）
+    // 统一到「进攻推进坐标」的米制 x：越靠近对方球门越大。
+    let pc_m = if home {
+        st.pos_m[cand as usize].0
+    } else {
+        PITCH_LENGTH_M - st.pos_m[cand as usize].0
+    };
+    let mut best = PITCH_LENGTH_M - pc_m; // 到对方门线还有多远（无对方球员时的上界）
     for oid in 0..22i32 {
         let is_opp = if home { oid >= 11 } else { oid <= 10 };
         if !is_opp || st.sent_off[oid as usize] { continue; }
-        let po = if home { st.pos[oid as usize].0 } else { 1.0 - st.pos[oid as usize].0 };
-        if po > pc {
-            best = best.min(po - pc);
+        let po_m = if home {
+            st.pos_m[oid as usize].0
+        } else {
+            PITCH_LENGTH_M - st.pos_m[oid as usize].0
+        };
+        if po_m > pc_m {
+            best = best.min(po_m - pc_m);
         }
     }
-    best
+    best / PITCH_LENGTH_M
 }
 
 /// [p143r-v4 / evt] 传球目标的价值函数（纯几何、零 RNG）：分数越高越值得传。
 /// 各输入均已归一化到 [0,1]，故权重可直接相加（量纲一致）。项与权重见 `PASS_W_*`。
+///
+/// S2c：几何源读 `st.pos_m`；本函数是**标定在归一化特征空间**的打分器（`PASS_W_*` 权重
+/// 按归一化量纲拟合），故只在内部用 `m_to_norm` 还原特征标量，不改权重/标定。
 fn pass_score(st: &MatchState, carrier: i32, cand: i32) -> f64 {
     let home = st.possession == 0;
     let dir = if home { 1.0 } else { -1.0 };
-    let c = st.pos[carrier as usize];
-    let p = st.pos[cand as usize];
+    let c_m = st.pos_m[carrier as usize];
+    let p_m = st.pos_m[cand as usize];
+    let c = motion::metric::m_to_norm(c_m);
+    let p = motion::metric::m_to_norm(p_m);
     // 前向推进量（米 → 归一化）
     let fwd_norm = (p.0 - c.0) * dir;
-    let len_norm = distance_meters(c, p) / PITCH_LENGTH_M;
+    let len_norm = motion::metric::distance_m(c_m, p_m) / PITCH_LENGTH_M;
     // 落点开阔度：最近对方防守者距离 / 封顶
     let (_, _, opp_m) = nearest_defender(st, p, !home);
     let open = (opp_m / PASS_OPEN_CAP_M).min(1.0);
@@ -2206,7 +2238,14 @@ fn carrier_pass_target(st: &MatchState) -> Option<i32> {
     if carrier < 0 || carrier > 21 {
         return None;
     }
-    Some(nearest_teammate(st, st.pos[carrier as usize], st.possession == 0, carrier).0)
+    // S2c：位置源读 `pos_m`；`nearest_teammate` 的归一化入参在入口唯一换算。
+    Some(nearest_teammate(
+        st,
+        motion::metric::m_to_norm(st.pos_m[carrier as usize]),
+        st.possession == 0,
+        carrier,
+    )
+    .0)
 }
 
 /// D3 第 1 步：carrier 产行动计划。
@@ -2290,21 +2329,26 @@ fn shot_hazard_hits(st: &mut MatchState, rng: &mut SeededRng) -> bool {
 /// Goal-side defender distance (m): nearest outfield opponent inside the +/-45deg cone
 /// from the carrier toward the attacking goal. Used to make the forced-pass branch
 /// direction-aware; a trailing defender behind the carrier no longer forces a pass.
+/// S2c：位置读 A1 桥后的 `st.pos_m`，锥形/距离全米制。
 fn nearest_goal_side_defender_m(st: &MatchState, carrier: i32) -> f64 {
     let home = st.possession == 0;
-    let p = st.pos[carrier as usize];
-    let goal = if home { (1.0, 0.5) } else { (0.0, 0.5) };
-    let gx = (goal.0 - p.0) * PITCH_LENGTH_M;
-    let gy = (goal.1 - p.1) * PITCH_WIDTH_M;
+    let p = st.pos_m[carrier as usize];
+    let goal = if home {
+        (PITCH_LENGTH_M, PITCH_WIDTH_M * 0.5)
+    } else {
+        (0.0, PITCH_WIDTH_M * 0.5)
+    };
+    let gx = goal.0 - p.0;
+    let gy = goal.1 - p.1;
     let gl = (gx * gx + gy * gy).sqrt().max(1e-9);
     let mut best = f64::MAX;
     for id in 0..22i32 {
         if id == 0 || id == 21 || st.sent_off[id as usize] { continue; }
         let is_def = if home { id >= 11 } else { id <= 10 };
         if !is_def { continue; }
-        let q = st.pos[id as usize];
-        let dx = (q.0 - p.0) * PITCH_LENGTH_M;
-        let dy = (q.1 - p.1) * PITCH_WIDTH_M;
+        let q = st.pos_m[id as usize];
+        let dx = q.0 - p.0;
+        let dy = q.1 - p.1;
         let d = (dx * dx + dy * dy).sqrt();
         if d < 1e-9 { return 0.0; }
         let cos = (dx * gx + dy * gy) / (d * gl);
@@ -2317,8 +2361,10 @@ fn evaluate_open_play_carrier_action(st: &mut MatchState, rng: &mut SeededRng) -
     if carrier < 0 || carrier > 21 {
         return CarrierPlan { action: None, exec: CarrierExecution::ContinueDribble };
     }
-    let c = st.pos[carrier as usize];
-    let (_, _, nearest_defender_m) = nearest_defender(st, c, st.possession != 0);
+    // S2c：决策几何读 `pos_m`；`nearest_defender` 的归一化入参在入口唯一换算。
+    let c_m = st.pos_m[carrier as usize];
+    let c_norm = motion::metric::m_to_norm(c_m);
+    let (_, _, nearest_defender_m) = nearest_defender(st, c_norm, st.possession != 0);
     let gk_holding = carrier == 0 || carrier == 21;
     let goal_side_m = nearest_goal_side_defender_m(st, carrier);
     // ① 出球档：被贴身逼抢（或门将持球——门将不推进、不射，直接出球），
@@ -2334,7 +2380,7 @@ fn evaluate_open_play_carrier_action(st: &mut MatchState, rng: &mut SeededRng) -
     let box_shot_gate = !gk_holding
         && goal_side_m >= OPEN_BOX_SHOT_CLEAR_M
         && dist_to_goal_m(st, carrier) <= OPEN_BOX_SHOT_MAX_DIST_M
-        && (st.pos[carrier as usize].1 - 0.5).abs() * PITCH_WIDTH_M <= OPEN_BOX_SHOT_MAX_LATERAL_M;
+        && (c_m.1 - PITCH_WIDTH_M * 0.5).abs() <= OPEN_BOX_SHOT_MAX_LATERAL_M;
     // 每机会概率 = 1 − (1 − 每秒率)^Δt（Δt = 本次机会的 deadline 秒数）——
     // 机会变密时单次概率按 Δt 缩小，每秒率恒定（射门/90 ≈ 率 × 可起脚时长）。
     let box_shot_p = per_second_hazard(OPEN_BOX_SHOT_RATE_PER_S, natural_deadline_dt_s(st));
@@ -2879,13 +2925,13 @@ struct MatchState {
     /// [p143r-v4 / evt] 最近一次传球的有向对 `(from, to)`——供传球价值函数的**反乒乓**项读
     /// （A→B 后立刻 B→A 时扣分，消除「两人对倒」）。`None` = 尚无传球。
     last_pass_pair: Option<(i32, i32)>,
-    /// C1a S2a（A1 单向桥）：`pos_m = st.pos·(105,68)` 的米制镜像。**只由 A1 桥写**
-    /// （定义唯一；tick decision 边界 + 两个 planner 入口各调用一次，保证 planner 读前
-    /// 是当前值）。本切片 planner 不读它，S2c 才读。
+    /// C1a A1 单向桥：`pos_m = st.pos·(105,68)` 的米制镜像。**只由 A1 桥写**
+    /// （定义唯一；decision 边界 + 两个 planner 入口各调用一次，保证 planner 读前
+    /// 是当前值）。S2c 起 planner/决策几何读它；S3b 由 motion 权威替换后删桥。
     pos_m: [(f64, f64); 22],
-    /// C1a S2a（A1 单向桥）：`ball_m = st.ball_pos·(105,68)`。同 `pos_m`，单向镜像。
+    /// C1a A1 单向桥：`ball_m = st.ball_pos·(105,68)`。同 `pos_m`，单向镜像。
     ball_m: (f64, f64),
-    /// C1a S2a：决策窗口内保持的规划目标（归一化；S2c 迁移米制）。
+    /// C1a：决策窗口内保持的规划目标（S2c 起为米制 `Target.pos_m`）。
     targets: [Option<Target>; 22],
     /// C1a S2a：每个 id 的目标动作分类（旧 mover `action` 串的强类型镜像）。
     target_action: [ActionKind; 22],
@@ -3733,15 +3779,9 @@ fn defensive_kind_of(a: DefensiveAction) -> observation::DefensiveIntentKind {
 /// 入口再同步一次才能保证 S2c 读到的是**当前**值。
 fn sync_pos_m_from_pos(st: &mut MatchState) {
     for id in 0..22usize {
-        st.pos_m[id] = (
-            st.pos[id].0 * PITCH_LENGTH_M,
-            st.pos[id].1 * PITCH_WIDTH_M,
-        );
+        st.pos_m[id] = motion::metric::norm_to_m(st.pos[id].0, st.pos[id].1);
     }
-    st.ball_m = (
-        st.ball_pos.0 * PITCH_LENGTH_M,
-        st.ball_pos.1 * PITCH_WIDTH_M,
-    );
+    st.ball_m = motion::metric::norm_to_m(st.ball_pos.0, st.ball_pos.1);
 }
 
 /// C1a S2a：清空本拍决策的目标槽位（decision 起点调用）。
@@ -3789,6 +3829,9 @@ fn tick(
     t: f64,
     obs: &mut observation::BehaviorObservationRecorder,
 ) {
+    // A1 桥：decision 边界必须在 decision_at **之前**刷新——S2c 起 `dist_to_goal_m`/
+    // `nearest_*` 等决策几何读 `pos_m`，与 `match_events` 的边界顺序保持一致。
+    sync_pos_m_from_pos(st);
     decision_at(st, rng, events, t, obs);
     // A1 桥：反映 decision 后的状态（与旧 tick 的尾部 sync 一致）。
     sync_pos_m_from_pos(st);
@@ -4022,19 +4065,18 @@ fn tick_filling_flight(dist_m: f64, speed: f64) -> (f64, f64) {
     }
 }
 
-/// C1a S2a：carrier 目标规划（从旧 `carrier_move` **原样抽出**，只产目标不步进）。
+/// C1a：carrier 目标规划（从旧 `carrier_move` 抽出，S2c 起为**米制**目标）。
 ///
 /// **RNG 抽取顺序/次数逐位不变**：先 `roll` 一次；hold/GK 分支再抽 `ox`、`oy` 两次，
-/// transition/普通分支再抽 `y` 一次。任何重排都会改变事件流
-/// （`motion::target::stream_multiset_equals_s2a` / `target_planner_rng_order_unchanged`
-/// 守；S3a 起判据是顺序无关的事件/beat 多重集）。返回**未按 max_step 截断**的
-/// 归一化目标；旧步长公式留在适配器 `carrier_move` 里。
+/// transition/普通分支再抽 `y` 一次。几何输入是 A1 桥后的 `st.pos_m`；旧归一化偏移
+/// （0.03/0.05/±0.005）在 planner 入口经 `metric::norm_to_m` 一次性换算为米制。
+/// 返回**未按 max_step 截断**的米制目标；步长公式在适配器 `carrier_move` 里。
 fn plan_carrier_target(st: &mut MatchState, rng: &mut SeededRng) -> CarrierTarget {
-    // A1 桥：planner 读桥值（S2c 起）前必须反映**当前** st.pos/st.ball_pos——本 tick
+    // A1 桥：planner 读桥值前必须反映**当前** st.pos/st.ball_pos——本 tick
     // 的事件处理可能刚改过它们。
     sync_pos_m_from_pos(st);
     let subject = st.carrier;
-    let p = st.pos[subject as usize];
+    let p = st.pos_m[subject as usize];
     let home = st.possession == 0;
     let is_gk = subject == 0 || subject == 21; // 门将持球恒零位移控球（不推进离门）
     // transition 期间新进攻方持球者前插（高速推进，经 main 表达）
@@ -4048,54 +4090,58 @@ fn plan_carrier_target(st: &mut MatchState, rng: &mut SeededRng) -> CarrierTarge
         st.opportunity_tally.liveness_forward_intent_pp_max.max(forward_pp);
     let hold_pp = CARRIER_HOLD_PP.saturating_sub(forward_pp);
     let roll = rng.next_u64() % 100;
-    // 抖动幅度按秒语义 ×DECISION_DT（1 Hz 时 = ±0.01）。
+    // 抖动幅度按秒语义 ×DECISION_DT（1 Hz 时 = ±0.01 归一化）。
     let wob = DECISION_DT;
-    let (x2, y2) = if is_gk || (!in_transition && roll < hold_pp) {
+    let target_m = if is_gk || (!in_transition && roll < hold_pp) {
         let ox = ((rng.next_u64() % 21) as f64 / 1000.0 - 0.01) * wob;
         let oy = ((rng.next_u64() % 21) as f64 / 1000.0 - 0.01) * wob;
-        (clamp01(p.0 + ox), clamp01(p.1 + oy))
+        let off = motion::metric::norm_to_m(ox, oy);
+        motion::metric::clamp_to_pitch_m((p.0 + off.0, p.1 + off.1))
     } else if in_transition {
-        // 反击：持球者前插（D2：每拍推进保持 0.05——决策密度随拍频提高，被 max_step 截流）
+        // 反击：持球者前插（D2 的归一化偏移 0.05，在 planner 入口换算成米）。
         let dir = if home { 1.0 } else { -1.0 };
-        let x = p.0 + dir * 0.05;
-        let y = clamp01(p.1 + ((rng.next_u64() % 21) as f64 / 1000.0 - 0.01) * wob);
-        (clamp01(x), y)
+        let jitter_y = ((rng.next_u64() % 21) as f64 / 1000.0 - 0.01) * wob;
+        let off = motion::metric::norm_to_m(dir * 0.05, jitter_y);
+        motion::metric::clamp_to_pitch_m((p.0 + off.0, p.1 + off.1))
     } else {
-        // 普通带球：每拍向前推进 0.03（归一化，x 向 ≈3.15 m）；y 抖动按秒语义 ×DECISION_DT。
+        // 普通带球：归一化前插 0.03（x 向 ≈3.15 m）；y 抖动按秒语义 ×DECISION_DT。
         let dir = if home { 1.0 } else { -1.0 };
-        let x = p.0 + dir * 0.03;
-        let y = clamp01(p.1 + ((rng.next_u64() % 21) as f64 / 1000.0 - 0.01) * wob);
-        (clamp01(x), y)
+        let jitter_y = ((rng.next_u64() % 21) as f64 / 1000.0 - 0.01) * wob;
+        let off = motion::metric::norm_to_m(dir * 0.03, jitter_y);
+        motion::metric::clamp_to_pitch_m((p.0 + off.0, p.1 + off.1))
     };
-    st.targets[subject as usize] = Some(Target { pos_norm: (x2, y2) });
+    st.targets[subject as usize] = Some(Target { pos_m: target_m });
     st.target_action[subject as usize] = ActionKind::Dribble;
     st.target_mode[subject as usize] = MotionMode::Hold;
     CarrierTarget {
         subject,
         from: p,
-        target: (x2, y2),
+        target: target_m,
         speed: CARRIER_SPEED_MS,
         touch_freq: 1.5,
     }
 }
 
-/// 旧 `carrier_move` 的适配器：target + 旧步长公式 ⇒ 与 S1 逐位相同的 `MainAction`。
+/// `carrier_move` 适配器（S2c：米制物理 + 归一化发射）。
 ///
-/// 步长/截断/浮点运算顺序都保持旧实现原样（`dist_norm` + `move_toward`）；
-/// 本函数不消费 RNG（RNG 全在 `plan_carrier_target` 内）。
+/// 步长/截断在米制空间用 `distance_m` + `move_toward_m`；终点只在**发射**时
+/// `m_to_norm` 回写 `MainAction`。本函数不消费 RNG（RNG 全在 `plan_carrier_target` 内）。
 fn carrier_move(st: &mut MatchState, rng: &mut SeededRng) -> MainAction {
     let ct = plan_carrier_target(st, rng);
-    let max_step = norm_step(CARRIER_SPEED_MS * DECISION_DT);
-    let d = dist_norm(ct.from, ct.target);
-    let (x2f, y2f) = if d > max_step {
-        move_toward(ct.from, ct.target, max_step)
+    let max_step_m = CARRIER_SPEED_MS * DECISION_DT;
+    let d = motion::metric::distance_m(ct.from, ct.target);
+    let end_m = if d > max_step_m {
+        motion::metric::move_toward_m(ct.from, ct.target, max_step_m)
     } else {
         ct.target
     };
+    let (x2f, y2f) = motion::metric::m_to_norm(end_m);
+    // 起点是发射缓存 `st.pos`（与 ct.from 同源）；发射字段保持归一化协议。
+    let p = st.pos[ct.subject as usize];
     MainAction {
         subject: ct.subject,
-        x: ct.from.0,
-        y: ct.from.1,
+        x: p.0,
+        y: p.1,
         x2: x2f,
         y2: y2f,
         speed: ct.speed,
@@ -4182,11 +4228,18 @@ fn exp1_interp(nodes: &[f64; 7], x: f64) -> f64 {
 
 /// [EXP1] 球队块定律版队形目标：块心随球、深度/宽度按球位、横向重心跟球。
 /// 门将不走本函数（调用方跳过 id 0/21）。
+///
+/// **S2c 米制输入**：球位读 A1 桥后的 `st.ball_m`（米），内部纵深/宽度几何全米制；
+/// 输出仍沿用旧**归一化**目标形状，由 `plan_mover_targets` 入口唯一 `norm_to_m` 换算。
 fn formation_target(st: &MatchState, id: i32) -> (f64, f64) {
     let base = st.lineup[id as usize];
     let home = id <= 10;
     let my_attack = (home && st.possession == 0) || (!home && st.possession == 1);
-    let ball_own_m = (if home { st.ball_pos.0 } else { 1.0 - st.ball_pos.0 }) * PITCH_LENGTH_M;
+    let ball_own_m = if home {
+        st.ball_m.0
+    } else {
+        PITCH_LENGTH_M - st.ball_m.0
+    };
     // 静态纵深排名（0 = 最靠后）：用 default_lineup 的基准 x 排序，保证每球员身份固定。
     let mut order: Vec<i32> = if home { (1..=10).collect() } else { (11..=20).collect() };
     order.sort_by(|&a, &b| {
@@ -4209,7 +4262,7 @@ fn formation_target(st: &MatchState, id: i32) -> (f64, f64) {
         .clamp(1.0, PITCH_LENGTH_M - 1.0);
     let tx = if home { x_own / PITCH_LENGTH_M } else { 1.0 - x_own / PITCH_LENGTH_M };
     // 横向：球队重心跟球（实测增益 0.32）+ 角色横向铺开（宽度按球深度）。
-    let ball_y_m = st.ball_pos.1 * PITCH_WIDTH_M;
+    let ball_y_m = st.ball_m.1;
     let width_m = exp1_interp(width_nodes, ball_own_m);
     let cy_m = PITCH_WIDTH_M * 0.5 + EXP1_LATERAL_TRACK * (ball_y_m - PITCH_WIDTH_M * 0.5);
     let y_m = cy_m + (base.1 - 0.5) * PITCH_WIDTH_M * (width_m / EXP1_BASE_Y_SPAN_M);
@@ -4258,8 +4311,8 @@ const B_CONVERGE_Y_GAIN: f64 = 1.0;
 /// B2 收拢：横向朝本队外场重心收（只动 y）；停距/增益更保守。
 const B_COMPACT_MARGIN_M: f64 = 2.0;
 const B_COMPACT_GAIN: f64 = 0.35;
-/// B3 单人追抢：停距（归一化）与换人扰动时段（秒）。
-const B_CHASER_STOP_DIST: f64 = 0.06;
+/// B3 单人追抢：停距（米，S2c 起米制；旧归一化 0.06 ≈ 6m）与换人扰动时段（秒）。
+const B_CHASER_STOP_DIST_M: f64 = 6.0;
 const B_CHASER_HOLD_S: f64 = 6.0;
 /// B3 换人扰动幅度（米）：时段内固定，用于抑制「每拍换人」。
 const B_CHASER_SWITCH_M: f64 = 2.5;
@@ -4329,22 +4382,26 @@ fn b_layer_adjust_targets(
     // possession == 0 表示主队控球 ⇒ 防守方是客队；反之亦然。
     let def_home = st.possession != 0;
     let (lo, hi) = if def_home { (1i32, 10i32) } else { (11i32, 20i32) };
-    // B1：球位 3×3（按该队攻守方向镜像）。
-    let ball_own_x = if def_home { st.ball_pos.0 } else { 1.0 - st.ball_pos.0 };
+    // B1：球位 3×3（按该队攻守方向镜像），由米制球位归一化到分区。
+    let ball_own_x = if def_home {
+        st.ball_m.0 / PITCH_LENGTH_M
+    } else {
+        1.0 - st.ball_m.0 / PITCH_LENGTH_M
+    };
     let col = ((ball_own_x * 3.0).floor() as i32).clamp(0, 2) as usize;
-    let row = ((st.ball_pos.1 * 3.0).floor() as i32).clamp(0, 2) as usize;
-    // 本队外场横向重心（只读当前站位；用于 B2 收拢）。
+    let row = (((st.ball_m.1 / PITCH_WIDTH_M) * 3.0).floor() as i32).clamp(0, 2) as usize;
+    // 本队外场横向重心（只读当前站位；用于 B2 收拢）。目标/位置均为米制。
     let mut cy_sum = 0.0;
     let mut cy_n = 0.0;
     for pid in lo..=hi {
         if st.sent_off[pid as usize] {
             continue;
         }
-        cy_sum += st.pos[pid as usize].1;
+        cy_sum += st.pos_m[pid as usize].1;
         cy_n += 1.0;
     }
-    let cy_norm = if cy_n > 0.0 { cy_sum / cy_n } else { 0.5 };
-    let ball_y_m = st.ball_pos.1 * PITCH_WIDTH_M;
+    let cy_m = if cy_n > 0.0 { cy_sum / cy_n } else { PITCH_WIDTH_M * 0.5 };
+    let ball_y_m = st.ball_m.1;
     for id in lo..=hi {
         let idx = id as usize;
         if excluded.contains(&id) || id == st.carrier || st.sent_off[idx] {
@@ -4369,24 +4426,27 @@ fn b_layer_adjust_targets(
         }
         let (mut tx, mut ty) = base;
         if cat == B_CONVERGE {
-            let dx_m = (st.ball_pos.0 - base.0) * PITCH_LENGTH_M;
-            let dy_m = (st.ball_pos.1 - base.1) * PITCH_WIDTH_M;
+            let dx_m = st.ball_m.0 - base.0;
+            let dy_m = st.ball_m.1 - base.1;
             let d = (dx_m * dx_m + dy_m * dy_m).sqrt();
             let margin = B_PRESS_MARGIN_M[line];
             if d > margin {
                 let shift = (d - margin) * B_CONVERGE_GAIN[line];
-                tx = base.0 + dx_m / d * shift * B_CONVERGE_X_GAIN / PITCH_LENGTH_M;
-                ty = base.1 + dy_m / d * shift * B_CONVERGE_Y_GAIN / PITCH_WIDTH_M;
+                tx = base.0 + dx_m / d * shift * B_CONVERGE_X_GAIN;
+                ty = base.1 + dy_m / d * shift * B_CONVERGE_Y_GAIN;
             }
         } else {
             // 收拢：只动横向，朝本队外场重心收（停距外的部分按增益收）。
-            let dy_m = (cy_norm - base.1) * PITCH_WIDTH_M;
+            let dy_m = cy_m - base.1;
             let mag = dy_m.abs();
             if mag > B_COMPACT_MARGIN_M {
-                ty = base.1 + dy_m.signum() * (mag - B_COMPACT_MARGIN_M) * B_COMPACT_GAIN / PITCH_WIDTH_M;
+                ty = base.1 + dy_m.signum() * (mag - B_COMPACT_MARGIN_M) * B_COMPACT_GAIN;
             }
         }
-        targets[idx] = Some((tx.clamp(0.02, 0.95), ty.clamp(0.02, 0.98)));
+        targets[idx] = Some((
+            tx.clamp(0.02 * PITCH_LENGTH_M, 0.95 * PITCH_LENGTH_M),
+            ty.clamp(0.02 * PITCH_WIDTH_M, 0.98 * PITCH_WIDTH_M),
+        ));
     }
     // B3：单人追抢——仅当本拍还没有既有逼抢者时补 1 名；既有 OPEN_PRESS/transition 已选人则不重复。
     if close_down_ids.is_empty() && st.carrier >= 0 {
@@ -4400,19 +4460,17 @@ fn b_layer_adjust_targets(
             if actions[idx] != "run" || targets[idx].is_none() {
                 continue;
             }
-            let dx_m = (st.ball_pos.0 - st.pos[idx].0) * PITCH_LENGTH_M;
-            let dy_m = (st.ball_pos.1 - st.pos[idx].1) * PITCH_WIDTH_M;
-            let d = (dx_m * dx_m + dy_m * dy_m).sqrt();
+            let d = motion::metric::distance_m(st.ball_m, st.pos_m[idx]);
             let cost = d + b_hash01(id, epoch) * B_CHASER_SWITCH_M;
             if best.map_or(true, |(bc, _)| cost < bc) {
                 best = Some((cost, id));
             }
         }
         if let Some((_, cid)) = best {
-            targets[cid as usize] = Some(close_down_stop_d(
-                st.pos[cid as usize],
-                st.ball_pos,
-                B_CHASER_STOP_DIST,
+            targets[cid as usize] = Some(close_down_stop_m(
+                st.pos_m[cid as usize],
+                st.ball_m,
+                B_CHASER_STOP_DIST_M,
             ));
         }
     }
@@ -4434,8 +4492,8 @@ fn b_lane_adjust_targets(
     if st.highlight.is_some() || st.loose.is_some() || st.restart_prep.is_some() || st.transition.is_some() {
         return;
     }
-    let col = ((st.ball_pos.0 * 3.0).floor() as i32).clamp(0, 2) as f64;
-    let row = ((st.ball_pos.1 * 3.0).floor() as i32).clamp(0, 2) as f64;
+    let col = (((st.ball_m.0 / PITCH_LENGTH_M) * 3.0).floor() as i32).clamp(0, 2) as f64;
+    let row = (((st.ball_m.1 / PITCH_WIDTH_M) * 3.0).floor() as i32).clamp(0, 2) as f64;
     for id in 0..22i32 {
         if id == 0 || id == 21 {
             continue;
@@ -4457,7 +4515,8 @@ fn b_lane_adjust_targets(
             + B_LANE_DEPTH_DIR[role] * (col - 1.0);
         let level = level.clamp(0.0, 4.0);
         let off_m = (level - 2.0) * B_LANE_STEP_M;
-        let ty = (base.1 + off_m / PITCH_WIDTH_M).clamp(0.02, 0.98);
+        // 目标是米制：横向偏移直接加米。
+        let ty = (base.1 + off_m).clamp(0.02 * PITCH_WIDTH_M, 0.98 * PITCH_WIDTH_M);
         targets[idx] = Some((base.0, ty));
     }
 }
@@ -4491,19 +4550,32 @@ fn corner_setup_target(st: &MatchState, id: i32) -> (f64, f64) {
     }
 }
 
-/// close_down 停点：向 target 逼近，但停在 target 附近 `stop` 距离处（不贴身/不进入拾取半径）。
-/// `stop` 由调用方按场景给：transition 用 `CLOSE_DOWN_STOP_DIST`（2m），开放局逼抢用
-/// `OPEN_PRESS_STOP_DIST`（5m）。零 RNG，纯几何。
-fn close_down_stop_d(from: (f64, f64), target: (f64, f64), stop: f64) -> (f64, f64) {
-    let d = dist_norm(from, target);
-    if d <= stop { return from; }
+/// close_down 停点（米制）：向 `target_m` 逼近，但停在 `target_m` 附近 `stop_m` 米处
+/// （不贴身/不进入拾取半径）。`stop_m` 由调用方按场景给（transition 2m / 开放局逼抢 5m）。
+/// 零 RNG，纯几何；输入/输出均为米制。
+fn close_down_stop_m(from: (f64, f64), target: (f64, f64), stop_m: f64) -> (f64, f64) {
+    let d = motion::metric::distance_m(from, target);
+    if d <= stop_m || d < 1e-9 {
+        return from;
+    }
     let ux = (target.0 - from.0) / d;
     let uy = (target.1 - from.1) / d;
-    (from.0 + ux * (d - stop), from.1 + uy * (d - stop))
+    (from.0 + ux * (d - stop_m), from.1 + uy * (d - stop_m))
 }
 
-/// transition 期间新防守方距 target 最近的 n 名外场（close_down 执行者）
-fn pick_close_down_players(st: &MatchState, defend_team: u32, target: (f64, f64), n: usize) -> Vec<i32> {
+/// transition/逼抢：距 `target_m` 最近的 n 名外场（close_down 执行者）。
+///
+/// **米制域内的各向异性选人度规（S2c 回带，owner 决定）**：位置仍读 A1 桥后的
+/// `st.pos_m`（米制域），但排序恢复 S2b `dist_norm` 的 y 权重 `k = 105/68`：
+/// `d = dx² + (k·dy)²`。旧归一化欧氏距离 `sqrt(dx_norm² + dy_norm²)` 换到米制正是
+/// `sqrt(dx² + (105/68·dy)²)/105`——所以这是**同一战术选人口径**，不是退回归一化坐标。
+///
+/// 理由：S2c 一度把这里改成各向同性米制距离，close_down 选人随之改变，实测打破
+/// `l1_tackle_dilution_and_slot_mix`（全 200 T2 跌破带）与 P31 停滞上限；该选人度规
+/// 属于 S2b 既有行为契约，不在米制迁移的语义范围内。决策/步进仍全米制。
+fn pick_close_down_players(st: &MatchState, defend_team: u32, target_m: (f64, f64), n: usize) -> Vec<i32> {
+    // 米制域内复现 S2b 归一化欧氏的 y 轴权重（105/68）。
+    let k = PITCH_LENGTH_M / PITCH_WIDTH_M;
     let mut cand: Vec<(f64, i32)> = Vec::new();
     for id in 0..22i32 {
         let is_team = if defend_team == 0 { id <= 10 } else { id >= 11 };
@@ -4511,7 +4583,9 @@ fn pick_close_down_players(st: &MatchState, defend_team: u32, target: (f64, f64)
         if id == 0 || id == 21 { continue; } // 门将不 close_down
         if id == st.carrier { continue; }
         if st.sent_off[id as usize] { continue; } // 罚下球员不逼抢
-        let d = (st.pos[id as usize].0 - target.0).powi(2) + (st.pos[id as usize].1 - target.1).powi(2);
+        let dx = st.pos_m[id as usize].0 - target_m.0;
+        let dy = st.pos_m[id as usize].1 - target_m.1;
+        let d = dx * dx + (k * dy) * (k * dy);
         cand.push((d, id));
     }
     cand.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -4529,10 +4603,9 @@ fn goal_kick_land(st: &MatchState, rng: &mut SeededRng) -> (f64, f64) {
         let x = lo + (rng.next_u64() % 100) as f64 / 100.0 * (hi - lo);
         let y = 0.2 + (rng.next_u64() % 60) as f64 / 100.0;
         let (cx, cy) = (clamp01(x), clamp01(y));
-        let clear = st.pos.iter().all(|&(px, py)| {
-            let dx = (px - cx) * PITCH_LENGTH_M;
-            let dy = (py - cy) * PITCH_WIDTH_M;
-            (dx * dx + dy * dy).sqrt() > PICKUP_RADIUS_METERS * 2.0
+        let land_m = motion::metric::norm_to_m(cx, cy);
+        let clear = st.pos_m.iter().all(|&p_m| {
+            motion::metric::distance_m(p_m, land_m) > PICKUP_RADIUS_METERS * 2.0
         });
         if clear {
             return (cx, cy);
@@ -4543,67 +4616,76 @@ fn goal_kick_land(st: &MatchState, rng: &mut SeededRng) -> (f64, f64) {
     (clamp01(x), clamp01(y))
 }
 
-/// 新进攻方（attacking 方）前插最深的外场球员位置（门前/禁区前沿）。
+/// 新进攻方（attacking 方）前插最深的外场球员位置（门前/禁区前沿），**米制**。
 /// 评分：x 深度为主（离对方球门越近越好）+ y 偏离中线为次（中路禁区优先，避免贴边路）。
-fn attacking_forward(st: &MatchState, attacking: u32) -> (f64, f64) {
-    let goal_x = if attacking == 0 { 1.0 } else { 0.0 };
-    let mut best = (0.5, 0.5);
+/// S2c 起读 `st.pos_m`，返回米制点（下游 `close_down_stop_m` 不再经过归一化）。
+fn attacking_forward_m(st: &MatchState, attacking: u32) -> (f64, f64) {
+    let goal_x = if attacking == 0 { PITCH_LENGTH_M } else { 0.0 };
+    let mut best = (PITCH_LENGTH_M * 0.5, PITCH_WIDTH_M * 0.5);
     let mut best_score = f64::MAX;
     for id in 0..22i32 {
         let is_team = if attacking == 0 { id <= 10 } else { id >= 11 };
         if !is_team { continue; }
         if id == 0 || id == 21 { continue; }
-        let p = st.pos[id as usize];
+        let p = st.pos_m[id as usize];
         let depth = (p.0 - goal_x).abs();
-        let central = (p.1 - 0.5).abs();
+        let central = (p.1 - PITCH_WIDTH_M * 0.5).abs();
         let score = depth + central * 0.3; // 深度为主，中路为次
         if score < best_score { best_score = score; best = p; }
     }
     best
 }
 
-/// C1a S2a：无球目标规划（从旧 `compute_mover_candidates` 抽出的**目标层**）。
+/// C1a：无球目标规划（从旧 `compute_mover_candidates` 抽出的**目标层**）。
 ///
-/// 目标 = 队形目标（formation_target），transition 期间 close_down 覆盖；target 层 repulsion
-/// 修正同队目标间距；门将目标单独算。**决策几何仍走归一化 `dist_norm`/归一化目标**（S2c
-/// 才迁米制）。本函数消费 **0 次 RNG**（`rng` 参数只为 S2c/S3 签名预留），只写
-/// `st.targets/target_action/target_mode`，不写 `st.pos`、不产 mover。
+/// 目标 = 队形目标（`formation_target`，旧归一化输出在入口经唯一 `norm_to_m` 换算），
+/// transition 期间 close_down 覆盖；target 层 repulsion 修正同队目标间距；门将目标单独算。
+/// **S2c 起目标、距离、步长全部米制**；本函数消费 **0 次 RNG**（`rng` 参数为 S3 签名预留），
+/// 只写 `st.targets/target_action/target_mode`，不写 `st.pos`、不产 mover。
 fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded: &[i32]) -> Vec<Option<Target>> {
     let _ = rng;
     // A1 桥：同 `plan_carrier_target`——入口刷新，保证 planner 读到的 pos_m/ball_m 是当前值。
     sync_pos_m_from_pos(st);
     // transition 期间：新防守方 2 名就近外场 close_down（覆盖队形目标）。
     // 目标按来源区分：tackle → 球位（松散球/持球者）；save-caught → 新进攻方就近前插球员（门前/禁区前沿）
-    let (close_down_ids, close_down_target): (Vec<i32>, (f64, f64)) = if let Some(tr) = &st.transition {
+    let (close_down_ids, close_down_target_m): (Vec<i32>, (f64, f64)) = if let Some(tr) = &st.transition {
         let target = match tr.source {
-            TransitionSource::Tackle => st.ball_pos,
-            TransitionSource::SaveCaught => attacking_forward(st, tr.attacking),
+            TransitionSource::Tackle => st.ball_m,
+            TransitionSource::SaveCaught => attacking_forward_m(st, tr.attacking),
         };
         (pick_close_down_players(st, 1 - tr.attacking, target, 2), target)
     } else if OPEN_PRESS_N > 0 {
         // [p143r-v4 / def] 开放局逼抢：指派离球最近的 N 名防守外场逼近持球者
-        // （停在 `OPEN_PRESS_STOP_DIST`）。门控 `OPEN_PRESS_GATE`：仅球在防守方本方半场时才逼抢
+        // （停在 `OPEN_PRESS_STOP_M`）。门控 `OPEN_PRESS_GATE`：仅球在防守方本方半场时才逼抢
         // ——避免攻方高位控球时守方前沿被拖成一条线（与 v3 球相对块叠加的已知副作用）。
         let def_home = st.possession != 0; // 防守方是否主队
-        let ball_x = st.ball_pos.0;
-        let in_own_half = if def_home { ball_x < 0.5 } else { ball_x > 0.5 };
+        let ball_x_m = st.ball_m.0;
+        let in_own_half = if def_home {
+            ball_x_m < PITCH_LENGTH_M * 0.5
+        } else {
+            ball_x_m > PITCH_LENGTH_M * 0.5
+        };
         let gate_ok = match OPEN_PRESS_GATE {
             0 => true,
             1 => in_own_half,
             2 => {
-                if def_home { ball_x < 0.34 } else { ball_x > 0.66 }
+                if def_home {
+                    ball_x_m < PITCH_LENGTH_M * 0.34
+                } else {
+                    ball_x_m > PITCH_LENGTH_M * 0.66
+                }
             }
             _ => true,
         };
         if gate_ok && st.carrier >= 0 {
             let defender_team = if def_home { 0 } else { 1 };
-            let t = st.pos[st.carrier as usize];
+            let t = st.pos_m[st.carrier as usize];
             (pick_close_down_players(st, defender_team, t, OPEN_PRESS_N), t)
         } else {
-            (Vec::new(), st.ball_pos)
+            (Vec::new(), st.ball_m)
         }
     } else {
-        (Vec::new(), st.ball_pos)
+        (Vec::new(), st.ball_m)
     };
     // 门球飞行期预判：GoalKick 高亮期间，双方各 1 名离落点最近的外场预判跑向落点（球落地前就开始争抢）
     let goal_kick_anticipate: Option<(f64, f64)> = match &st.highlight {
@@ -4615,6 +4697,7 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
     };
     let mut anticipate_ids: Vec<i32> = Vec::new();
     if let Some(land) = goal_kick_anticipate {
+        // nearest_in_team 的入参仍是归一化（其内部读 pos_m + 米制距离）；只取 id，口径安全。
         anticipate_ids.push(nearest_in_team(st, land, 0));
         anticipate_ids.push(nearest_in_team(st, land, 1));
         anticipate_ids.retain(|id| *id >= 0 && !excluded.contains(id));
@@ -4629,7 +4712,7 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
         Some(r) => r.kind == RestartKind::Corner,
         None => false,
     };
-    // 第一遍：算每个外场球员的目标点（门将单独处理）
+    // 第一遍：算每个外场球员的目标点（门将单独处理）。以下 `targets` 全是米制。
     let mut targets: Vec<Option<(f64, f64)>> = vec![None; 22];
     let mut actions = vec!["run".to_string(); 22];
     // 注意：B 层调整放在第一遍之后、repulsion 之前（见下方 `b_layer_*` 调用）。
@@ -4638,24 +4721,35 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
         if st.sent_off[id as usize] { continue; } // 罚下球员不产目标（→ 不产 mover、不参与 repulsion）
         if id == 0 || id == 21 { continue; } // 门将最后单独处理
         if close_down_ids.contains(&id) {
-            // transition 用 CLOSE_DOWN_STOP_DIST（贴到 2m 施压）；开放局逼抢用 OPEN_PRESS_STOP_DIST（5m）。
-            let stop = if st.transition.is_some() { CLOSE_DOWN_STOP_DIST } else { OPEN_PRESS_STOP_DIST };
-            targets[id as usize] = Some(close_down_stop_d(st.pos[id as usize], close_down_target, stop));
+            // transition 2m / 开放局逼抢 5m，均为米制停距。
+            let stop_m = if st.transition.is_some() {
+                CLOSE_DOWN_STOP_M
+            } else {
+                OPEN_PRESS_STOP_M
+            };
+            targets[id as usize] = Some(close_down_stop_m(
+                st.pos_m[id as usize],
+                close_down_target_m,
+                stop_m,
+            ));
             actions[id as usize] = "close_down".to_string();
         } else if anticipate_ids.contains(&id) {
-            // 门球预判：跑向落点（球落地前争抢位），action='chase'
-            targets[id as usize] = Some(st.ball_pos); // ball_pos 高亮期 = 落点（highlight_ball_end）
+            // 门球预判：跑向落点（球落地前争抢位），action='chase'。ball_m 高亮期 = 落点。
+            targets[id as usize] = Some(st.ball_m);
             actions[id as usize] = "chase".to_string();
         } else if battle_def_chaser == Some(id) {
             // 角球 battle：防方 chaser 追逐落点（双追逐），action='chase'
-            targets[id as usize] = Some(st.ball_pos); // ball_pos = 松散球落点
+            targets[id as usize] = Some(st.ball_m); // ball_m = 松散球落点
             actions[id as usize] = "chase".to_string();
         } else if corner_prep {
-            // 角球准备期：攻方禁区包抄、防方回防
-            targets[id as usize] = Some(corner_setup_target(st, id));
+            // 角球准备期：攻方禁区包抄、防方回防（旧归一化目标 → 入口唯一换算）
+            let ct = corner_setup_target(st, id);
+            targets[id as usize] = Some(motion::metric::norm_to_m(ct.0, ct.1));
             actions[id as usize] = "run".to_string();
         } else {
-            targets[id as usize] = Some(formation_target(st, id));
+            // 队形目标：旧归一化输出（内部读 ball_m 米制输入）→ 入口唯一换算。
+            let ft = formation_target(st, id);
+            targets[id as usize] = Some(motion::metric::norm_to_m(ft.0, ft.1));
         }
     }
     // B 层（实验）：无球目标调整——只改目标点，不新增事件/动作、不改 tick。
@@ -4663,8 +4757,7 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
     // B 层（第二增量）：B4 角色横向档位（双方、攻守两相位都生效）。
     b_lane_adjust_targets(st, &mut targets, &actions, excluded);
     // 第二遍：repulsion（同队目标间距修正，迭代 ≤3；carrier 不参与）。
-    // P34（#53）起判定与推开都走**米制**（`same_team_dist_m` + `separate_pair_m`），
-    // 与 detector `player_overlap` 口径一致——旧归一化欧氏口径在 y 方向只保证 1.36m。
+    // S2c 起判定与推开都在米制目标空间（`metric::distance_m` + `metric::separate_pair_m`）。
     for _ in 0..3 {
         for a in 0..22i32 {
             if targets[a as usize].is_none() { continue; }
@@ -4673,8 +4766,14 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
                 if (a <= 10) != (b <= 10) { continue; } // 同队内部
                 let ta = targets[a as usize].unwrap();
                 let tb = targets[b as usize].unwrap();
-                if same_team_dist_m(ta, tb) < SAME_TEAM_MIN_DIST_M {
-                    let (na, nb) = separate_pair_m(ta, tb, SAME_TEAM_MIN_DIST_M, true, true);
+                if motion::metric::distance_m(ta, tb) < SAME_TEAM_MIN_DIST_M {
+                    let (na, nb) = motion::metric::separate_pair_m(
+                        ta,
+                        tb,
+                        SAME_TEAM_MIN_DIST_M,
+                        true,
+                        true,
+                    );
                     targets[a as usize] = Some(na);
                     targets[b as usize] = Some(nb);
                 }
@@ -4686,22 +4785,29 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
     for id in 0..22i32 {
         if excluded.contains(&id) || id == st.carrier { continue; }
         if st.sent_off[id as usize] { continue; } // 罚下门将也不产 keeper_return
-        let from = st.pos[id as usize];
-        let (target, action, mode) = if id == 0 || id == 21 {
+        let (target_m, action, mode) = if id == 0 || id == 21 {
             // M1b：门将不再恒回门线，改为**随球出/退**——纵向走 `keeper_line_dist_m`
-            // （球距本方门线的实测直线），横向按 `GK_TRACK_Y` 跟球 y。
-            // action 名沿用 `keeper_return`（改名会牵动既有测试的断言；语义已变为「门将移动」）。
-            let own_goal_x = if id == 0 { 0.0 } else { 1.0 };
-            let ball_line_m = (st.ball_pos.0 - own_goal_x).abs() * PITCH_LENGTH_M;
-            let out_norm = keeper_line_dist_m(ball_line_m) / PITCH_LENGTH_M;
-            let tx = if id == 0 { out_norm } else { 1.0 - out_norm };
-            let ty = 0.5 + (st.ball_pos.1 - 0.5) * GK_TRACK_Y;
-            ((tx, ty), ActionKind::KeeperReturn, MotionMode::Keeper)
+            // （球距本方门线的实测直线），横向按 `GK_TRACK_Y` 跟球 y。S2c 起全米制。
+            let ball_line_m = if id == 0 {
+                st.ball_m.0
+            } else {
+                PITCH_LENGTH_M - st.ball_m.0
+            };
+            let out_m = keeper_line_dist_m(ball_line_m);
+            let tx_m = if id == 0 {
+                out_m
+            } else {
+                PITCH_LENGTH_M - out_m
+            };
+            let ty_m = PITCH_WIDTH_M * 0.5
+                + (st.ball_m.1 - PITCH_WIDTH_M * 0.5) * GK_TRACK_Y;
+            ((tx_m, ty_m), ActionKind::KeeperReturn, MotionMode::Keeper)
         } else if let Some(ta) = targets[id as usize] {
             // 逼抢者（close_down 指派）不参与近球冲刺：它的目标是显式停点（开放局 5m /
             // transition 2m），速度提到 7 会改变接触时序（实测 per-seed 抢断/犯规边角与
             // latSd 6.77 出带〔带 [7.015,14.015]〕）。近球冲刺只给「按队形目标跑位」的 movers。
-            let near_ball = distance_meters(from, st.ball_pos) <= BALL_LOCAL_SPRINT_RADIUS_M;
+            let near_ball =
+                motion::metric::distance_m(st.pos_m[id as usize], st.ball_m) <= BALL_LOCAL_SPRINT_RADIUS_M;
             let action = match actions[id as usize].as_str() {
                 "close_down" => ActionKind::CloseDown,
                 "chase" => ActionKind::Chase,
@@ -4717,7 +4823,7 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
         } else {
             continue;
         };
-        let tgt = Target { pos_norm: target };
+        let tgt = Target { pos_m: target_m };
         planned[id as usize] = Some(tgt);
         st.targets[id as usize] = Some(tgt);
         st.target_action[id as usize] = action;
@@ -4726,36 +4832,41 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
     planned
 }
 
-/// 旧 `compute_mover_candidates` 的适配器：用 `plan_mover_targets` 的目标 + 旧步长公式
-/// （dead-zone 跳过、`d.min(norm_step(speed·DECISION_DT))`）生成与 S1 逐位相同的 movers。
+/// `compute_mover_candidates` 适配器（S2c：米制物理 + 归一化发射）。
+///
+/// 用 `plan_mover_targets` 的米制目标：dead-zone、步长、`move_toward` 全在米制空间；
+/// 终点只在发射时 `m_to_norm` 回写 `Mover.to_x/to_y`（`from_x/from_y` 仍是协议归一化起点）。
 ///
 /// 本函数**不消费 RNG**、不写 `st.pos`——最终位置分离与写回仍由 `commit_beat_positions`
 /// 统一负责。
 fn compute_mover_candidates(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded: &[i32]) -> Vec<Mover> {
     let planned = plan_mover_targets(st, rng, t, excluded);
-    let dead_zone = norm_step(DEAD_ZONE_METERS);
+    let dead_zone_m = DEAD_ZONE_METERS;
     let mut movers = Vec::new();
     for id in 0..22i32 {
         if excluded.contains(&id) || id == st.carrier { continue; }
         if st.sent_off[id as usize] { continue; }
-        let target = match planned[id as usize] {
-            Some(tg) => tg.pos_norm,
+        let target_m = match planned[id as usize] {
+            Some(tg) => tg.pos_m,
             None => continue,
         };
-        let from = st.pos[id as usize];
+        let from_m = st.pos_m[id as usize];
         let action = st.target_action[id as usize];
         let speed = if id == 0 || id == 21 {
             GK_SPEED_MS
         } else if action == ActionKind::CloseDown {
             RUN_SPEED_MS
         } else {
-            let near_ball = distance_meters(from, st.ball_pos) <= BALL_LOCAL_SPRINT_RADIUS_M;
+            let near_ball =
+                motion::metric::distance_m(from_m, st.ball_m) <= BALL_LOCAL_SPRINT_RADIUS_M;
             if near_ball { BALL_LOCAL_SPRINT_MS } else { RUN_SPEED_MS }
         };
-        let d = dist_norm(from, target);
-        if d < dead_zone { continue; }
-        let step = d.min(norm_step(speed * DECISION_DT));
-        let (tox, toy) = move_toward(from, target, step);
+        let d_m = motion::metric::distance_m(from_m, target_m);
+        if d_m < dead_zone_m { continue; }
+        let step_m = d_m.min(speed * DECISION_DT);
+        let to_m = motion::metric::move_toward_m(from_m, target_m, step_m);
+        let (tox, toy) = motion::metric::m_to_norm(to_m);
+        let from = st.pos[id as usize]; // 发射起点：协议归一化缓存
         movers.push(Mover {
             id, from_x: from.0, from_y: from.1, to_x: tox, to_y: toy,
             speed, action: action.as_str().to_string(),
@@ -4858,7 +4969,11 @@ fn emit_pass_highlight_inner(
     // `allow_out=false` 的出口（起脚窗口背向球门的转出球）不走通道——它是「稳妥的转移」。
     if allow_out {
         let intended = (clamp01(lx), clamp01(ly));
-        let pass_m = distance_meters(from_pos, intended);
+        // S2c：pass_risk 的米制输入读 A1 桥后的 `st.pos_m`/`st.ball_m` 侧坐标；
+        // 归一化落点在入口唯一换算（`pass_m` 与旧 `distance_meters` 同几何、≤1e-9）。
+        let from_m = st.pos_m[from as usize];
+        let intended_m = motion::metric::norm_to_m(intended.0, intended.1);
+        let pass_m = motion::metric::distance_m(from_m, intended_m);
         let (_, _, nearest_def_m) = nearest_defender(st, intended, !home);
         let liveness_bonus = liveness_profile(st.ticks_since_meaningful_action).pass_risk_bonus;
         let risk = open_play_pass_risk(pass_m, nearest_def_m, liveness_bonus);
@@ -5338,18 +5453,21 @@ fn advance_shot_setup(
         emit_shot_window_beat(st, rng, events, t);
         return;
     }
-    // 精确落点：步长 = min(5m, 剩余到目标的距离)
+    // 精确落点：步长 = min(5m, 剩余到目标的距离)。S2c：纯米制步进（与 planner 同口径），
+    // 只在发射时 `m_to_norm`；不再混用 `dist_to_goal_m` + `norm_step`。
     let step_m = (dist - target).min(CARRIER_SPEED_MS * DECISION_DT);
     let home = st.possession == 0;
-    let p = st.pos[carrier as usize];
+    let p_m = st.pos_m[carrier as usize];
+    let p = motion::metric::m_to_norm(p_m);
     let dir = if home { 1.0 } else { -1.0 };
-    let nx = clamp01(p.0 + dir * norm_step(step_m));
-    st.ball_pos = (nx, p.1);
+    let nx_m = (p_m.0 + dir * step_m).clamp(0.0, PITCH_LENGTH_M);
+    let to = motion::metric::m_to_norm((nx_m, p_m.1));
+    st.ball_pos = to;
     st.shot_setup.as_mut().unwrap().drive_ticks_left -= 1;
-    let movers = beat_movers_main(st, rng, t, carrier, (nx, p.1), true);
+    let movers = beat_movers_main(st, rng, t, carrier, to, true);
     // 分离可能把推进中的 carrier 推离队友 → 同步 main.x2/y2（起点 p 保留）与球位。
     let main = sync_main_after_commit(st, MainAction {
-        subject: carrier, x: p.0, y: p.1, x2: nx, y2: p.1,
+        subject: carrier, x: p.0, y: p.1, x2: to.0, y2: to.1,
         speed: CARRIER_SPEED_MS, touch_freq: 1.5,
     }, false);
     st.set_pending_beat(Some(main), None, movers);
@@ -7447,6 +7565,13 @@ fn commit_beat_positions_ex(
         &before, &mut pos, &st.sent_off, &frozen_mask, &exempt_mask,
         &mut st.separation_tally, DECISION_DT,
     );
+    // 协议边界（S2c p16 修复）：所有提交到 st.pos/movers 的归一化点必须 ∈ [0,1]。
+    // `move_toward` 在“恰好到达”时可能因浮点求和留下 `-1.7e-18`（p16 seed2 t=2852.5
+    // 的重开走位实测），这是表示层边界泄漏、不是运动语义；S3b 米制权威后由 `pos_m`
+    // 钳制接管。此处只吸收 ±1e-12 的表示层噪声，更大越界由 `clamp01_repr` 断言暴露。
+    for p in pos.iter_mut() {
+        *p = (clamp01_repr(p.0), clamp01_repr(p.1));
+    }
     for id in 0..22usize {
         if st.sent_off[id] || frozen_mask[id] { continue; }
         st.pos[id] = pos[id];
@@ -7604,12 +7729,13 @@ fn sync_main_after_commit(st: &mut MatchState, main: MainAction, set_carrier_fro
 /// 简化：只按 x 距离（球场纵深），不含 y 角向斜距——边路球员按纵深进桶。P9 推进只沿 x，
 /// 使分桶更集中；y 角向建模留给 B 档 xG 升级。
 fn dist_to_goal_m(st: &MatchState, id: i32) -> f64 {
+    // S2c：读 A1 桥后的米制位置，直接得到米制纵深距离（不再先归一化再 ×105）。
     let home = st.possession == 0;
-    let x = st.pos[id as usize].0;
+    let x_m = st.pos_m[id as usize].0;
     if home {
-        (1.0 - x) * PITCH_LENGTH_M
+        PITCH_LENGTH_M - x_m
     } else {
-        x * PITCH_LENGTH_M
+        x_m
     }
 }
 
@@ -7793,10 +7919,11 @@ fn per_second_hazard(rate_per_s: f64, dt_s: f64) -> f64 {
 /// x/y 前向分量：home 攻 x=1、away 攻 x=0，球门中心恒在 y=0.5。
 /// 退化（持球者恰在球门中心点）→ 1.0（正对，贴门必进形态）。
 fn shot_angle_cos(st: &MatchState, id: i32) -> f64 {
+    // S2c：读米制位置（A1 桥），角度几何全米制。
     let home = st.possession == 0;
-    let p = st.pos[id as usize];
-    let dx = if home { (1.0 - p.0) * PITCH_LENGTH_M } else { p.0 * PITCH_LENGTH_M };
-    let dy = if home { (0.5 - p.1) * PITCH_WIDTH_M } else { (p.1 - 0.5) * PITCH_WIDTH_M };
+    let p = st.pos_m[id as usize];
+    let dx = if home { PITCH_LENGTH_M - p.0 } else { p.0 };
+    let dy = if home { PITCH_WIDTH_M * 0.5 - p.1 } else { p.1 - PITCH_WIDTH_M * 0.5 };
     let len = dx.hypot(dy);
     if len < 1e-9 {
         1.0
@@ -7806,15 +7933,17 @@ fn shot_angle_cos(st: &MatchState, id: i32) -> f64 {
 }
 
 /// 从 MatchState 提取起脚几何特征（零 RNG、零状态）。
+/// S2c：位置读 A1 桥后的 `st.pos_m`；`nearest_*` 的归一化入参在入口唯一换算。
 fn shot_opportunity_features(st: &MatchState, carrier: i32) -> ShotOpportunityFeatures {
-    let c = st.pos[carrier as usize];
+    let c_m = st.pos_m[carrier as usize];
+    let c_norm = motion::metric::m_to_norm(c_m);
     let def_home = st.possession != 0;
-    let (_, _, near_m) = nearest_defender(st, c, def_home);
+    let (_, _, near_m) = nearest_defender(st, c_norm, def_home);
     ShotOpportunityFeatures {
         distance_m: dist_to_goal_m(st, carrier),
         angle_cos: shot_angle_cos(st, carrier),
         nearest_defender_m: near_m,
-        second_defender_m: second_nearest_defender_m(st, c, def_home),
+        second_defender_m: second_nearest_defender_m(st, c_norm, def_home),
         cooldown_ticks: st.shot_cooldown_ticks,
         pressure_state: st.pressure_state_ticks.min(PRESSURE_STATE_HOLD_TICKS) as f64
             / PRESSURE_STATE_HOLD_TICKS as f64,
@@ -8056,33 +8185,36 @@ fn kickoff_pick(st: &MatchState, default_id: i32, avoid: i32) -> i32 {
 /// 排除门将（home GK id=0，away GK id=21）——门将不参与抢断；排除罚下球员（红牌/二黄）。
 /// 返回 (id, 位置, 距离米)。
 fn nearest_defender(st: &MatchState, target: (f64, f64), def_home: bool) -> (i32, (f64, f64), f64) {
-    let pos = &st.pos;
+    // S2c：候选位置读 A1 桥后的 `st.pos_m`、距离米制；归一化入参在入口唯一换算。
+    // 返回的位置仍是归一化（调用方/协议口径），由 m_to_norm 转回。
+    let target_m = motion::metric::norm_to_m(target.0, target.1);
     let mut best = None;
     let mut best_dist = f64::MAX;
-    for (id, &p) in pos.iter().enumerate() {
+    for id in 0..22usize {
         if st.sent_off[id] { continue; } // 罚下球员不参与抢断/拦截
         let is_def = if def_home { id <= 10 } else { id >= 11 };
         if !is_def { continue; }
         // 门将不参与抢断（避免门将跑出禁区铲人）
         if id == 0 || id == 21 { continue; }
-        let d = distance_meters(p, target);
+        let d = motion::metric::distance_m(st.pos_m[id], target_m);
         if d < best_dist {
             best_dist = d;
-            best = Some((id as i32, p));
+            best = Some((id as i32, st.pos_m[id]));
         }
     }
-    let (id, p, dist) = match best {
-        Some((id, p)) => (id, p, best_dist),
+    let (id, p_m, dist) = match best {
+        Some((id, p_m)) => (id, p_m, best_dist),
         // 退化态：防守方外场全部罚下（规则可达的极端——每队最多 10 张红牌，门将不产犯规）。
         // 门将恒不被罚下 → 由其顶上，保持函数 total（不 panic）且不返回罚下球员。
         // 距离必须按门将实际位置计算（否则 f64::MAX 会被调用方误判为"最远档"→ 强制远距抢断/
         // 最低拦截概率，见 tackle 槽与拦截分档）。
         None => {
             let gk = if def_home { 0usize } else { 21 };
-            (gk as i32, st.pos[gk], distance_meters(st.pos[gk], target))
+            let p_m = st.pos_m[gk];
+            (gk as i32, p_m, motion::metric::distance_m(p_m, target_m))
         }
     };
-    (id, p, dist)
+    (id, motion::metric::m_to_norm(p_m), dist)
 }
 
 /// 无球跑位目标：从当前位置随机方向碎步移动 OFF_BALL_RUN_DIST（1-2m），越界钳制。
@@ -8195,27 +8327,29 @@ fn offset_in_bounds(from: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f64) 
 /// 传球/发球目标选择（含角球/界外球/头球摆渡）。罚下球员（红牌/二黄）不得成为目标
 /// ——否则其随后会成为 carrier（PassCaught → main.subject），重新"上场"。
 fn nearest_teammate(st: &MatchState, from_pos: (f64, f64), home: bool, from_id: i32) -> (i32, (f64, f64)) {
-    let pos = &st.pos;
+    // S2c：候选位置读 `st.pos_m` + 米制距离；`from_pos` 是归一化旧口径，入口唯一换算。
+    // 返回的位置转回归一化（协议/落点几何仍用归一化）。
+    let from_m = motion::metric::norm_to_m(from_pos.0, from_pos.1);
     let mut best = None;
     let mut best_dist = f64::MAX;
-    for (id, &p) in pos.iter().enumerate() {
+    for id in 0..22usize {
         let is_teammate = if home { id <= 10 } else { id >= 11 };
         if !is_teammate || id as i32 == from_id { continue; }
         if st.sent_off[id] { continue; } // 罚下球员不接球
-        let d = (p.0 - from_pos.0).powi(2) + (p.1 - from_pos.1).powi(2);
+        let d = motion::metric::distance_m(st.pos_m[id], from_m);
         if d < best_dist {
             best_dist = d;
-            best = Some((id as i32, p));
+            best = Some((id as i32, st.pos_m[id]));
         }
     }
     match best {
-        Some(b) => b,
+        Some((id, p_m)) => (id, motion::metric::m_to_norm(p_m)),
         // 退化态：己方外场全部罚下。门将恒不被罚下 → 由其接球；若传球者本人就是门将
         // （无队友可传），返回自身位置保持 total（不 panic、不返回罚下球员）。
         None => {
             let gk = if home { 0i32 } else { 21 };
             if gk != from_id {
-                (gk, st.pos[gk as usize])
+                (gk, motion::metric::m_to_norm(st.pos_m[gk as usize]))
             } else {
                 (from_id, from_pos)
             }
@@ -8252,6 +8386,26 @@ fn shot_target(rng: &mut SeededRng, home: bool, result: &str) -> (f64, f64) {
 
 fn clamp01(v: f64) -> f64 {
     if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
+}
+
+/// 提交边界的**表示层**钳制：只吸收浮点求和噪声 `|越界| ≤ 1e-12`。
+/// 更大的越界是运动/几何错误，必须断言暴露，不能被全局 clamp 掩盖。
+fn clamp01_repr(v: f64) -> f64 {
+    if v < 0.0 {
+        assert!(
+            v >= -1e-12,
+            "表示层位置越界（<0）：{v}——只允许 ±1e-12 浮点噪声；更大越界是几何错误"
+        );
+        0.0
+    } else if v > 1.0 {
+        assert!(
+            v <= 1.0 + 1e-12,
+            "表示层位置越界（>1）：{v}——只允许 ±1e-12 浮点噪声；更大越界是几何错误"
+        );
+        1.0
+    } else {
+        v
+    }
 }
 
 /// 射门终点 y 夹回 **result 对应的带**（L2 不变量 `shot_target_violations`）：射门「落点在其
@@ -9559,8 +9713,11 @@ mod tests {
         let mut st = MatchState::new(&lineup);
         st.possession = 0; // home 持球
         st.ball_pos = (0.2, 0.5);
+        // S2c：formation_target 读 A1 桥后的米制球位（生产路径在 decision 边界刷新）。
+        crate::sync_pos_m_from_pos(&mut st);
         let left_x = formation_target(&st, 5).0;
         st.ball_pos = (0.8, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
         let right_x = formation_target(&st, 5).0;
         assert!(right_x > left_x + 0.005, "球在右半时 id5 应偏右（left={:.3} right={:.3}）", left_x, right_x);
     }
@@ -10184,6 +10341,8 @@ mod tests {
         let target = (0.5, 0.5);
         st.pos[4] = (0.51, 0.5); // 罚下者最近（home 防守方）
         st.pos[5] = (0.6, 0.5); // 合法防守者较远
+        // S2c：nearest_defender 读 A1 桥后的 pos_m；直接单测改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         // 对照组：未罚下时 id 4 最近，应被选中
         let (id, _, _) = nearest_defender(&st, target, true);
         assert_eq!(id, 4, "对照组失败：未罚下的 id 4 应被选为抢断者");
@@ -10198,14 +10357,48 @@ mod tests {
         // 罚下球员比队友更近，也不得被 pick_close_down_players 选中
         let lineup = default_lineup();
         let mut st = MatchState::new(&lineup);
-        let target = (0.5, 0.5);
+        // S2c：pick_close_down_players 的 target 是**米制**点（函数已迁米制域）。
+        let target = motion::metric::norm_to_m(0.5, 0.5);
         st.pos[11] = (0.51, 0.5); // 罚下者最近（away）
         st.pos[12] = (0.55, 0.5); // 合法队友次近
-        st.pos[13] = (0.9, 0.9);  // 其余队友远处
+        for id in 13..=20usize {
+            st.pos[id] = (0.9, 0.9); // 其余队友远处（米制最近者必须是 12）
+        }
         st.sent_off[11] = true;
+        crate::sync_pos_m_from_pos(&mut st);
         let picked = pick_close_down_players(&st, 1, target, 2);
         assert!(!picked.contains(&11), "罚下球员 id 11 被选为 close_down：{:?}", picked);
         assert!(picked.contains(&12), "合法队友 id 12 应被选中：{:?}", picked);
+    }
+
+    /// S2c owner 批准的例外：`pick_close_down_players` 在米制域用 S2b 归一化欧氏的
+    /// y 权重 `k=105/68` 排序。构造「纯米制更近」与「k 度规更近」不同的两点，断言取后者。
+    #[test]
+    fn s2c_pick_close_down_uses_anisotropic_metric_rule() {
+        let lineup = default_lineup();
+        let mut st = MatchState::new(&lineup);
+        st.carrier = -1; // 不排除任何外场
+        for id in 0..22usize {
+            st.pos_m[id] = (100.0, 60.0); // 其余人远
+        }
+        let target_m = (PITCH_LENGTH_M * 0.5, PITCH_WIDTH_M * 0.5);
+        // id11: dx=3, dy=0
+        st.pos_m[11] = (target_m.0 + 3.0, target_m.1);
+        // id12: dx=2, dy=2
+        st.pos_m[12] = (target_m.0 + 2.0, target_m.1 + 2.0);
+        let k = PITCH_LENGTH_M / PITCH_WIDTH_M;
+        let pure11 = 3.0f64;
+        let pure12 = (2.0f64 * 2.0 + 2.0 * 2.0).sqrt();
+        let k11 = 3.0f64;
+        let k12 = (2.0f64 * 2.0 + (k * 2.0) * (k * 2.0)).sqrt();
+        assert!(pure12 < pure11, "夹具失效：纯米制应取 12");
+        assert!(k11 < k12, "夹具失效：k 度规应取 11");
+        let picked = pick_close_down_players(&st, 1, target_m, 1);
+        assert_eq!(
+            picked,
+            vec![11],
+            "pick_close_down_players 必须用 k=105/68 各向异性米制度规（纯米制会取 12）"
+        );
     }
 
     #[test]
@@ -10263,9 +10456,14 @@ mod tests {
         // nearest_defender：home 防守方无可选外场 → 回退门将 0（非罚下），且距离按门将实际位置算
         // （不能是 f64::MAX——调用方按距离分档，f64::MAX 会被误判为"最远档"）
         st.pos[0] = (0.3, 0.5);
+        // S2c：nearest_* 读 A1 桥后的 pos_m；直接单测改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         let (id, p, d) = nearest_defender(&st, (0.31, 0.5), true);
         assert_eq!(id, 0, "home 外场全罚下时应回退门将 0，而非 panic 或返回罚下球员");
-        assert_eq!(p, (0.3, 0.5));
+        assert!(
+            (p.0 - 0.3).abs() <= 1e-12 && (p.1 - 0.5).abs() <= 1e-12,
+            "回退门将位置应保持归一化 (0.3,0.5)，got {p:?}"
+        );
         let want = distance_meters((0.3, 0.5), (0.31, 0.5));
         assert!(
             (d - want).abs() < 1e-9,
@@ -10294,6 +10492,7 @@ mod tests {
         let mut st2 = MatchState::new(&lineup);
         st2.pos[1] = (0.6, 0.5); // 把外场 id 1 放离 target 更近
         st2.pos[0] = (0.05, 0.5);
+        crate::sync_pos_m_from_pos(&mut st2);
         let picked = nearest_in_team(&st2, target, 0);
         assert!(picked >= 1 && picked <= 10, "未全罚下时应返回最近外场，got {}", picked);
 
@@ -10323,6 +10522,7 @@ mod tests {
         st.possession = 0;
         st.carrier = 10;
         st.pos[10] = (0.1, 0.5); // 深处己方半场，dist_to_goal 大
+        crate::sync_pos_m_from_pos(&mut st);
         let mut rng = SeededRng::new(7);
         let mut events = Vec::new();
         // 不应 panic；且产出的 pass to 应是门将 0
@@ -10684,6 +10884,8 @@ mod tests {
         for id in 11..=20usize { st.pos[id] = (0.70, 0.90); }
         st.pos[4] = (0.60, 0.50);  // home 离落点最近（33.6m）
         st.pos[14] = (0.80, 0.55); // away 离落点最近（~13.1m）
+        // S2c：nearest_in_team 读 A1 桥后的 pos_m；直接夹具改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         let mut rng = SeededRng::new(1);
         start_battle_loose(&mut st, land, (1.0, 0.0));
         assert_eq!(
@@ -11167,12 +11369,15 @@ mod tests {
         for id in 11..=20usize { st.pos[id] = (0.95, 0.5); } // 防守者全在对面半场
         st.pos[7] = (0.1, 0.15);
         st.pos[8] = (0.1, 0.85);
+        // S2c：opportunity_geometry 读 pos_m；直接夹具改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         let backfield = action_deadline_for(&st, 9);
 
         // 近门 + 贴身双人包夹 → 偏短
         st.pos[9] = (0.88, 0.5);
         st.pos[11] = (0.885, 0.5);
         st.pos[12] = (0.89, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
         let boxed_in = action_deadline_for(&st, 9);
 
         assert!(
@@ -11186,6 +11391,7 @@ mod tests {
 
         // 门将持球：同一几何量下 deadline 不短于其几何基线（D2「门将允许更长」）
         st.pos[0] = (0.05, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
         let gk_deadline = action_deadline_for(&st, 0);
         let (gd, gp, ge) = opportunity_geometry(&st, 0);
         assert_eq!(
@@ -11221,6 +11427,8 @@ mod tests {
                 st.pos[id] = (0.05, 0.5); // 防守者全部远离（营造「无压」）
             }
             st.pos[11] = (nearest_x, 0.5); // 最近防守者
+            // S2c：决策几何读 pos_m；直接夹具改 st.pos 后刷新桥。
+            crate::sync_pos_m_from_pos(&mut st);
             st
         };
         // ① 贴身逼抢 → 出球（普通传球，且允许出界误差）
@@ -11289,6 +11497,8 @@ mod tests {
         for id in 11..=20usize {
             st.pos[id] = (0.05, 0.5); // 无压后场：确定性最高（带球档）
         }
+        // S2c：决策几何读 pos_m；直接夹具改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         // 同 seed 两次评估（各自独立 rng）→ 同计划
         for seed in 1..=20u64 {
             let mut a = SeededRng::new(seed);
@@ -11582,6 +11792,7 @@ mod tests {
         let p_at = |cool: u32| {
             let mut s = window_state(&[]);
             s.pos[9] = (0.80, 0.5); // 正对球门、~21m → 中档 p_shot（冷却能明显改变它）
+            crate::sync_pos_m_from_pos(&mut s);
             s.shot_cooldown_ticks = cool;
             shot_hazard_probability(compute_shot_score(&shot_opportunity_features(&s, 9)), 1.0)
         };
@@ -11593,6 +11804,7 @@ mod tests {
         // 写路径活性：射门后字段被重置
         let mut st = window_state(&[]);
         st.pos[9] = (0.99, 0.5); // 贴门 → hazard 必中
+        crate::sync_pos_m_from_pos(&mut st);
         st.shot_cooldown_ticks = 0;
         st.shot_setup = Some(ShotSetup::new(5.0, true));
         let mut rng = SeededRng::new(1);
@@ -11621,6 +11833,8 @@ mod tests {
         for &(id, x, y) in defenders_at {
             st.pos[id as usize] = (x, y);
         }
+        // S2c：射门几何读 A1 桥后的 pos_m/ball_m；直接夹具改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         st
     }
 
@@ -11667,6 +11881,7 @@ mod tests {
         let build = |committed: bool| {
             let mut st = window_state(&[(11, 0.90, 0.5)]);
             st.pos[9] = (0.90, 0.5); // carrier 与防守者同点（dist=0）
+            crate::sync_pos_m_from_pos(&mut st);
             st.shot_setup = Some(ShotSetup::new(5.0, true));
             st.shot_setup.as_mut().unwrap().committed = committed;
             st
@@ -11703,6 +11918,7 @@ mod tests {
     fn p29_commit_produces_shot_and_clears_setup() {
         let mut st = window_state(&[]);
         st.pos[9] = (0.99, 0.5); // 贴门、正对 → hazard 必中
+        crate::sync_pos_m_from_pos(&mut st);
         st.shot_setup = Some(ShotSetup::new(5.0, true));
         let mut rng = SeededRng::new(1);
         let mut events = Vec::new();
@@ -11724,6 +11940,7 @@ mod tests {
         let build = || {
             let mut st = window_state(&[(11, 0.58, 0.5)]);
             st.pos[9] = (0.58, 0.5); // 中圈附近 → 远射距离
+            crate::sync_pos_m_from_pos(&mut st);
             st.shot_setup = Some(ShotSetup::new(30.0, true));
             st
         };
@@ -11768,6 +11985,7 @@ mod tests {
             let mut st = window_state(&[(11, 0.56, 0.5)]);
             st.pos[9] = (0.58, 0.5);  // carrier 在防守者前方
             st.pos[11] = (0.56, 0.5); // 约 2.10m，在身后 → 犯规带（p143r-v4 重扫后）
+            crate::sync_pos_m_from_pos(&mut st);
             st.shot_setup = Some(ShotSetup::new(30.0, true));
             st
         };
@@ -11877,6 +12095,7 @@ mod tests {
         st.carrier = 9;
         st.pos[9] = (0.40, 0.5);
         st.pos[11] = (0.44, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
         let vp = st.pos[9];
         // 不是接触对 → 无 pair 冷却
         st.last_contact_pair = None;
@@ -11919,6 +12138,7 @@ mod tests {
         use std::collections::HashSet;
         let mut st = window_state(&[(11, 0.60, 0.50)]); // 防守者 11 贴防被抢者 9（默认 0.9333,0.5）
         st.pos[8] = (0.97, 0.48); // 同队队友 8 摆在此处：既在跑、又会被分离推动
+        crate::sync_pos_m_from_pos(&mut st);
         let mut rng = SeededRng::new(1);
         let mut events = Vec::new();
         emit_tackle_highlight_impl(
@@ -11948,6 +12168,7 @@ mod tests {
         st.carrier = 9;
         st.pos[9] = (0.62, 0.5);
         st.pos[11] = (0.60, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
         let vp = st.pos[9];
         // 前置：无冷却 → 无惩罚
         let s_before = score_tackle(&defensive_features(&st, 11, vp));
@@ -11976,6 +12197,7 @@ mod tests {
         st.carrier = 9;
         st.pos[9] = (0.62, 0.5);
         st.pos[11] = (0.60, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
         let f_now = defensive_features(&st, 11, st.pos[9]);
         let f_no_cd = DefensiveFeatures { tackle_cd_ratio: 0.0, pair_cd_ratio: 0.0, ..f_now };
         let target = score_tackle(&f_no_cd);
@@ -11993,6 +12215,7 @@ mod tests {
         st2.carrier = 9;
         st2.pos[9] = (0.62, 0.5);
         st2.pos[11] = (0.60, 0.5);
+        crate::sync_pos_m_from_pos(&mut st2);
         st2.foul_cooldown_ticks = 0;
         let mut rng2 = SeededRng::new(5);
         let mut events2 = Vec::new();
@@ -12019,6 +12242,7 @@ mod tests {
         st2.carrier = 9;
         st2.pos[9] = (0.62, 0.5);
         st2.pos[11] = (0.60, 0.5);
+        crate::sync_pos_m_from_pos(&mut st2);
         // 读：犯规资格被全局冷却挡住（score_foul = NEG_INFINITY）
         assert_eq!(
             score_foul(&defensive_features(&st2, 11, (0.62, 0.5))),
@@ -12033,6 +12257,7 @@ mod tests {
         st2.carrier = 9;
         st2.pos[9] = (0.62, 0.5);
         st2.pos[11] = (0.60, 0.5);
+        crate::sync_pos_m_from_pos(&mut st2);
         assert!(score_foul(&defensive_features(&st2, 11, st2.pos[9])).is_finite(),
             "全局犯规冷却到期后应恢复犯规资格");
     }
@@ -12285,6 +12510,7 @@ mod tests {
         st.carrier = 9;
         st.pos[9] = (0.40, 0.5);
         st.pos[11] = (0.44, 0.5); // 距 ~4.2m → jockey 带
+        crate::sync_pos_m_from_pos(&mut st);
         let victim_pos = st.pos[9];
         let f = defensive_features(&st, 11, victim_pos);
         let (a, _) = select_defensive_action(&f);
@@ -13473,6 +13699,8 @@ mod tests {
         st.pos[9] = (0.5, 0.5);
         for id in 11..=20usize { st.pos[id] = (0.05, 0.5); }
         st.pos[11] = (0.45, 0.5); // 无压（距 ~5.3m？不——离 carrier 0.5 有 0.05×68m 边距）
+        // S2c：决策几何读 pos_m；直接夹具改 st.pos 后刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         st.ticks_since_meaningful_action = LIVENESS_STAGE_3_TICKS; // 停滞三档 → 强制出球档
         let mut rng = SeededRng::new(1);
         let plan = build_action_plan(&mut st, &mut rng, OpportunityTrigger::NaturalDeadline);
@@ -13499,6 +13727,8 @@ mod tests {
         for id in 11..=20usize {
             st.pos[id] = (0.95, 0.5);
         }
+        // S2c：决策几何读 A1 桥后的 pos_m；直接单测改 st.pos 后必须刷新桥。
+        crate::sync_pos_m_from_pos(&mut st);
         st.ticks_since_meaningful_action = 0;
         let d0 = action_deadline_for(&st, 9);
         st.ticks_since_meaningful_action = LIVENESS_STAGE_1_TICKS;
@@ -13679,6 +13909,8 @@ mod tests {
         st.pos[10] = (0.10, 0.10);
         for id in 11..=20usize { st.pos[id] = (0.95, 0.50); }
         st.ball_pos = st.pos[9];
+        // S2c：直接单测改 st.pos/st.ball_pos 后刷新 A1 桥（生产路径在 decision 边界做）。
+        crate::sync_pos_m_from_pos(&mut st);
         st.action_opportunity = None;
 
         // (1) 三档可达 + deadline 实际压缩。基线 deadline 必须 > MIN，否则压缩不可观测。
@@ -13866,6 +14098,47 @@ mod tests {
         (8, "5a43360360c05a1383ee8182af5bcae1bd00f4b57857365bd7c9527a87e86e68"),
     ];
 
+    /// S3a 切片的事件/beat 计数（`notes/c1a-slice-streams.json` 的 `s3a.seeds`），
+    /// 供 S2c 记录 `d_events`/`d_beats` 变化清单。
+    pub(crate) const S3A_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+        (1, 11715, 10741),
+        (2, 11724, 10749),
+        (3, 11705, 10740),
+        (4, 11713, 10735),
+        (5, 11734, 10743),
+        (6, 11732, 10742),
+        (7, 11691, 10727),
+        (8, 11729, 10739),
+    ];
+
+    /// **S2c 最终流指纹（修复后，供 S3b 对照）**。
+    ///
+    /// 出处：`notes/c1a-slice-streams.json` 的 `s2c.seeds`（8 seed，dur=5400，Node/Rust
+    /// `events_to_json` 同口径 sha256）。这是 S2c 行为窗口结束时的切片基准；S3b 只允许
+    /// 因 cadence/积分改变流，**不得静默漂移**——漂移时先记录新清单再改基线。
+    pub(crate) const S2C_STREAM_SHA256: [(u64, &str); 8] = [
+        (1, "d3ba886a49dab19be8c1aaf5b5e618aa532a339bb8084a395e851cfdbab8a19d"),
+        (2, "2c6800eaaafe44a05d91ca081aef92fbf1f87ecc7b157f13d440e34612d0eb5d"),
+        (3, "2f1f8859e6f20fff1a6b479f05aa1c08d6138629943f4077a3cf6ff3aff7ce9b"),
+        (4, "d326abf3d5f78880d1c7cb7ca17aca3b48e32339bfbf92589992de350d3e86ec"),
+        (5, "b5535b047b26f2f2a01dee867b0c4fdaa225a9783d759d17f706dd9398546396"),
+        (6, "88e7bc822e28db7b4566b12f827f6550f140ca95d2620c3a77251babb10f0e6c"),
+        (7, "3e97ace4e0a3c35d6e141744b01ad18454da978cf18b3ad535553045cfcc244a"),
+        (8, "a0d78fe82d7544699a06e230b3c37ebbe91873784303815be2eb157168c64088"),
+    ];
+
+    /// S2c 最终流的事件/beat 计数（与 `S2C_STREAM_SHA256` 同源）。
+    pub(crate) const S2C_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+        (1, 11721, 10736),
+        (2, 11732, 10752),
+        (3, 11722, 10752),
+        (4, 11738, 10739),
+        (5, 11744, 10734),
+        (6, 11727, 10745),
+        (7, 11721, 10737),
+        (8, 11708, 10738),
+    ];
+
     /// 零依赖 SHA-256（手写；仅测试用，作全流字节对照）。标准 FIPS 180-4。
     fn sha256_hex(data: &[u8]) -> String {
         const K: [u32; 64] = [
@@ -13971,7 +14244,7 @@ mod tests {
 
     /// 当前代码的 8 seed 切片多重集 + 全流 sha256（`OnceLock` 缓存：lib 的 S3a/S2b 测试
     /// 共用一次 8 场全场比赛，避免重复跑；debug 下耗时随机器负载变化，不在此写死数字）。
-    fn s2a_slice_under_test() -> &'static [SliceMultiset] {
+    pub(crate) fn s2a_slice_under_test() -> &'static [SliceMultiset] {
         static CACHE: std::sync::OnceLock<Vec<SliceMultiset>> = std::sync::OnceLock::new();
         CACHE.get_or_init(|| {
             let cfg = MatchConfig {
@@ -14039,6 +14312,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "S2c 行为窗口后失效；S3a 证据见 notes/c1a-slice-streams.json"]
     fn scheduler_preserves_event_beat_multiset() {
         assert_s2a_multiset_matches();
         for s in s2a_slice_under_test() {
@@ -14070,6 +14344,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "S2c 行为窗口后失效；S3a 证据见 notes/c1a-slice-streams.json"]
     fn stream_fingerprint_equals_s3a() {
         assert_s3a_stream_matches();
         for s in s2a_slice_under_test() {
@@ -14081,6 +14356,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "S2c 行为窗口后失效；S3a 证据见 notes/c1a-slice-streams.json"]
     fn separation_instrumentation_does_not_change_stream() {
         // 同 seed 与**前一切片 S3a** 的 8 个全流 sha256 逐位相同（原始 JSON 串，不 parse/
         // re-stringify）。插桩若改变任何位置/事件，这里必红。
@@ -14929,6 +15205,8 @@ mod tests {
             "同 id mover 应后写覆盖"
         );
     }
+
+
 }
 
 

@@ -5,14 +5,25 @@
   "engine": {
     "model_version": 11,
     "duration_seconds": 5400,
-    "config": { "match_duration_seconds": 5400 },
+    "config": {
+      "match_duration_seconds": 5400
+    },
     "wasm_path": "engine/target/wasm32-unknown-unknown/release/fm_engine.wasm",
     "wasm_sha256": "96914d445c1a58557145a3098931f496db71cb63c3bd338bda80ad77583c64a2",
     "build_command": "(cd engine && cargo build --target wasm32-unknown-unknown --release)",
     "hash_note": "wasm 文件哈希随注释行号/工具链变化，不是行为哨兵；本文件的逐 seed 事件流哈希才是。"
   },
   "measurement": {
-    "seed_set": [1, 2, 3, 4, 5, 6, 7, 8],
+    "seed_set": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
     "stream_sha256_basis": "wasm.simulate(seed, cfg) 返回的原始 UTF-8 JSON 串（不 parse/re-stringify）的 sha256",
     "event_count_basis": "JSON.parse(raw).length",
     "beat_count_basis": "JSON.parse(raw).filter(e => e.type === 'beat').length",
@@ -78,9 +89,20 @@
     "slice": "s3a",
     "description": "C1a S3a 切片（scheduler 骨架 + pending_beat 单发射点，仍 2Hz beat/旧快照点）。因 tackle 同 t 顺序由「beat 先/事件后」改为「事件先/beat 后」（D2.3），S3a 与 S2a 的对照判据是 8 seed 的**事件/beat 多重集**（顺序无关）+ 同 t 顺序规则；同时落盘 S3a 自身的 8 seed **全流 sha256** 供 S2b 逐字节对照（S2b 无预期行为变化）。",
     "measurement": {
-      "seed_set": [1, 2, 3, 4, 5, 6, 7, 8],
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
       "duration_seconds": 5400,
-      "config": { "match_duration_seconds": 5400 },
+      "config": {
+        "match_duration_seconds": 5400
+      },
       "multiset_digest_basis": "对每条事件的 Event::to_json() 原始串排序（重复项保留），逐串取 UTF-8 字节做 FNV-1a 64，串间以 0x1f 分隔。排序只抹掉同 t 事件顺序；任何内容/时间戳/计数变化都会改变 digest。",
       "multiset_digest_hex_width": 16,
       "reference_source": "S2a 基线多重集实测自 S1 wasm（sha256 96914d445c1a58557145a3098931f496db71cb63c3bd338bda80ad77583c64a2，见本文件 slice=s1 的 wasm 记录）；S2a commit db0e068 未重基线 wasm，其事件流与 S1 逐位相同（commit 说明与 8 seed 计数/多重集一致）。用该 wasm 的原始 JSON 按上述算法在 Node 侧实测。",
@@ -107,20 +129,366 @@
         }
       ],
       "same_t_order_unchanged": [
-        "pass（success/intercepted/lost/out）", "shot（含 header）",
-        "goal kick", "corner", "throw-in", "free-kick", "dead-ball/restart",
-        "goal finalize（ShotGoal）", "loose-ball beat", "restart-prep beat"
+        "pass（success/intercepted/lost/out）",
+        "shot（含 header）",
+        "goal kick",
+        "corner",
+        "throw-in",
+        "free-kick",
+        "dead-ball/restart",
+        "goal finalize（ShotGoal）",
+        "loose-ball beat",
+        "restart-prep beat"
       ]
     },
     "seeds": [
-      { "seed": 1, "stream_sha256_s3a": "badd5747728f4b73be62749ea7631ed61eea19695241127567a56099b0fb012c", "s2a_multiset_fnv1a64": "a6d5be834b47a0d7", "s3a_multiset_fnv1a64": "a6d5be834b47a0d7", "event_count": 11715, "beat_count": 10741, "type_counts": { "beat": 10741, "foul": 28, "kickoff": 4, "lineup": 1, "pass": 886, "shot": 29, "tackle": 22, "whistle": 4 } },
-      { "seed": 2, "stream_sha256_s3a": "cc89d18139d13e5df4d6fd9e81ee53efe54fcbd14c474b0e624eb23a4d35aaf4", "s2a_multiset_fnv1a64": "4d89fe582b1e39c1", "s3a_multiset_fnv1a64": "4d89fe582b1e39c1", "event_count": 11724, "beat_count": 10749, "type_counts": { "beat": 10749, "foul": 24, "kickoff": 2, "lineup": 1, "pass": 891, "shot": 22, "tackle": 33, "whistle": 2 } },
-      { "seed": 3, "stream_sha256_s3a": "64dccaab41a2ea9dbf057b86247538f60445bfe8d6657692207a2e09da004ed8", "s2a_multiset_fnv1a64": "de551160aee2707a", "s3a_multiset_fnv1a64": "de551160aee2707a", "event_count": 11705, "beat_count": 10740, "type_counts": { "beat": 10740, "foul": 21, "kickoff": 1, "lineup": 1, "pass": 896, "shot": 29, "tackle": 16, "whistle": 1 } },
-      { "seed": 4, "stream_sha256_s3a": "45ed56f841944d788fdf40e65388fd4cd6d9a99202d899a651182d47953200f0", "s2a_multiset_fnv1a64": "0ed84c772fca34d9", "s3a_multiset_fnv1a64": "0ed84c772fca34d9", "event_count": 11713, "beat_count": 10735, "type_counts": { "beat": 10735, "foul": 25, "kickoff": 4, "lineup": 1, "pass": 905, "shot": 17, "tackle": 22, "whistle": 4 } },
-      { "seed": 5, "stream_sha256_s3a": "9204c0690a63f35fa36e538cfaf30a9efa1821993e35b8f39891119cfcfa8fd2", "s2a_multiset_fnv1a64": "b86f1913af0f33d7", "s3a_multiset_fnv1a64": "b86f1913af0f33d7", "event_count": 11734, "beat_count": 10743, "type_counts": { "beat": 10743, "foul": 21, "kickoff": 2, "lineup": 1, "pass": 918, "shot": 15, "tackle": 32, "whistle": 2 } },
-      { "seed": 6, "stream_sha256_s3a": "9d488198557982d846157cc79ff8229f6796066fdccbb654046be023e1cbef73", "s2a_multiset_fnv1a64": "5d61d47bbc1367b6", "s3a_multiset_fnv1a64": "5d61d47bbc1367b6", "event_count": 11732, "beat_count": 10742, "type_counts": { "beat": 10742, "foul": 29, "kickoff": 3, "lineup": 1, "pass": 904, "shot": 28, "tackle": 22, "whistle": 3 } },
-      { "seed": 7, "stream_sha256_s3a": "bd0116b01a95e1a7d290d19b253cf023012ec9f4f17daeb42573a5ef9b40de79", "s2a_multiset_fnv1a64": "33d0889466d44e05", "s3a_multiset_fnv1a64": "33d0889466d44e05", "event_count": 11691, "beat_count": 10727, "type_counts": { "beat": 10727, "foul": 28, "kickoff": 4, "lineup": 1, "pass": 858, "shot": 35, "tackle": 34, "whistle": 4 } },
-      { "seed": 8, "stream_sha256_s3a": "5a43360360c05a1383ee8182af5bcae1bd00f4b57857365bd7c9527a87e86e68", "s2a_multiset_fnv1a64": "e00b11278dd361ca", "s3a_multiset_fnv1a64": "e00b11278dd361ca", "event_count": 11729, "beat_count": 10739, "type_counts": { "beat": 10739, "foul": 22, "kickoff": 3, "lineup": 1, "pass": 911, "shot": 20, "tackle": 30, "whistle": 3 } }
+      {
+        "seed": 1,
+        "stream_sha256_s3a": "badd5747728f4b73be62749ea7631ed61eea19695241127567a56099b0fb012c",
+        "s2a_multiset_fnv1a64": "a6d5be834b47a0d7",
+        "s3a_multiset_fnv1a64": "a6d5be834b47a0d7",
+        "event_count": 11715,
+        "beat_count": 10741,
+        "type_counts": {
+          "beat": 10741,
+          "foul": 28,
+          "kickoff": 4,
+          "lineup": 1,
+          "pass": 886,
+          "shot": 29,
+          "tackle": 22,
+          "whistle": 4
+        }
+      },
+      {
+        "seed": 2,
+        "stream_sha256_s3a": "cc89d18139d13e5df4d6fd9e81ee53efe54fcbd14c474b0e624eb23a4d35aaf4",
+        "s2a_multiset_fnv1a64": "4d89fe582b1e39c1",
+        "s3a_multiset_fnv1a64": "4d89fe582b1e39c1",
+        "event_count": 11724,
+        "beat_count": 10749,
+        "type_counts": {
+          "beat": 10749,
+          "foul": 24,
+          "kickoff": 2,
+          "lineup": 1,
+          "pass": 891,
+          "shot": 22,
+          "tackle": 33,
+          "whistle": 2
+        }
+      },
+      {
+        "seed": 3,
+        "stream_sha256_s3a": "64dccaab41a2ea9dbf057b86247538f60445bfe8d6657692207a2e09da004ed8",
+        "s2a_multiset_fnv1a64": "de551160aee2707a",
+        "s3a_multiset_fnv1a64": "de551160aee2707a",
+        "event_count": 11705,
+        "beat_count": 10740,
+        "type_counts": {
+          "beat": 10740,
+          "foul": 21,
+          "kickoff": 1,
+          "lineup": 1,
+          "pass": 896,
+          "shot": 29,
+          "tackle": 16,
+          "whistle": 1
+        }
+      },
+      {
+        "seed": 4,
+        "stream_sha256_s3a": "45ed56f841944d788fdf40e65388fd4cd6d9a99202d899a651182d47953200f0",
+        "s2a_multiset_fnv1a64": "0ed84c772fca34d9",
+        "s3a_multiset_fnv1a64": "0ed84c772fca34d9",
+        "event_count": 11713,
+        "beat_count": 10735,
+        "type_counts": {
+          "beat": 10735,
+          "foul": 25,
+          "kickoff": 4,
+          "lineup": 1,
+          "pass": 905,
+          "shot": 17,
+          "tackle": 22,
+          "whistle": 4
+        }
+      },
+      {
+        "seed": 5,
+        "stream_sha256_s3a": "9204c0690a63f35fa36e538cfaf30a9efa1821993e35b8f39891119cfcfa8fd2",
+        "s2a_multiset_fnv1a64": "b86f1913af0f33d7",
+        "s3a_multiset_fnv1a64": "b86f1913af0f33d7",
+        "event_count": 11734,
+        "beat_count": 10743,
+        "type_counts": {
+          "beat": 10743,
+          "foul": 21,
+          "kickoff": 2,
+          "lineup": 1,
+          "pass": 918,
+          "shot": 15,
+          "tackle": 32,
+          "whistle": 2
+        }
+      },
+      {
+        "seed": 6,
+        "stream_sha256_s3a": "9d488198557982d846157cc79ff8229f6796066fdccbb654046be023e1cbef73",
+        "s2a_multiset_fnv1a64": "5d61d47bbc1367b6",
+        "s3a_multiset_fnv1a64": "5d61d47bbc1367b6",
+        "event_count": 11732,
+        "beat_count": 10742,
+        "type_counts": {
+          "beat": 10742,
+          "foul": 29,
+          "kickoff": 3,
+          "lineup": 1,
+          "pass": 904,
+          "shot": 28,
+          "tackle": 22,
+          "whistle": 3
+        }
+      },
+      {
+        "seed": 7,
+        "stream_sha256_s3a": "bd0116b01a95e1a7d290d19b253cf023012ec9f4f17daeb42573a5ef9b40de79",
+        "s2a_multiset_fnv1a64": "33d0889466d44e05",
+        "s3a_multiset_fnv1a64": "33d0889466d44e05",
+        "event_count": 11691,
+        "beat_count": 10727,
+        "type_counts": {
+          "beat": 10727,
+          "foul": 28,
+          "kickoff": 4,
+          "lineup": 1,
+          "pass": 858,
+          "shot": 35,
+          "tackle": 34,
+          "whistle": 4
+        }
+      },
+      {
+        "seed": 8,
+        "stream_sha256_s3a": "5a43360360c05a1383ee8182af5bcae1bd00f4b57857365bd7c9527a87e86e68",
+        "s2a_multiset_fnv1a64": "e00b11278dd361ca",
+        "s3a_multiset_fnv1a64": "e00b11278dd361ca",
+        "event_count": 11729,
+        "beat_count": 10739,
+        "type_counts": {
+          "beat": 10739,
+          "foul": 22,
+          "kickoff": 3,
+          "lineup": 1,
+          "pass": 911,
+          "shot": 20,
+          "tackle": 30,
+          "whistle": 3
+        }
+      }
+    ]
+  },
+  "s2c": {
+    "slice": "s2c",
+    "description": "C1a S2c 米制决策迁移（行为变化窗口）**最终修复后**的 8 seed 全流 sha256 与 S2b/S3a 的逐 seed 差异。修复含：pick_close_down_players 在米制域恢复 S2b 归一化欧氏 y 权重 k=105/68（owner 决定）、High 3 决策几何/advance_shot_setup 纯米制迁移、统一提交点归一化边界钳制（p16 seed2 重开走位浮点越界）。本切片不 accept golden/MODEL_VERSION；S8b 用本清单重基线。",
+    "measurement": {
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "duration_seconds": 5400,
+      "config": {
+        "match_duration_seconds": 5400
+      },
+      "stream_sha256_basis": "与 slice=s3a 同口径：events_to_json 原始 UTF-8 JSON 串（wasm simulate 同源）的 sha256",
+      "change_basis": "逐 seed 与 s3a.stream_sha256_s3a / s3a 计数比较；d_events/d_beats = 修复后 S2c − S3a（S2b 与 S3a 流相同）",
+      "source": "engine/src/lib.rs tests::s2a_slice_under_test()（OnceLock 缓存）经 motion::metric::tests::s2c_stream_fingerprint_recorded --nocapture 实测",
+      "intermediate_superseded": "本段之前（未提交）曾记录三版 S2c 中间哈希（米制迁移初版、pick_close_down 回带后、High3 后）；最终提交点边界钳制仅改变 seed 2。旧中间值作废，只保留本段最终值供 S8b/S3b 使用。",
+      "note": "S2c 是预期行为变化窗口：全部 8 seed 流哈希均变化；不得把本清单当 golden accept，也不得改 MODEL_VERSION。"
+    },
+    "seeds": [
+      {
+        "seed": 1,
+        "s3a_sha256_before": "badd5747728f4b73be62749ea7631ed61eea19695241127567a56099b0fb012c",
+        "s3a_event_count_before": 11715,
+        "s3a_beat_count_before": 10741,
+        "stream_sha256_s2c": "d3ba886a49dab19be8c1aaf5b5e618aa532a339bb8084a395e851cfdbab8a19d",
+        "event_count": 11721,
+        "beat_count": 10736,
+        "d_events_vs_s3a": 6,
+        "d_beats_vs_s3a": -5,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10736,
+          "foul": 30,
+          "kickoff": 1,
+          "lineup": 1,
+          "pass": 891,
+          "shot": 30,
+          "tackle": 31,
+          "whistle": 1
+        }
+      },
+      {
+        "seed": 2,
+        "s3a_sha256_before": "cc89d18139d13e5df4d6fd9e81ee53efe54fcbd14c474b0e624eb23a4d35aaf4",
+        "s3a_event_count_before": 11724,
+        "s3a_beat_count_before": 10749,
+        "stream_sha256_s2c": "2c6800eaaafe44a05d91ca081aef92fbf1f87ecc7b157f13d440e34612d0eb5d",
+        "event_count": 11732,
+        "beat_count": 10752,
+        "d_events_vs_s3a": 8,
+        "d_beats_vs_s3a": 3,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10752,
+          "foul": 22,
+          "kickoff": 3,
+          "lineup": 1,
+          "pass": 892,
+          "shot": 27,
+          "tackle": 32,
+          "whistle": 3
+        }
+      },
+      {
+        "seed": 3,
+        "s3a_sha256_before": "64dccaab41a2ea9dbf057b86247538f60445bfe8d6657692207a2e09da004ed8",
+        "s3a_event_count_before": 11705,
+        "s3a_beat_count_before": 10740,
+        "stream_sha256_s2c": "2f1f8859e6f20fff1a6b479f05aa1c08d6138629943f4077a3cf6ff3aff7ce9b",
+        "event_count": 11722,
+        "beat_count": 10752,
+        "d_events_vs_s3a": 17,
+        "d_beats_vs_s3a": 12,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10752,
+          "foul": 15,
+          "kickoff": 4,
+          "lineup": 1,
+          "pass": 898,
+          "shot": 27,
+          "tackle": 21,
+          "whistle": 4
+        }
+      },
+      {
+        "seed": 4,
+        "s3a_sha256_before": "45ed56f841944d788fdf40e65388fd4cd6d9a99202d899a651182d47953200f0",
+        "s3a_event_count_before": 11713,
+        "s3a_beat_count_before": 10735,
+        "stream_sha256_s2c": "d326abf3d5f78880d1c7cb7ca17aca3b48e32339bfbf92589992de350d3e86ec",
+        "event_count": 11738,
+        "beat_count": 10739,
+        "d_events_vs_s3a": 25,
+        "d_beats_vs_s3a": 4,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10739,
+          "foul": 33,
+          "kickoff": 2,
+          "lineup": 1,
+          "pass": 908,
+          "shot": 22,
+          "tackle": 31,
+          "whistle": 2
+        }
+      },
+      {
+        "seed": 5,
+        "s3a_sha256_before": "9204c0690a63f35fa36e538cfaf30a9efa1821993e35b8f39891119cfcfa8fd2",
+        "s3a_event_count_before": 11734,
+        "s3a_beat_count_before": 10743,
+        "stream_sha256_s2c": "b5535b047b26f2f2a01dee867b0c4fdaa225a9783d759d17f706dd9398546396",
+        "event_count": 11744,
+        "beat_count": 10734,
+        "d_events_vs_s3a": 10,
+        "d_beats_vs_s3a": -9,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10734,
+          "foul": 34,
+          "kickoff": 2,
+          "lineup": 1,
+          "pass": 920,
+          "shot": 22,
+          "tackle": 29,
+          "whistle": 2
+        }
+      },
+      {
+        "seed": 6,
+        "s3a_sha256_before": "9d488198557982d846157cc79ff8229f6796066fdccbb654046be023e1cbef73",
+        "s3a_event_count_before": 11732,
+        "s3a_beat_count_before": 10742,
+        "stream_sha256_s2c": "88e7bc822e28db7b4566b12f827f6550f140ca95d2620c3a77251babb10f0e6c",
+        "event_count": 11727,
+        "beat_count": 10745,
+        "d_events_vs_s3a": -5,
+        "d_beats_vs_s3a": 3,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10745,
+          "foul": 25,
+          "kickoff": 4,
+          "lineup": 1,
+          "pass": 882,
+          "shot": 32,
+          "tackle": 34,
+          "whistle": 4
+        }
+      },
+      {
+        "seed": 7,
+        "s3a_sha256_before": "bd0116b01a95e1a7d290d19b253cf023012ec9f4f17daeb42573a5ef9b40de79",
+        "s3a_event_count_before": 11691,
+        "s3a_beat_count_before": 10727,
+        "stream_sha256_s2c": "3e97ace4e0a3c35d6e141744b01ad18454da978cf18b3ad535553045cfcc244a",
+        "event_count": 11721,
+        "beat_count": 10737,
+        "d_events_vs_s3a": 30,
+        "d_beats_vs_s3a": 10,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10737,
+          "foul": 28,
+          "kickoff": 3,
+          "lineup": 1,
+          "pass": 899,
+          "shot": 21,
+          "tackle": 29,
+          "whistle": 3
+        }
+      },
+      {
+        "seed": 8,
+        "s3a_sha256_before": "5a43360360c05a1383ee8182af5bcae1bd00f4b57857365bd7c9527a87e86e68",
+        "s3a_event_count_before": 11729,
+        "s3a_beat_count_before": 10739,
+        "stream_sha256_s2c": "a0d78fe82d7544699a06e230b3c37ebbe91873784303815be2eb157168c64088",
+        "event_count": 11708,
+        "beat_count": 10738,
+        "d_events_vs_s3a": -21,
+        "d_beats_vs_s3a": -1,
+        "stream_changed_vs_s3a": true,
+        "type_counts": {
+          "beat": 10738,
+          "foul": 23,
+          "kickoff": 4,
+          "lineup": 1,
+          "pass": 884,
+          "shot": 20,
+          "tackle": 34,
+          "whistle": 4
+        }
+      }
     ]
   }
 }

@@ -630,6 +630,32 @@ cd engine && cargo test --lib p53_
 
 **回滚点**：S2b 绿 commit（S2c 是独立 revert 点）。
 
+**S2c 显式延期清单（owner/审阅 High 3；不是"漏迁"，是分片合同）**
+
+S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；以下**纯 movement/advance
+与跨队结算**路径仍按归一化协议坐标步进，显式延期到 S3b/S3c（motion 成为位置权威后替换），
+并允许 `no_normalized_physics_in_planner` 以"延期白名单 + 理由 + 非陈旧断言"覆盖：
+
+- `advance_restart_prep`：重开准备期发球者走向角旗/出界点（`dist_norm` + `norm_step`）。
+  保留原因：这是移动执行路径，不是 planner 目标/选人几何；S3b/S3c 连续积分时统一替换。
+- `advance_loose`：松散球滚动与追逐者的归一化步进（`dist_norm`/`norm_step`）。同上。
+- `advance_dead_ball`：死球/开球准备期走位（`dist_norm`/`norm_step`）。同上。
+- `separate_target_points`：跨队抢断结算点间距仍按 `TACKLE_SETTLE_GAP_NORM` 的归一化欧氏
+  契约（`dist_norm`），守护测试同源；S5b/S3b 迁移结算几何时一并替换。
+- `pass_score` 的 `PASS_W_*` 权重是**标定在归一化特征空间**的打分器；S2c 只把几何源迁到
+  `pos_m`（内部 `m_to_norm` 还原特征标量），不改权重/标定。
+
+**排除项**：`advance_shot_setup` 已在本切片改为纯米制步进（`dist_to_goal_m` + 米制 `nx_m`，
+只在发射时 `m_to_norm`），不属延期。
+
+**owner 已批准的 S2c 例外：`pick_close_down_players` 的 k=105/68 各向异性度规**
+（2026-12-06，复审+owner 决定）：该函数保留米制域（输入 `target_m`、位置 `st.pos_m`、
+输出 id），但排序度规为 `d = dx² + (k·dy)²`，`k = PITCH_LENGTH_M / PITCH_WIDTH_M`。
+`k` **无量纲**，`d` 的量纲仍是 m²；这是米制域内的**各向异性选人度规**，不是回到归一化
+坐标。理由：S2b 的 `dist_norm` 欧氏排序在米制下正是该 k 度规；S2c 初版改成各向同性米制
+曾打破 L1 tackle 体量带与 P31 停滞上限。该例外只作用于 close_down **选人**，步进/决策
+距离仍为纯米制。单测 `s2c_pick_close_down_uses_anisotropic_metric_rule` 钉住排序差异。
+
 ### S5a — 预测分离 + 硬预算（S3b 的 10Hz 前置）
 
 **目标（审阅 High B）**：在 10Hz 启用**之前**把分离的预测层与硬预算落地，使 S3b 一开

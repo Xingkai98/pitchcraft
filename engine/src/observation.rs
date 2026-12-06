@@ -5349,8 +5349,15 @@ mod tests {
         // 时序——同一个 seed 在不同编译/机器上可能不再命中。这里用候选表扫描**第一个**
         // 恰好产 1 条 `full_time_during_ball_in_flight` 的样本；判据（恰好 1 条、原因
         // 具名、restart 以 MatchEnd 收束且无 open_play_resumed_t）全部不变。
-        const GAP_SAMPLE_CANDIDATES: &[(u64, f64)] =
-            &[(360, 400.0), (225, 450.0), (103, 900.0)];
+        // S2c 重采（2026-12-06）：按同一判据用「默认 5400 跑出的 goal-restart kickoff 时刻
+        // ± 0.05..0.5s」重扫，命中 seed 2 @ 3609.55 / seed 3 @ 1614.05（各恰好 1 条
+        // full_time_during_ball_in_flight）；后两条为同批评备份。
+        const GAP_SAMPLE_CANDIDATES: &[(u64, f64)] = &[
+            (2, 3609.55),
+            (3, 1614.05),
+            (2, 5093.05),
+            (3, 1703.55),
+        ];
         let mut tried: Vec<(u64, f64, usize)> = Vec::new();
         let mut chosen: Option<(u64, f64, DiagnosticMatch)> = None;
         for &(seed, dur) in GAP_SAMPLE_CANDIDATES {
@@ -5609,9 +5616,12 @@ mod tests {
         // 上同一 seed 只给出 1/1/0。⇒ 不再把单个 seed 当跨环境常量：用候选表**运行时扫描**
         // 到三种形态都出现为止（各形态的候选按已知命中顺序排列）。判据（①/②/③ 都必须
         // 出现 + 每条空对象必须在截断时刻）不变；变的是「样本从哪里来」。
+        // S2c 重采（2026-12-06）：release 扫 seed 1..=800（5400）按同一三形态判据，
+        // 形态① seed 72/114/181/…、形态② 30/36/65/…、形态③ 274/501/523/707/710。
+        // 候选按「先凑齐三种形态」排列，后随 fallback。
         const FORM_SEED_CANDIDATES: &[u64] = &[
-            18, 428, 253, 87, 109, 616, 232, 456, 508, 645, 492, 529, 542, 698, 350, 351,
-            561, 748, 196, 593, 133, 842, 341, 569, 596, 957, 1015, 1098, 1112,
+            72, 30, 274, 114, 36, 501, 181, 65, 523, 223, 100, 707, 253, 108, 710, 290,
+            186, 298, 197, 304, 206, 331, 231, 347, 252,
         ];
         let mut truncated_episode = 0usize;
         let mut truncated_restart_untaken = 0usize;

@@ -1948,11 +1948,18 @@ fn markdown_states_the_missing_real_match_dataset() {
         "§7 的阈值示例应由 `MULTI_PASS_SHARE_MIN` 插值（当前 {}）",
         anomalies::MULTI_PASS_SHARE_MIN
     );
-    // 写死数值的守卫：角球准备期的旧硬编码值不得出现在任何产物里。
-    assert!(
-        !md.contains("15.25"),
-        "产物不得包含写死的角球准备期数值（应由指标插值）"
-    );
+    // 写死数值的守卫（S2c 修复 Medium 3）：`15.25` 可能作为**统计表里的真实读数**
+    // 合法出现（本仓实测 S2c 流变化曾让角球准备均值恰为 15.25）；旧故障形态是把它
+    // **写死在正文**。故只拒绝非 markdown 表格行（不以 `|` 开头）中的出现——既保留
+    // 「不得手写死数」的原意，又不会被真实统计值的子串误报。
+    for line in md.lines() {
+        if line.contains("15.25") {
+            assert!(
+                line.trim_start().starts_with('|'),
+                "正文出现写死的角球准备期数值（应只出现在统计表）：{line}"
+            );
+        }
+    }
     // §7 说明"异常 = 待验证假设"，与 §6 标题语义一致。
     assert!(
         md.contains("待验证的假设"),

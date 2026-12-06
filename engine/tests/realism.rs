@@ -1591,7 +1591,10 @@ fn l2_sent_off_kickoff_seeds() {
     // v11（2 Hz + 移动层）后重扫 1..=300：旧 fixture 33/187/246/269 在该树上不再产红牌
     // （定向 seed 的前提失效，不是 sent-off 机制坏了）。新集合每个 seed 均实测含红牌；
     // 163 含 2 红、232 有 31 犯规，覆盖面更宽。扫描读数见 `.scratch/notes/RECORD.md`。
-    for seed in [8u64, 13, 163, 232] {
+    // C1a S2c（米制决策迁移 + pick_close_down 回带）再次改写事件流：旧 8/13/163/232 失效
+    // （seed 8 已无红牌）。按**同一判据**（红牌先于进球）在 release 下重扫 seed 1..=400，
+    // 命中 31/166/253/325/327/347，取前四；**换样本，不换判据**。
+    for seed in [31u64, 166, 253, 325] {
         let st = aggregate(seed);
         assert!(st.n_foul_red > 0, "seed {} 应含红牌（定向 seed 失效？）", seed);
         assert_eq!(
@@ -2075,7 +2078,3 @@ fn p31_frequency_5min_directional() {
         per(0), per90
     );
 }
-
-
-
-

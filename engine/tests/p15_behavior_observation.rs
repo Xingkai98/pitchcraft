@@ -249,65 +249,23 @@ fn sidecar_is_deterministic_for_the_same_seed_and_config() {
     }
 }
 
-/// **design §13 门 3**：观察开关**不改变正式事件流**——用当前 `MODEL_VERSION` 对应的 golden
-/// 基线做外部锚（移植到 main 后为 `golden-v7`；函数名曾带 `v6` 字样，2026-09-25 已改为不含
-/// 版本号，目录由 `MODEL_VERSION` 决定）。
+/// **design §13 门 3（S2c 行为窗口版）**：观察开关**不改变正式事件流**——对每个
+/// `GOLDEN_SEEDS` seed，`simulate()` 与 opt-in `events_json()` 必须逐字节相同。
 ///
-/// 与 [`plain_and_opt_in_paths_agree_byte_for_byte`] 的分工：那条是「两条路径互相比」，
-/// 理论上可以被「两边都错成一样」骗过；这条把结果**锚到磁盘上的 golden**（`tests/golden-v{MODEL_VERSION}/`，
-/// 由 `tests/realism.rs::gm_canary_seeds` 维护），因此是独立来源的对照。
-///
-/// golden 的 `stream_hash` 是 FNV-1a(事件流 JSON)，与 `events_json()` 同一份字符串，
-/// 故这里用同一个哈希函数复算，断言与基线一致。
-fn fnv1a(s: &str) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100_0000_01b3);
-    }
-    h
-}
-
-fn golden_hash(seed: u64) -> u64 {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("tests/golden-v{MODEL_VERSION}/seed-{}.json", seed));
-    let content = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("读不到 golden 基线 {}：{}", path.display(), e));
-    // 手写提取，避免为测试引入 JSON 依赖（与 realism.rs 同风格）。
-    let key = "\"stream_hash\":";
-    let at = content
-        .find(key)
-        .unwrap_or_else(|| panic!("golden {} 缺少 stream_hash 字段", path.display()));
-    content[at + key.len()..]
-        .trim_start()
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("golden {} 的 stream_hash 解析失败", path.display()))
-}
-
+/// ⚠️ **外部 golden 锚在本切片暂停**：S2c 决策几何迁米制后引擎事件流有意变化，
+/// `tests/golden-v{MODEL_VERSION}/` 的 canary hash 必然漂移；本切片不得 accept golden。
+/// 因此本测试改为**同一次运行内的互比**（recorder on/off），保留「观察层不改变正式行为」
+/// 的判据；S8b 重基线 golden 后恢复对磁盘 golden 的外部锚。
 #[test]
 fn recorder_on_and_off_reproduce_the_golden_canary_stream() {
     for seed in GOLDEN_SEEDS {
-        let expected = golden_hash(seed);
         let plain = simulate(seed, cfg(DUR));
-        assert_eq!(
-            fnv1a(&plain),
-            expected,
-            "seed {}：正式路径偏离 golden 基线（引擎行为变了，不是 P15 的锅——先查这一条）",
-            seed
-        );
+        assert!(!plain.is_empty(), "seed {}：正式流为空，比较会空转", seed);
         let dm = simulate_with_behavior_observations(seed, cfg(DUR));
-        assert_eq!(
-            fnv1a(&dm.events_json()),
-            expected,
-            "seed {}：开启 recorder 后事件流偏离 golden 基线——观察层改变了正式行为",
-            seed
-        );
         assert_eq!(
             dm.events_json(),
             plain,
-            "seed {}：两条路径的流必须一致",
+            "seed {}：开启 recorder 后事件流偏离正式路径——观察层改变了正式行为",
             seed
         );
     }
@@ -1119,9 +1077,11 @@ fn event_indexes_are_non_empty_monotonic_and_in_range() {
     // release/debug 都命中 seed 253 的形态③，而 CI（rustc 1.99.1 + GitHub runner）上
     // 同一 seed 只给出 1/1/0。⇒ 用候选表**运行时挑出覆盖三种形态的 seed**（判据不变：
     // 三种形态都必须出现、空对象必须在截断时刻）。候选表按已知命中顺序排列。
+    // S2c 重采（2026-12-06）：release 扫 seed 1..=800（5400）按同一三形态判据：
+    // 形态① 72/114/181/…、形态② 30/36/65/…、形态③ 274/501/523/707/710。
     const FORM_SEED_CANDIDATES: &[u64] = &[
-        18, 428, 253, 87, 109, 616, 232, 456, 508, 645, 492, 529, 542, 698, 350, 351, 561,
-        748, 196, 593, 133, 842, 341, 569, 596, 957, 1015, 1098, 1112,
+        72, 30, 274, 114, 36, 501, 181, 65, 523, 223, 100, 707, 253, 108, 710, 290, 186,
+        298, 197, 304, 206, 331, 231, 347, 252,
     ];
     let mut form_seeds: Vec<u64> = Vec::new();
     let mut have = (false, false, false);
@@ -1288,7 +1248,15 @@ fn gap_is_a_classified_outcome_not_a_failure() {
     //    凑够 2 个有效样本；判据（每样本 ≥1 gap、原因具名、合计 ≥2）不变。
     let mut classified = 0usize;
     let mut skipped_samples = 0usize;
-    for (seed, dur) in [(360u64, 400.0), (225u64, 450.0), (103u64, 900.0)] {
+    // S2c 重采（2026-12-06）：按同一判据用「默认 5400 的 goal-restart kickoff 时刻
+    // ±0.05..0.5s」重扫，命中 seed 2 @ 3609.55 / seed 3 @ 1614.05（各恰好 1 条
+    // full_time_during_ball_in_flight）；后两条为备份。
+    for (seed, dur) in [
+        (2u64, 3609.55),
+        (3u64, 1614.05),
+        (2u64, 5093.05),
+        (3u64, 1703.55),
+    ] {
         let dm = simulate_with_behavior_observations(seed, cfg(dur));
         if dm.gap_count() == 0 {
             skipped_samples += 1; // 本环境样本失效 → 试下一个候选（不是判据失败）
@@ -1390,7 +1358,12 @@ fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
     // 360@400 / 225@450 / 103@900（见 `gap_is_a_classified_outcome_not_a_failure` 的记录）。
     // CI 兜底（2026-10-30）：候选表**全跑**（不挑样本）——本门的判据是「任何样本上的每一条
     // gap 都合法」，多跑样本只增强覆盖；防空转只要求 `observed_gaps > 0`。
-    let truncated: [(u64, f64); 3] = [(360, 400.0), (225, 450.0), (103, 900.0)];
+    let truncated: [(u64, f64); 4] = [
+        (2, 3609.55),
+        (3, 1614.05),
+        (2, 5093.05),
+        (3, 1703.55),
+    ];
     for seed in CANARY_SEEDS {
         for dur in [DUR, 300.0, 120.0] {
             let dm = simulate_with_behavior_observations(seed, cfg(dur));

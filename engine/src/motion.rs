@@ -94,6 +94,513 @@ fn dist(a: Vec2, b: Vec2) -> f64 {
     norm(sub(a, b))
 }
 
+/// C1a S2c：米制度量原语（**归一化 → 米制的唯一换算点**，H1）。
+///
+/// 决策层的物理判定（距离/步长/同队间距）一律在本模块的米制空间完成；
+/// 归一化只允许出现在边界（桥/发射）。`norm_to_m` 是全仓归一化目标转米制的唯一入口，
+/// 任何新的 `x * 105` / `y * 68` 字面量换算都应改为调用这里（源扫描
+/// `no_normalized_physics_in_planner` 守决策段不出现 `dist_norm`/`norm_step`）。
+pub mod metric {
+    use super::Vec2;
+    use crate::{PITCH_LENGTH_M, PITCH_WIDTH_M};
+
+    /// 归一化坐标 → 米制坐标。**唯一换算点**。
+    #[inline]
+    pub fn norm_to_m(x: f64, y: f64) -> Vec2 {
+        (x * PITCH_LENGTH_M, y * PITCH_WIDTH_M)
+    }
+
+    /// 米制坐标 → 归一化坐标（只用于发射/兼容接口）。
+    #[inline]
+    pub fn m_to_norm(p: Vec2) -> Vec2 {
+        (p.0 / PITCH_LENGTH_M, p.1 / PITCH_WIDTH_M)
+    }
+
+    /// 米制欧氏距离。
+    #[inline]
+    pub fn distance_m(a: Vec2, b: Vec2) -> f64 {
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    }
+
+    /// 从 `from` 向 `to` 在米制空间移动 `step_m`；`step_m > len` 时**到点为止**（不过冲）。
+    #[inline]
+    pub fn move_toward_m(from: Vec2, to: Vec2, step_m: f64) -> Vec2 {
+        let dx = to.0 - from.0;
+        let dy = to.1 - from.1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-9 {
+            return from;
+        }
+        let s = step_m.min(len);
+        (from.0 + dx / len * s, from.1 + dy / len * s)
+    }
+
+    /// 米制点钳到场内 `[0, 105] × [0, 68]`。
+    #[inline]
+    pub fn clamp_to_pitch_m(p: Vec2) -> Vec2 {
+        (
+            p.0.clamp(0.0, PITCH_LENGTH_M),
+            p.1.clamp(0.0, PITCH_WIDTH_M),
+        )
+    }
+
+    /// 米制同队分离（与 ``crate::separate_pair_m`` 同一几何，但输入/输出都是米制，
+    /// 不再经过归一化坐标；方向、份额、边界钳制逐条对应）。
+    pub fn separate_pair_m(
+        a: Vec2,
+        b: Vec2,
+        min_dist_m: f64,
+        a_movable: bool,
+        b_movable: bool,
+    ) -> (Vec2, Vec2) {
+        if !a_movable && !b_movable {
+            return (a, b);
+        }
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let d = (dx * dx + dy * dy).sqrt();
+        if d >= min_dist_m {
+            return (a, b);
+        }
+        let (ux, uy) = if d < 1e-9 { (1.0, 0.0) } else { (dx / d, dy / d) };
+        let (a_share, b_share) = match (a_movable, b_movable) {
+            (true, true) => (0.5, 0.5),
+            (true, false) => (1.0, 0.0),
+            (false, true) => (0.0, 1.0),
+            (false, false) => unreachable!("已在函数头返回"),
+        };
+        let gap_m = min_dist_m - d;
+        (
+            clamp_to_pitch_m((
+                a.0 - gap_m * a_share * ux,
+                a.1 - gap_m * a_share * uy,
+            )),
+            clamp_to_pitch_m((
+                b.0 + gap_m * b_share * ux,
+                b.1 + gap_m * b_share * uy,
+            )),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::{DECISION_DT, PITCH_LENGTH_M, PITCH_WIDTH_M};
+
+        #[test]
+        fn norm_to_m_roundtrip() {
+            let pts = [
+                (0.0, 0.0),
+                (1.0, 1.0),
+                (0.5, 0.5),
+                (0.02, 0.98),
+                (0.123_456_789, 0.987_654_321),
+                (0.84, 0.16),
+            ];
+            for (x, y) in pts {
+                let m = norm_to_m(x, y);
+                let back = m_to_norm(m);
+                assert!(
+                    (back.0 - x).abs() <= 1e-12 && (back.1 - y).abs() <= 1e-12,
+                    "norm_to_m/m_to_norm 往返超差：({x},{y}) -> {m:?} -> {back:?}"
+                );
+            }
+            // 米制边界：1.0 归一化 = 场地尺寸。
+            assert_eq!(norm_to_m(1.0, 1.0), (PITCH_LENGTH_M, PITCH_WIDTH_M));
+        }
+
+        /// 固定 `pos` 下，新米制距离与旧 `distance_meters`（归一化入、米制出）一致：
+        /// 证明 S2c 是换计算域，不是换尺子。
+        #[test]
+        fn metric_distance_matches_old_geometry() {
+            let pairs = [
+                ((0.3, 0.5), (0.5, 0.5)),
+                ((0.5, 0.40), (0.5, 0.42)),
+                ((0.1, 0.1), (0.9, 0.9)),
+                ((0.0, 0.0), (1.0, 1.0)),
+                ((0.72, 0.31), (0.18, 0.83)),
+            ];
+            for (a, b) in pairs {
+                let old = crate::distance_meters(a, b);
+                let new = distance_m(norm_to_m(a.0, a.1), norm_to_m(b.0, b.1));
+                assert!(
+                    (old - new).abs() <= 1e-9,
+                    "米制距离与旧换算不一致：{a:?}->{b:?} old={old} new={new}"
+                );
+            }
+        }
+
+        fn fixture() -> crate::MatchState {
+            let lineup = crate::default_lineup();
+            let mut st = crate::MatchState::new(&lineup);
+            // 把双方散开，避免所有目标被同队 repulsion 推到同一处。
+            for id in 0..22usize {
+                st.pos[id] = (
+                    0.08 + (id % 11) as f64 * 0.07,
+                    0.15 + (id / 11) as f64 * 0.25 + (id % 5) as f64 * 0.08,
+                );
+            }
+            st.ball_pos = (0.42, 0.57);
+            st.carrier = 8;
+            st.possession = 0;
+            st.ticks_since_meaningful_action = 9;
+            crate::sync_pos_m_from_pos(&mut st);
+            st
+        }
+
+        #[test]
+        fn planner_targets_are_metric() {
+            let mut st = fixture();
+            let mut rng = crate::SeededRng::new(3);
+            let planned = crate::plan_mover_targets(&mut st, &mut rng, DECISION_DT, &[]);
+            let mut some = 0usize;
+            let mut beyond_norm = 0usize;
+            for (id, t) in planned.iter().enumerate() {
+                if let Some(t) = t {
+                    some += 1;
+                    let (x, y) = t.pos_m;
+                    assert!(
+                        (-1e-9..=PITCH_LENGTH_M + 1e-9).contains(&x)
+                            && (-1e-9..=PITCH_WIDTH_M + 1e-9).contains(&y),
+                        "id {id} 目标越出场外：{t:?}"
+                    );
+                    if x > 1.5 || y > 1.5 {
+                        beyond_norm += 1;
+                    }
+                }
+            }
+            assert!(some >= 15, "planner 产出的目标太少（{some}）——测试空转");
+            assert!(
+                beyond_norm >= 15,
+                "plan_mover_targets 目标疑似仍是归一化坐标（仅 {beyond_norm}/{some} 超出 [0,1] 量级）"
+            );
+
+            // carrier 目标同样米制。
+            st.carrier = 8;
+            let ct = crate::plan_carrier_target(&mut st, &mut crate::SeededRng::new(4));
+            assert!(
+                (-1e-9..=PITCH_LENGTH_M + 1e-9).contains(&ct.from.0)
+                    && (-1e-9..=PITCH_WIDTH_M + 1e-9).contains(&ct.from.1)
+                    && (-1e-9..=PITCH_LENGTH_M + 1e-9).contains(&ct.target.0)
+                    && (-1e-9..=PITCH_WIDTH_M + 1e-9).contains(&ct.target.1),
+                "carrier 目标不在米制场内：from={:?} target={:?}",
+                ct.from,
+                ct.target
+            );
+            assert!(
+                ct.from.0 > 1.5,
+                "carrier from 疑似归一化：{:?}",
+                ct.from
+            );
+        }
+
+        /// `formation_target` 的**输入**已迁米制：只改 `st.ball_m`（不动 `st.ball_pos`）
+        /// 必须改变输出；只改 `st.ball_pos`（不动 `st.ball_m`）必须不改变输出。
+        #[test]
+        fn formation_target_metric_input() {
+            let mk = |ball_m: (f64, f64), ball_pos: (f64, f64)| {
+                let lineup = crate::default_lineup();
+                let mut st = crate::MatchState::new(&lineup);
+                st.possession = 0;
+                st.ticks_since_meaningful_action = 4;
+                st.ball_m = ball_m;
+                st.ball_pos = ball_pos;
+                st
+            };
+            // 故意让 ball_pos 与 ball_m 不一致：formation_target 只能读 ball_m。
+            let metric_a = mk((10.5, 34.0), (0.9, 0.9));
+            let metric_b = mk((94.5, 60.0), (0.9, 0.9));
+            let norm_only = mk((10.5, 34.0), (0.1, 0.1)); // 只改归一化球位
+
+            let a = crate::formation_target(&metric_a, 5);
+            let b = crate::formation_target(&metric_b, 5);
+            let n = crate::formation_target(&norm_only, 5);
+            assert_ne!(a, b, "formation_target 未读 ball_m（改米制球位输出不变）");
+            assert_eq!(
+                a, n,
+                "formation_target 仍读 st.ball_pos（只改归一化球位输出变了）"
+            );
+        }
+
+        /// 决策/规划段不得再出现归一化物理判定：`dist_norm`/`norm_step` 与
+        /// `st.pos`/`st.ball_pos`（发射/JSON/旧测试之外）。米制源是 `st.pos_m`/`st.ball_m`。
+        #[test]
+        fn no_normalized_physics_in_planner() {
+            let src = include_str!("lib.rs");
+            let prod = src.split("#[cfg(test)]").next().expect("源文件应有测试段");
+            let planner_fns = [
+                "fn sync_pos_m_from_pos(",
+                "fn plan_carrier_target(",
+                "fn plan_mover_targets(",
+                "fn formation_target(",
+                "fn corner_setup_target(",
+                "fn close_down_stop_m(",
+                "fn pick_close_down_players(",
+                "fn attacking_forward_m(",
+                "fn nearest_in_team(",
+                "fn nearest_any(",
+                "fn nearest_defender(",
+                "fn nearest_teammate(",
+                "fn second_nearest_defender_m(",
+                "fn dist_to_goal_m(",
+                "fn shot_angle_cos(",
+                "fn goal_depth_ratio(",
+                "fn forward_space_m(",
+                "fn opportunity_geometry(",
+                "fn pass_space_ahead(",
+                "fn pass_score(",
+                "fn carrier_pass_target(",
+                "fn nearest_goal_side_defender_m(",
+                "fn evaluate_open_play_carrier_action(",
+                "fn goal_kick_land(",
+                "fn shot_opportunity_features(",
+                "fn advance_shot_setup(",
+                "fn b_layer_adjust_targets(",
+                "fn b_lane_adjust_targets(",
+            ];
+            for name in planner_fns {
+                // 只看代码，不看注释（注释可以引用旧名做历史说明）。
+                let body = strip_line_comments(fn_body(prod, name));
+                for forbidden in ["dist_norm", "norm_step"] {
+                    assert!(
+                        !body.contains(forbidden),
+                        "{name} 体内仍出现归一化物理判定 `{forbidden}`"
+                    );
+                }
+                // 桥本身必须读归一化源；其余规划/决策几何不得读。
+                // 例外：advance_shot_setup 仍须把结果**写回**发射/兼容缓存 `st.ball_pos`
+                // （S3b 前状态权威仍是 st.pos）；只检查读取，不把写入算成违约。
+                if name != "fn sync_pos_m_from_pos(" {
+                    let read_src = if name == "fn advance_shot_setup(" {
+                        body.lines()
+                            .filter(|l| !l.contains("st.ball_pos ="))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    } else {
+                        body.clone()
+                    };
+                    assert!(
+                        !has_token(&read_src, "st.pos") && !read_src.contains("st.ball_pos"),
+                        "{name} 仍读归一化 `st.pos`/`st.ball_pos`（应读 st.pos_m/st.ball_m）"
+                    );
+                }
+            }
+
+            // S2c 显式延期白名单（S3b/S3c 由 motion 权威替换；不是 planner/决策几何双路径）：
+            // 这些是纯 movement/advance 与跨队结算路径，仍按归一化协议坐标步进。
+            // 断言它们**仍**含归一化物理判定，防止白名单陈旧（已迁走却忘记移出）。
+            let deferred = [
+                (
+                    "fn advance_restart_prep(",
+                    "重开准备期走位（角旗/出界点）仍是归一化步进；S3b/S3c 连续积分时替换",
+                ),
+                (
+                    "fn advance_loose(",
+                    "松散球滚动/追逐仍是归一化步进；S3b/S3c 由球运动权威替换",
+                ),
+                (
+                    "fn advance_dead_ball(",
+                    "死球/开球走位仍是归一化步进；S3b/S3c 由 motion 连续积分替换",
+                ),
+                (
+                    "fn separate_target_points(",
+                    "跨队抢断结算间距仍用 TACKLE_SETTLE_GAP_NORM 归一化契约；S5b/S3b 迁移",
+                ),
+            ];
+            for (name, reason) in deferred {
+                let body = strip_line_comments(fn_body(prod, name));
+                assert!(
+                    !reason.is_empty()
+                        && (body.contains("dist_norm") || body.contains("norm_step")),
+                    "延期白名单陈旧/无理由：{name} 已无归一化物理判定或理由为空——移出白名单"
+                );
+            }
+
+            // integrator（motion.rs）不得有归一化物理判定。
+            // 注意：本文件里 `#[cfg(test)]` 先出现在 metric 测试模块（在 integrator 之前），
+            // 故从函数起点向后找**下一个** `#[cfg(test)]` 作为测试段边界。
+            let motion_src = include_str!("motion.rs");
+            let start = motion_src
+                .find("\npub fn integrate_substeps(")
+                .expect("找不到 integrate_substeps");
+            let rest = &motion_src[start..];
+            let end = rest.find("\n#[cfg(test)]").unwrap_or(rest.len());
+            let body = &rest[..end];
+            for forbidden in ["dist_norm", "norm_step", "pos_norm"] {
+                assert!(
+                    !body.contains(forbidden),
+                    "integrate_substeps 仍出现 `{forbidden}`"
+                );
+            }
+        }
+
+        /// 去掉每行 `//` 之后的内容（行注释），保留代码做源扫描。
+        fn strip_line_comments(src: &str) -> String {
+            src.lines()
+                .map(|line| line.split("//").next().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        /// 源码里的标识符边界匹配：`st.pos` 命中但 `st.pos_m` / `st.possession` 不算。
+        fn has_token(src: &str, token: &str) -> bool {
+            let mut off = 0usize;
+            while let Some(i) = src[off..].find(token) {
+                let at = off + i;
+                let next = src[at + token.len()..].chars().next();
+                if !matches!(next, Some(c) if c == '_' || c.is_ascii_alphanumeric()) {
+                    return true;
+                }
+                off = at + token.len();
+            }
+            false
+        }
+
+        fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
+            let start = src.find(name).unwrap_or_else(|| panic!("找不到 {name}"));
+            let rest = &src[start..];
+            let open = rest.find('{').unwrap();
+            let mut depth = 0i32;
+            for (i, c) in rest[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return &rest[..open + i + 1];
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rest
+        }
+
+        /// 每个 decision 之后，planner 读到的桥值必须等于 `st.pos/st.ball_pos × (105,68)`。
+        /// 同时在无 decision 的间隔里不消费陈旧值：planner 入口会自行刷新（直接调用验证）。
+        #[test]
+        fn planner_pos_m_is_fresh_at_every_decision() {
+            let lineup = crate::default_lineup();
+            let mut st = crate::MatchState::new(&lineup);
+            let mut rng = crate::SeededRng::new(2);
+            let mut events = Vec::new();
+            let mut obs = crate::observation::BehaviorObservationRecorder::disabled();
+            let mut moved = false;
+            let mut prev = st.pos;
+            let mut t = DECISION_DT;
+            for i in 0..300 {
+                crate::tick(&mut st, &mut rng, &mut events, t, &mut obs);
+                for id in 0..22usize {
+                    let want = norm_to_m(st.pos[id].0, st.pos[id].1);
+                    assert!(
+                        (st.pos_m[id].0 - want.0).abs() <= 1e-12
+                            && (st.pos_m[id].1 - want.1).abs() <= 1e-12,
+                        "decision {i}: pos_m[{id}]={:?} != st.pos*scale={want:?}",
+                        st.pos_m[id]
+                    );
+                }
+                let want_ball = norm_to_m(st.ball_pos.0, st.ball_pos.1);
+                assert!(
+                    (st.ball_m.0 - want_ball.0).abs() <= 1e-12
+                        && (st.ball_m.1 - want_ball.1).abs() <= 1e-12,
+                    "decision {i}: ball_m={:?} != st.ball_pos*scale={want_ball:?}",
+                    st.ball_m
+                );
+                if st.pos != prev {
+                    moved = true;
+                }
+                prev = st.pos;
+                t += DECISION_DT;
+            }
+            assert!(moved, "300 个 decision 位置从未变化——桥测试空转");
+
+            // 无 decision 边界时（直接调 planner 前手动改归一化源）：
+            // planner 入口必须刷新，不得消费上一次 decision 的陈旧桥值。
+            st.pos[7] = (0.123, 0.456);
+            st.ball_pos = (0.789, 0.321);
+            let mut rng = crate::SeededRng::new(9);
+            let _ = crate::plan_mover_targets(&mut st, &mut rng, t, &[]);
+            let want = norm_to_m(0.123, 0.456);
+            assert!(
+                (st.pos_m[7].0 - want.0).abs() <= 1e-12
+                    && (st.pos_m[7].1 - want.1).abs() <= 1e-12,
+                "planner 入口未刷新陈旧 pos_m: {:?}",
+                st.pos_m[7]
+            );
+            let want_ball = norm_to_m(0.789, 0.321);
+            assert!(
+                (st.ball_m.0 - want_ball.0).abs() <= 1e-12
+                    && (st.ball_m.1 - want_ball.1).abs() <= 1e-12,
+                "planner 入口未刷新陈旧 ball_m: {:?}",
+                st.ball_m
+            );
+        }
+
+        /// S2b→S2c 行为窗口：记录 8 seed 的流哈希/事件计数**变化清单**（不 accept golden）。
+        #[test]
+        fn s2c_stream_fingerprint_recorded() {
+            let got = crate::tests::s2a_slice_under_test();
+            let before = &crate::tests::S3A_STREAM_SHA256;
+            assert_eq!(got.len(), before.len(), "切片 seed 数不一致");
+            let mut changed = 0usize;
+            for (g, &(seed, s3a_sha)) in got.iter().zip(before.iter()) {
+                assert_eq!(g.seed, seed);
+                let &(_, s3a_events, s3a_beats) = crate::tests::S3A_STREAM_COUNTS
+                    .iter()
+                    .find(|&&(s, _, _)| s == seed)
+                    .expect("S3a 计数缺 seed");
+                let same = g.stream_sha256 == s3a_sha;
+                if !same {
+                    changed += 1;
+                }
+                println!(
+                    "[s2c stream] seed={} sha256={} events={} beats={} s3a_sha256={} \
+                     changed={} d_events={} d_beats={} types={:?}",
+                    seed,
+                    g.stream_sha256,
+                    g.events,
+                    g.beats,
+                    s3a_sha,
+                    !same,
+                    g.events as i64 - s3a_events as i64,
+                    g.beats as i64 - s3a_beats as i64,
+                    g.type_counts
+                );
+            }
+            assert_eq!(
+                changed,
+                got.len(),
+                "S2c 是行为变化窗口：应有 seed 流变化；若无变化，迁移未生效"
+            );
+        }
+
+        /// **S2c 之后的流指纹守卫（供 S3b 对照）**：当前 8 seed 全流 sha256 + 计数必须
+        /// 等于 `S2C_STREAM_SHA256/COUNTS`。S3b 改变 cadence/积分时允许流变化，但必须先
+        /// 记录新清单并更新 note，**不得静默漂移**；本切片不 accept golden。
+        #[test]
+        fn s2c_stream_fingerprint_guard() {
+            let got = crate::tests::s2a_slice_under_test();
+            assert_eq!(got.len(), crate::tests::S2C_STREAM_SHA256.len());
+            for (g, &(seed, want)) in got.iter().zip(crate::tests::S2C_STREAM_SHA256.iter()) {
+                assert_eq!(g.seed, seed);
+                assert_eq!(
+                    g.stream_sha256, want,
+                    "seed {seed}: S2c 流指纹漂移（S3b 前不得变化；变更须先记录 note）"
+                );
+                let &(_, want_events, want_beats) = crate::tests::S2C_STREAM_COUNTS
+                    .iter()
+                    .find(|&&(s, _, _)| s == seed)
+                    .expect("S2c 计数缺 seed");
+                assert_eq!(
+                    (g.events, g.beats),
+                    (want_events, want_beats),
+                    "seed {seed}: S2c 事件/beat 计数漂移"
+                );
+            }
+        }
+    }
+}
+
 /// 无 panic 的钳制：常规区间正常钳制；`lo > hi`（空区间）时返回下界 `lo`。
 ///
 /// 空区间只在 `speed > 2·S0 = 19.6 m/s` 时出现（`A0·(1−v/S0)·dt < −a_brake·dt`）；
@@ -166,13 +673,14 @@ impl MotionState {
     }
 }
 
-/// C1a S2a：规划目标。
+/// C1a 规划目标（S2c 起为**米制**）。
 ///
-/// 本切片仍沿用**归一化**坐标（`pos_norm`，决策层继续 `dist_norm`）；S2c 才迁移为米制
-/// `pos_m`。目标在决策窗口内保持（D4.3/D4.4），子步不重算。
+/// `pos_m` 是场内米制坐标（`x ∈ [0,105]`、`y ∈ [0,68]`）；旧归一化目标函数
+/// （`formation_target` / `corner_setup_target`）的输出只在 planner 入口经
+/// [`metric::norm_to_m`] 一次性换算。目标在决策窗口内保持（D4.3/D4.4），子步不重算。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
-    pub pos_norm: (f64, f64),
+    pub pos_m: Vec2,
 }
 
 /// 单步结果：新状态 + 报告量（裁剪率只报告、不作门）。
@@ -680,7 +1188,7 @@ pub fn reachable(
 /// id 升序调用 [`step_motion`]（分离/预算在 S5a 接入，本切片只做单球员步进）。
 /// `None` 的球员不移动。
 ///
-/// 目标仍是归一化坐标（S2a 口径），进入积分前按 `(105, 68)` 换算为米制。
+/// S2c 起 `Target.pos_m` 已是米制，直接进入积分器（不再做归一化换算）。
 pub fn integrate_substeps(
     states: &mut [MotionState; 22],
     dt_total: f64,
@@ -691,11 +1199,7 @@ pub fn integrate_substeps(
         let dt = remaining.min(SIM_DT);
         for id in 0..states.len() {
             if let Some(t) = targets[id] {
-                let target_m = (
-                    t.pos_norm.0 * PITCH_LENGTH_M,
-                    t.pos_norm.1 * PITCH_WIDTH_M,
-                );
-                states[id] = step_motion(&states[id], target_m, dt, false).state;
+                states[id] = step_motion(&states[id], t.pos_m, dt, false).state;
             }
         }
         remaining -= dt;
@@ -1579,20 +2083,17 @@ mod tests {
 /// `cargo test --lib motion::target` 只跑本组。
 #[cfg(test)]
 mod target {
+    use super::metric::norm_to_m;
     use super::*;
 
-    // ---- S2a → S3a 切片流指纹（`notes/c1a-slice-streams.json`）----
+    // ---- 切片流指纹 ----
     //
-    // S2a 的「与 S1 逐字节相同」在 S3a 有意失效：tackle 的 beat 从事件前移到事件后
-    // （D2.3）。S3a 的对照判据改为**事件/beat 多重集**（顺序无关）；S2a 参考常量与
-    // digest 算法都在 `crate::tests`（`assert_s2a_multiset_matches`，OnceLock 缓存，
-    // 与 lib 侧 scheduler 测试共用一次 8 场扫描）。
-    #[test]
-    fn stream_multiset_equals_s2a() {
-        crate::tests::assert_s2a_multiset_matches();
-    }
+    // S2a 的「与 S1 逐字节相同」、S3a 的「与 S2a 多重集相同」都在 **S2c 行为窗口**
+    // 有意失效（决策几何迁米制）。S2c 不再 assert 旧切片相等；逐 seed 的流哈希/计数
+    // 变化清单由 `motion::metric::tests::s2c_stream_fingerprint_recorded` 记录（不 accept
+    // golden）。本模块只保留**与距离口径无关**的 RNG 消费顺序合同。
 
-    // ---- S2a 抽取等价性 ----
+    // ---- S2a 抽取的 RNG 消费顺序（S2c 仍必须保持）----
 
     use crate::*;
 
@@ -1625,42 +2126,6 @@ mod target {
     fn first_roll(seed: u64) -> u64 {
         let mut r = SeededRng::new(seed);
         r.next_u64() % 100
-    }
-
-    fn assert_main_bits_eq(a: &MainAction, b: &MainAction, ctx: &str) {
-        assert_eq!(a.subject, b.subject, "{ctx}: subject");
-        for (x, y, field) in [
-            (a.x, b.x, "x"),
-            (a.y, b.y, "y"),
-            (a.x2, b.x2, "x2"),
-            (a.y2, b.y2, "y2"),
-            (a.speed, b.speed, "speed"),
-            (a.touch_freq, b.touch_freq, "touch_freq"),
-        ] {
-            assert_eq!(x.to_bits(), y.to_bits(), "{ctx}: {field} 不是逐位相等");
-        }
-    }
-
-    fn assert_movers_bits_eq(a: &[Mover], b: &[Mover], ctx: &str) {
-        assert_eq!(a.len(), b.len(), "{ctx}: mover 数量不同");
-        for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
-            assert_eq!(x.id, y.id, "{ctx}: mover[{i}].id");
-            for (p, q, field) in [
-                (x.from_x, y.from_x, "from_x"),
-                (x.from_y, y.from_y, "from_y"),
-                (x.to_x, y.to_x, "to_x"),
-                (x.to_y, y.to_y, "to_y"),
-                (x.speed, y.speed, "speed"),
-            ] {
-                assert_eq!(
-                    p.to_bits(),
-                    q.to_bits(),
-                    "{ctx}: mover[{i}]({}) {field} 不是逐位相等",
-                    x.id
-                );
-            }
-            assert_eq!(x.action, y.action, "{ctx}: mover[{i}].action");
-        }
     }
 
     /// 旧 `carrier_move` 的**逐字参照**（S1 代码原文；只存在于 cfg(test)）。
@@ -1697,153 +2162,13 @@ mod target {
         MainAction { subject: st.carrier, x: p.0, y: p.1, x2: x2f, y2: y2f, speed: CARRIER_SPEED_MS, touch_freq: 1.5 }
     }
 
-    /// 旧 `compute_mover_candidates` 的**逐字参照**（S1 代码原文；只存在于 cfg(test)）。
-    fn legacy_compute_mover_candidates(
-        st: &mut MatchState,
-        rng: &mut SeededRng,
-        t: f64,
-        excluded: &[i32],
-    ) -> Vec<Mover> {
-        let _ = rng;
-        let dead_zone = norm_step(DEAD_ZONE_METERS);
-        let (close_down_ids, close_down_target): (Vec<i32>, (f64, f64)) = if let Some(tr) = &st.transition {
-            let target = match tr.source {
-                TransitionSource::Tackle => st.ball_pos,
-                TransitionSource::SaveCaught => attacking_forward(st, tr.attacking),
-            };
-            (pick_close_down_players(st, 1 - tr.attacking, target, 2), target)
-        } else if OPEN_PRESS_N > 0 {
-            let def_home = st.possession != 0;
-            let ball_x = st.ball_pos.0;
-            let in_own_half = if def_home { ball_x < 0.5 } else { ball_x > 0.5 };
-            let gate_ok = match OPEN_PRESS_GATE {
-                0 => true,
-                1 => in_own_half,
-                2 => {
-                    if def_home { ball_x < 0.34 } else { ball_x > 0.66 }
-                }
-                _ => true,
-            };
-            if gate_ok && st.carrier >= 0 {
-                let defender_team = if def_home { 0 } else { 1 };
-                let t = st.pos[st.carrier as usize];
-                (pick_close_down_players(st, defender_team, t, OPEN_PRESS_N), t)
-            } else {
-                (Vec::new(), st.ball_pos)
-            }
-        } else {
-            (Vec::new(), st.ball_pos)
-        };
-        let goal_kick_anticipate: Option<(f64, f64)> = match &st.highlight {
-            Some(h) => match h.outcome {
-                HighlightOutcome::GoalKick { land, .. } => Some(land),
-                _ => None,
-            },
-            None => None,
-        };
-        let mut anticipate_ids: Vec<i32> = Vec::new();
-        if let Some(land) = goal_kick_anticipate {
-            anticipate_ids.push(nearest_in_team(st, land, 0));
-            anticipate_ids.push(nearest_in_team(st, land, 1));
-            anticipate_ids.retain(|id| *id >= 0 && !excluded.contains(id));
-        }
-        let battle_def_chaser: Option<i32> = match &st.loose {
-            Some(l) => l.battle.map(|(_, def)| def),
-            None => None,
-        };
-        let corner_prep: bool = match &st.restart_prep {
-            Some(r) => r.kind == RestartKind::Corner,
-            None => false,
-        };
-        let mut targets: Vec<Option<(f64, f64)>> = vec![None; 22];
-        let mut actions = vec!["run".to_string(); 22];
-        for id in 0..22i32 {
-            if excluded.contains(&id) || id == st.carrier { continue; }
-            if st.sent_off[id as usize] { continue; }
-            if id == 0 || id == 21 { continue; }
-            if close_down_ids.contains(&id) {
-                let stop = if st.transition.is_some() { CLOSE_DOWN_STOP_DIST } else { OPEN_PRESS_STOP_DIST };
-                targets[id as usize] = Some(close_down_stop_d(st.pos[id as usize], close_down_target, stop));
-                actions[id as usize] = "close_down".to_string();
-            } else if anticipate_ids.contains(&id) {
-                targets[id as usize] = Some(st.ball_pos);
-                actions[id as usize] = "chase".to_string();
-            } else if battle_def_chaser == Some(id) {
-                targets[id as usize] = Some(st.ball_pos);
-                actions[id as usize] = "chase".to_string();
-            } else if corner_prep {
-                targets[id as usize] = Some(corner_setup_target(st, id));
-                actions[id as usize] = "run".to_string();
-            } else {
-                targets[id as usize] = Some(formation_target(st, id));
-            }
-        }
-        b_layer_adjust_targets(st, &mut targets, &actions, excluded, &close_down_ids, t);
-        b_lane_adjust_targets(st, &mut targets, &actions, excluded);
-        for _ in 0..3 {
-            for a in 0..22i32 {
-                if targets[a as usize].is_none() { continue; }
-                for b in a + 1..22i32 {
-                    if targets[b as usize].is_none() { continue; }
-                    if (a <= 10) != (b <= 10) { continue; }
-                    let ta = targets[a as usize].unwrap();
-                    let tb = targets[b as usize].unwrap();
-                    if same_team_dist_m(ta, tb) < SAME_TEAM_MIN_DIST_M {
-                        let (na, nb) = separate_pair_m(ta, tb, SAME_TEAM_MIN_DIST_M, true, true);
-                        targets[a as usize] = Some(na);
-                        targets[b as usize] = Some(nb);
-                    }
-                }
-            }
-        }
-        let mut movers = Vec::new();
-        for id in 0..22i32 {
-            if excluded.contains(&id) || id == st.carrier { continue; }
-            if st.sent_off[id as usize] { continue; }
-            let from = st.pos[id as usize];
-            let (target, action, speed) = if id == 0 || id == 21 {
-                let own_goal_x = if id == 0 { 0.0 } else { 1.0 };
-                let ball_line_m = (st.ball_pos.0 - own_goal_x).abs() * PITCH_LENGTH_M;
-                let out_norm = keeper_line_dist_m(ball_line_m) / PITCH_LENGTH_M;
-                let tx = if id == 0 { out_norm } else { 1.0 - out_norm };
-                let ty = 0.5 + (st.ball_pos.1 - 0.5) * GK_TRACK_Y;
-                ((tx, ty), "keeper_return".to_string(), GK_SPEED_MS)
-            } else if let Some(ta) = targets[id as usize] {
-                let near_ball = distance_meters(from, st.ball_pos) <= BALL_LOCAL_SPRINT_RADIUS_M;
-                let spd = if actions[id as usize] == "close_down" {
-                    RUN_SPEED_MS
-                } else if near_ball {
-                    BALL_LOCAL_SPRINT_MS
-                } else {
-                    RUN_SPEED_MS
-                };
-                (ta, actions[id as usize].clone(), spd)
-            } else {
-                continue;
-            };
-            let d = dist_norm(from, target);
-            if d < dead_zone { continue; }
-            let step = d.min(norm_step(speed * DECISION_DT));
-            let (tox, toy) = move_toward(from, target, step);
-            movers.push(Mover {
-                id, from_x: from.0, from_y: from.1, to_x: tox, to_y: toy,
-                speed, action,
-            });
-        }
-        movers
-    }
-
-    /// S2a 的核心合同：planner 抽取不得改变 RNG 消费顺序/次数。
+    /// S2c 仍必须保持的合同：planner 抽取不得改变 RNG 消费顺序/次数。
     ///
-    /// (a) 8 seed 全流事件/beat **多重集**仍与 S2a 相同（S3a 只允许 tackle 同 t 变序；
-    ///     内容/时间戳/RNG 消费顺序任何漂移都会改变多重集）；
-    /// (b) 分支级：hold / transition / 普通 / 门将四类分支，新 planner 的 RNG 末态与旧
-    ///     `carrier_move` 逐位相同（抽取次数与顺序的直接证据）。
+    /// 行为/端点等价已由 S2c 行为窗口取代（决策几何迁米制），不再 assert 与 S1 逐位相同；
+    /// 这里只对 hold / transition / 普通 / 门将四类分支比较 RNG 末态（抽取次数与顺序的
+    /// 直接证据），并确认 planner 目标是合法米制点。
     #[test]
     fn target_planner_rng_order_unchanged() {
-        crate::tests::assert_s2a_multiset_matches();
-
-        // (b) 分支级 RNG 末态。
         let hold_seed = (1u64..)
             .find(|s| first_roll(*s) < CARRIER_HOLD_PP)
             .expect("找不到 roll<hold_pp 的种子（hold 分支无法构造）");
@@ -1859,27 +2184,17 @@ mod target {
             let mut ra = SeededRng::new(seed);
             let mut rb = SeededRng::new(seed);
             let ct = plan_carrier_target(&mut a, &mut ra);
-            let legacy = legacy_carrier_move(&mut b, &mut rb);
+            // 旧参照只为 RNG 消费顺序存在（S2c 后端点不再要求逐位相等）。
+            let _legacy = legacy_carrier_move(&mut b, &mut rb);
             assert_eq!(ra.state(), rb.state(), "{name}: RNG 末态不同（抽取顺序/次数变了）");
-            let adapter = {
-                let max_step = norm_step(CARRIER_SPEED_MS * DECISION_DT);
-                let d = dist_norm(ct.from, ct.target);
-                let (x2f, y2f) = if d > max_step {
-                    move_toward(ct.from, ct.target, max_step)
-                } else {
-                    ct.target
-                };
-                MainAction {
-                    subject: ct.subject,
-                    x: ct.from.0,
-                    y: ct.from.1,
-                    x2: x2f,
-                    y2: y2f,
-                    speed: ct.speed,
-                    touch_freq: ct.touch_freq,
-                }
-            };
-            assert_main_bits_eq(&adapter, &legacy, name);
+            assert!(
+                (0.0..=PITCH_LENGTH_M).contains(&ct.target.0)
+                    && (0.0..=PITCH_WIDTH_M).contains(&ct.target.1)
+                    && ct.from.0 > 1.0,
+                "{name}: planner 目标不是合法米制点：from={:?} target={:?}",
+                ct.from,
+                ct.target
+            );
         }
     }
 
@@ -1934,7 +2249,7 @@ mod target {
     fn zero_rng_integration() {
         let src = include_str!("motion.rs");
         let start = src
-            .find("pub fn integrate_substeps(")
+            .find("\npub fn integrate_substeps(")
             .expect("找不到 integrate_substeps");
         let rest = &src[start..];
         let end = rest.find("\n#[cfg(test)]").unwrap_or(rest.len());
@@ -1948,7 +2263,7 @@ mod target {
 
         let targets: [Option<Target>; 22] = std::array::from_fn(|i| {
             if i == 0 {
-                Some(Target { pos_norm: (0.8, 0.5) })
+                Some(Target { pos_m: norm_to_m(0.8, 0.5) })
             } else {
                 None
             }
@@ -1972,64 +2287,6 @@ mod target {
             x_before,
             states[0].pos_m.0
         );
-    }
-
-    /// 旧适配器等价：真实比赛 lockstep 采样 100 个 `MatchState` 点，新旧 mover/main
-    /// 端点与 RNG 末态逐位相等。
-    #[test]
-    fn legacy_adapter_bit_identical_to_s1() {
-        let mut st_a = base_state();
-        let mut st_b = base_state();
-        let mut rng_a = SeededRng::new(3);
-        let mut rng_b = SeededRng::new(3);
-        let mut ev_a = Vec::new();
-        let mut ev_b = Vec::new();
-        let mut obs_a = disabled_obs();
-        let mut obs_b = disabled_obs();
-        let mut checked = 0usize;
-        let mut main_checked = 0usize;
-        let mut sel = 1u64;
-        let mut t = DECISION_DT;
-        let mut idx = 0usize;
-        while idx < 3000 && checked < 100 {
-            sel = sel
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            if (sel >> 33) % 4 == 0 {
-                let mut ra = rng_a.clone();
-                let mut rb = rng_b.clone();
-                // `carrier_move` 只在有持球者（carrier ≥ 0）时被生产路径调用；
-                // -1（松散球/死球等）不是合法输入，跳过主端点比较。
-                if st_a.carrier >= 0 {
-                    let main_new = crate::carrier_move(&mut st_a, &mut ra);
-                    let main_old = legacy_carrier_move(&mut st_b, &mut rb);
-                    assert_main_bits_eq(
-                        &main_new,
-                        &main_old,
-                        &format!("sample {checked} main"),
-                    );
-                    assert_eq!(ra.state(), rb.state(), "sample {checked}: carrier RNG 末态不同");
-                    main_checked += 1;
-                }
-                let movers_new = crate::compute_mover_candidates(&mut st_a, &mut ra, t, &[]);
-                let movers_old = legacy_compute_mover_candidates(&mut st_b, &mut rb, t, &[]);
-                assert_movers_bits_eq(
-                    &movers_new,
-                    &movers_old,
-                    &format!("sample {checked} movers"),
-                );
-                assert_eq!(ra.state(), rb.state(), "sample {checked}: movers RNG 末态不同");
-                checked += 1;
-            }
-            crate::tick(&mut st_a, &mut rng_a, &mut ev_a, t, &mut obs_a);
-            crate::tick(&mut st_b, &mut rng_b, &mut ev_b, t, &mut obs_b);
-            t += DECISION_DT;
-            idx += 1;
-        }
-        assert_eq!(checked, 100, "只采到 {checked} 个状态点");
-        assert!(main_checked >= 30, "main 端点只比较了 {main_checked} 次");
-        assert_eq!(rng_a.state(), rng_b.state(), "lockstep 比赛 RNG 末态不同");
-        assert_eq!(ev_a.len(), ev_b.len(), "lockstep 事件条数不同");
     }
 
     // ---- A1 单向桥 ----
@@ -2323,7 +2580,7 @@ mod target {
         let mut st = base_state();
         for i in 0..22 {
             st.targets[i] = Some(Target {
-                pos_norm: (0.9, 0.1),
+                pos_m: norm_to_m(0.9, 0.1),
             });
             st.target_action[i] = ActionKind::Dribble;
             st.target_mode[i] = MotionMode::Hold;
@@ -2368,7 +2625,7 @@ mod target {
         for &id in &participants {
             if id >= 0 {
                 st.targets[id as usize] = Some(Target {
-                    pos_norm: (0.95, 0.05),
+                    pos_m: norm_to_m(0.95, 0.05),
                 });
                 st.target_action[id as usize] = ActionKind::Dribble;
                 st.target_mode[id as usize] = MotionMode::Hold;
@@ -2398,7 +2655,7 @@ mod target {
             source: TransitionSource::Tackle,
         });
         let sentinel = Target {
-            pos_norm: (0.95, 0.05),
+            pos_m: norm_to_m(0.95, 0.05),
         };
         st.targets[10] = Some(sentinel);
         st.target_action[10] = ActionKind::Dribble;
@@ -2425,7 +2682,7 @@ mod target {
         let mut st = base_state();
         st.sent_off[7] = true;
         st.targets[7] = Some(Target {
-            pos_norm: (0.95, 0.05),
+            pos_m: norm_to_m(0.95, 0.05),
         });
         st.target_action[7] = ActionKind::Dribble;
         st.target_mode[7] = MotionMode::Hold;
