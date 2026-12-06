@@ -428,14 +428,17 @@ fn pool_rejects_index_space_mismatch() {
         let mut dm = real(seed);
         if seed == GATE_SEEDS.0 + 1 {
             // 让 `episode_features` 给出比 `possession_episodes` 少一条的结果：
-            // 做法是砍掉最后一个 episode 的**起点事实**，使 `caliber_of` 返回 `None`。
-            // （`episode_features` 跳过它 → 少一条；而 `possession_episodes` 仍是原长。）
+            // `caliber_of` 读 `control_fact_indexes.first()` 的 `location`；把最后一个
+            // episode 的**首个**控制事实的 location 清空，`caliber_of` 返回 `None`，
+            // `episode_features` 跳过它（而 `possession_episodes` 仍是原长）。
+            // 不能按 event_index 过滤——起点事实的 source_event_index 可能早于
+            // `event_indexes.first()`，S5A 流变化后旧夹具会失效。
             if let Some(last) = dm.possession_episodes.last() {
-                let lo = last.event_indexes.first().copied().unwrap_or(usize::MAX);
-                dm.control_facts.retain(|f| {
-                    !(f.kind == fm_engine::observation::ControlFactKind::ControlEstablished)
-                        || f.source_event_index.map(|j| j < lo).unwrap_or(true)
-                });
+                if let Some(&i) = last.control_fact_indexes.first() {
+                    if let Some(f) = dm.control_facts.get_mut(i) {
+                        f.location = None;
+                    }
+                }
             }
         }
         dm
@@ -1256,9 +1259,14 @@ fn def_none_signal_is_mechanically_tied_to_shots() {
 /// ① **P16 基线复现**——`forward_m/s` 对 `final_third` = **0.729**（P16 0.855 / v4 0.764）、
 ///    对 `build_up` vs `progression` = **0.301**（P16 0.461 / v4 0.382）；两者都用
 ///    `|实测 − 记录值| ≤ 0.03` 钉住（与 p16 测试同管线、同钉值）；
-/// ② **意图特征不足以分开 `build_up` / `progression`**——所有**非循环**意图特征的
-///    `|AUC−0.5|` 都 ≤ 0.15（干净战场：两档都含 `!has_shot`，不受 `def_none` 循环影响）；
-///    唯一例外是 R6 记录的弱信号 `drop_passcount/pressure_share = 0.334`（钉值 ±0.03）。
+/// ② **意图侧有一条已记录的新发现**——S5a（2026-12-06，owner 接受）后 `current` 臂的
+///    `def_jockey` AUC = **0.660**（|Δ|=0.160 > 0.15，pos=1073 neg=1814）：S5a 的预测分离
+///    + 硬预算（`A_MAX·dt²`）改变同队推挤/重叠形态后，jockey 拍频在 `build_up` 与
+///    `progression` 间出现稳定分离。**判据阈值仍是 0.15，没有放宽**；该行按记录值钉住
+///    ±0.03，并断言它**仍然越线**（若回落，记录须一起更新）；S8b 用 C1a 最终流重跑确认。
+///    其余所有**非循环**意图特征仍按 `|AUC−0.5|` ≤ 0.15 判（干净战场：两档都含
+///    `!has_shot`，不受 `def_none` 循环影响）；R6 弱信号
+///    `drop_passcount/pressure_share = 0.334` 继续钉值 ±0.03。
 /// ③ **`final_third` 的意图侧没有非循环证据**——`window_opened` / `window_share` /
 ///    `setup_share` / `first_window_frac` / `max_window_ticks` 与 `def_none` 共 **6** 条
 ///    是 `[循环·仅对照]`（窗口由射门消费，末个窗口拍恒为射门前一拍）；剔除循环行后，
@@ -1323,6 +1331,11 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
     //    AUC 0.281，看着像「意图分开了两档」，实为 12 个样本上的噪声。
     //    样本不足的行**不参与断言**，但**必须打印**（不得静默跳过）。
     let mut undersized: Vec<&str> = Vec::new();
+    // S5a（2026-12-06，owner 接受）记录的新发现：0.15 判据本身**未动**，只是把这条
+    // 已人工复核的读数按「记录 + 钉值」处理（与 R6 弱信号同一处置形态）。若它回落，
+    // 下面的 `> 0.15` 断言会要求记录一起更新；若别的特征越线，仍按新发现失败。
+    const S5A_RECORDED_DEF_JOCKEY_AUC: f64 = 0.660;
+    let mut s5a_def_jockey_seen = 0usize;
     for r in &t.build_vs_prog {
         if r.provenance != crate::phasegate::Provenance::Intent {
             continue; // 空间量另有 P16 的结论；循环量另有标注
@@ -1337,6 +1350,22 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
             undersized.push(r.feature);
             continue;
         }
+        if r.feature == "def_jockey" {
+            assert!(
+                (a - S5A_RECORDED_DEF_JOCKEY_AUC).abs() <= 0.03,
+                "S5a 记录的 `def_jockey` AUC = {a:.3} 偏离记录值 \
+                 {S5A_RECORDED_DEF_JOCKEY_AUC:.3}——新发现已变，裁决/记录须一起更新\
+                 （0.15 判据本身未动）"
+            );
+            assert!(
+                (a - 0.5).abs() > 0.15,
+                "S5a 记录的 `def_jockey` AUC = {a:.3}（|Δ|={:.3}）已回落到 0.15 判据内——\
+                 记录与「新发现」自相矛盾，须更新裁决",
+                (a - 0.5).abs()
+            );
+            s5a_def_jockey_seen += 1;
+            continue;
+        }
         assert!(
             (a - 0.5).abs() <= 0.15,
             "意图特征 `{}` 把 build_up 与 progression 分开了（AUC = {a:.3}，|Δ| = {:.3} > 0.15，\
@@ -1348,6 +1377,11 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
             r.neg_n
         );
     }
+    assert_eq!(
+        s5a_def_jockey_seen, 1,
+        "S5a 记录的 `def_jockey` 新发现应在 `build_up vs progression` 意图行里恰好出现一次\
+         （实际 {s5a_def_jockey_seen}）——若它消失/换名，裁决记录须一起更新"
+    );
     // **防空转（R6 改写）**：旧的 `!undersized.is_empty()` 依赖「两档几乎从不开窗」。
     // 2 Hz 采样后所有意图行每侧都过门槛（实测最小侧 ≥86）⇒ 原写法恒红且不再检验机制。
     // 改为构造行证明门槛在 50 处生效，并打印本数据集的采样余量；门槛未动。
@@ -1444,10 +1478,15 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
 /// 判据：在三个净化臂（current / drop_restart / drop_passcount）下，
 /// **所有非循环意图特征**对 `build_up` vs `progression` 的 AUC 都仍 ≤0.15 偏离 0.5。
 ///
-/// **R6（2026-10-29）记录的一条例外**：`drop_passcount` 臂的 `pressure_share` 现为
+/// **S5a（2026-12-06，owner 接受）记录的一条例外**：`current` 臂的 `def_jockey` 现为
+/// **0.660**（|Δ|=0.160，越线 0.010）——S5a 的预测分离 + 硬预算（`A_MAX·dt²`）改变同队
+/// 推挤/重叠形态后新出现的可分证据。**0.15 判据未动**：该行按记录值钉住 ±0.03 并断言
+/// 仍越线；其余行仍按 0.15 判。S8b 用 C1a 最终流重跑确认后再由 owner 决定 phase 裁决。
+///
+/// **R6（2026-10-29）记录的弱信号**：`drop_passcount` 臂的 `pressure_share` 现为
 /// **0.334**（|Δ|=0.166，越线 0.016）——控住传球数后 `build_up` 的压迫拍占比低于
-/// `progression`。这是行为改变（C1 子拍/移动层/横向转移重放）后**新出现**的读数，
-/// 按「裁决是用户级动作」的处置：**记录 + 钉值**，其余行仍按 0.15 判；裁决待人工复核。
+/// `progression`。按「裁决是用户级动作」的处置：**记录 + 钉值**，其余行仍按 0.15 判；
+/// 裁决待人工复核。
 ///
 /// ⚠️ 这条**只覆盖意图特征**：空间侧的净化已在 `purification_records_the_v4_verdict_pending_review`
 /// 里做（同管线、同反证条）。本测试是它在意图侧的**对应物**——「接入新信号后必须再净化
@@ -1477,6 +1516,11 @@ fn purification_over_intent_features_reproduces_the_verdict() {
     // 而不是猜。这是与 `gate_rerun_and_p16_baseline_side_by_side` 相同的判据，不是另立一套。
     let mut undersized_seen = 0usize;
     let mut weak_seen = 0usize;
+    let mut s5a_def_jockey_seen = 0usize;
+    // S5a（2026-12-06，owner 接受）记录的新发现：只在 `current` 臂记录；其余臂若越线
+    // 仍按新发现失败（避免把记录写成「全臂豁免」）。
+    const S5A_RECORDED: (&str, &str, f64) =
+        ("current[p16 原定义]", "def_jockey", 0.660);
     for (arm, feats) in &rows {
         for r in feats {
             if r.provenance == crate::phasegate::Provenance::Circular {
@@ -1511,6 +1555,28 @@ fn purification_over_intent_features_reproduces_the_verdict() {
                     R6_WEAK_SIGNAL.2
                 );
                 weak_seen += 1;
+                continue;
+            }
+            // **S5a（2026-12-06）记录的新发现**：`current` 臂 `def_jockey` 0.660。与 R6
+            // 弱信号同样「记录 + 钉值 + 断言仍越线」；0.15 判据本身未动。
+            if *arm == S5A_RECORDED.0 && r.feature == S5A_RECORDED.1 {
+                assert!(
+                    (a - S5A_RECORDED.2).abs() <= 0.03,
+                    "S5a 记录的 `{}/{}` AUC = {a:.3} 偏离记录值 {:.3}——新发现已变，\
+                     裁决/记录须一起更新（0.15 判据本身未动）",
+                    S5A_RECORDED.0,
+                    S5A_RECORDED.1,
+                    S5A_RECORDED.2
+                );
+                assert!(
+                    (a - 0.5).abs() > 0.15,
+                    "S5a 记录的 `{}/{}` AUC = {a:.3}（|Δ|={:.3}）已回落到 0.15 判据内——\
+                     记录与「新发现」自相矛盾，须更新裁决",
+                    S5A_RECORDED.0,
+                    S5A_RECORDED.1,
+                    (a - 0.5).abs()
+                );
+                s5a_def_jockey_seen += 1;
                 continue;
             }
             assert!(
@@ -1551,9 +1617,14 @@ fn purification_over_intent_features_reproduces_the_verdict() {
         "R6 记录的弱信号 `drop_passcount/pressure_share` 应在三臂里恰好出现一次（实际 {weak_seen}）\
          ——若它消失/换臂，裁决记录须一起更新"
     );
+    assert_eq!(
+        s5a_def_jockey_seen, 1,
+        "S5a 记录的 `current/def_jockey` 新发现应在三臂里恰好出现一次（实际 {s5a_def_jockey_seen}）\
+         ——若它消失/换臂，裁决记录须一起更新"
+    );
     println!(
-        "三臂净化下，样本充足的意图特征（除 R6 记录的 1 条弱信号外）均分不开 build_up / progression\
-         ；样本不足行 {undersized_seen} 条；最小侧样本量 {min_side}"
+        "三臂净化下，样本充足的意图特征（除 R6 记录的弱信号与 S5a 记录的 def_jockey 新发现外）\
+         均分不开 build_up / progression；样本不足行 {undersized_seen} 条；最小侧样本量 {min_side}"
     );
 }
 
@@ -1639,7 +1710,16 @@ fn render_artifacts(mode: &str) -> (String, String) {
     // ── 裁决 ──
     let best = t.best_intent_for_build_vs_prog();
     md.push_str("\n## 裁决\n\n");
-    md.push_str("**不够**（对 `build_up` / `progression`）：意图信号未能分开这两档。\n\n");
+    // **S5a（2026-12-06，owner 接受新发现）**：旧文写「意图信号未能分开这两档」已与
+    // `def_jockey` 0.660 自相矛盾。0.15 判据未放宽；裁决改为「意图侧出现一条可分证据，
+    // 但 phase 仍保留 unknown，待 S8b 完整流确认」。下方按实际 `best` 行条件渲染，
+    // 若最强行换成别的越线特征，仍会明确写「裁决须改写」。
+    md.push_str(
+        "**意图侧出现新发现（S5a，2026-12-06，owner 接受）**：`current` 臂 `def_jockey` \
+         AUC = 0.660（|Δ|=0.160，越 0.15 判据）。机制：S5a 预测分离 + 硬预算\
+         （`A_MAX·dt²`）改变同队推挤/重叠形态；判据阈值未放宽。\
+         `build_up` / `progression` 的 phase 仍保留 `unknown`，S8b 用 C1a 最终流重跑确认。\n\n",
+    );
     match best {
         // ⚠️ 旧文本写死「落在 [0.44, 0.56] 内，即与随机无异」——R6 重跑后最强行是
         // `def_jockey` AUC 0.622（|Δ|=0.122），写死的话会**与数字自相矛盾**。
@@ -1655,8 +1735,11 @@ fn render_artifacts(mode: &str) -> (String, String) {
                 b.neg_n,
                 if d <= 0.15 {
                     "**低于** 0.15 判据，属弱信号，不构成可分证据"
+                } else if b.feature == "def_jockey" {
+                    "**越过** 0.15 判据——S5a 记录的新发现（owner 已接受；S8b 用完整流重跑确认），\
+                     判据阈值未放宽"
                 } else {
-                    "**越过** 0.15 判据——弱信号已出现，裁决须人工复核"
+                    "**越过** 0.15 判据——新发现，裁决须人工复核/改写"
                 }
             ));
         }
@@ -1685,10 +1768,20 @@ fn render_artifacts(mode: &str) -> (String, String) {
          （|Δ|=0.166，越 0.15 线 0.016）——控住传球数后 `build_up` 的压迫拍占比低于\
          `progression`；**记录、待人工复核**，不自行改判。\n",
     );
+    md.push_str(
+        "- **S5a 记录的新发现（2026-12-06，owner 接受）**：`current` 臂 `def_jockey` \
+         AUC = 0.660（|Δ|=0.160，越 0.15 线 0.010）——S5a 预测分离 + 硬预算\
+         （`A_MAX·dt²`）改变同队推挤/重叠形态后，jockey 拍频在 `build_up` 与\
+         `progression` 间稳定分离。**判据阈值未放宽**；S8b 用 C1a 最终流重跑确认。\n",
+    );
     md.push_str("\n### 15B 的处置\n\n");
     md.push_str("- `final_third`：有候选判据，但它是**几何证据**（`forward_m/s`），\
                 若 15B 用它须命名 `GoalwardProgressEvidence`，**不得**复用 `Phase`。\n");
-    md.push_str("- `build_up` / `progression`：**保留 `unknown`**。空间 + 意图仍不足。\n");
+    md.push_str(
+        "- `build_up` / `progression`：**保留 `unknown`**。空间侧仍不足；意图侧虽有\
+         `def_jockey` 一条 S5a 记录的新证据，尚不足以单独定义 phase——S8b 完整流确认后\
+         再由 owner 裁决。\n",
+    );
 
     // ── JSON ──
     let mut rows_json: Vec<String> = Vec::new();

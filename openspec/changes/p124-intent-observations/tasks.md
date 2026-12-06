@@ -252,7 +252,7 @@ AUC 标准误差 ≈0.184，0.219 不到 1.2σ，**纯噪声**。
       doc 符号漂移**未能**机制化，如实记录为已知残余）。完整记录（含 agent id 留痕）：
       `REVIEW.md`。**第 7 轮判定放行。**
 
-### 裁决（**不够** —— 意图信号未能判 `build_up` / `progression`）
+### 裁决（P124 交付时：**不够** —— 意图信号未能判 `build_up` / `progression`）
 
 | 档 | 裁决 | 依据 |
 |---|---|---|
@@ -264,6 +264,21 @@ AUC 标准误差 ≈0.184，0.219 不到 1.2σ，**纯噪声**。
   若 15B 用它，须命名为**证据**（如 `GoalwardProgressEvidence`），**不得复用 `Phase`**；
 - `build_up` / `progression`：**保留 `unknown`**。空间 + 意图**都**不足——
   本 change 的裁决是 P16「部分够」的**确认**（补了意图维度后仍不够），不是推翻。
+
+### S5a 复跑裁决改写（2026-12-06，owner 接受新发现）
+
+S5a（预测分离 + 硬预算 `A_MAX·dt²`）改变同队推挤/重叠形态后，p124 默认门的
+`gate_rerun_and_p16_baseline_side_by_side` 与
+`purification_over_intent_features_reproduces_the_verdict` 在 `current` 臂测得
+**`def_jockey` AUC = 0.660**（\|Δ\| = 0.160，pos=1073 / neg=1814）。
+
+- **判据阈值仍是 0.15，没有放宽**：`def_jockey` 按「记录 + 钉值 ±0.03 + 断言仍越线」
+  处置（与 R6 弱信号同一形态），其余非循环意图特征继续按 ≤0.15 判；若别的特征越线仍红。
+- **裁决改写**：意图侧不再只是「无可用证据」；`def_jockey` 是新的可分意图证据，
+  机制归因于 S5a 的分离预算化（不是阈值调整）。`build_up` / `progression` 的 phase
+  仍保留 `unknown`——单条意图量尚不足以单独定义 phase。
+- **S8b 任务**：用 C1a 最终流重跑确认 `def_jockey` AUC 与新裁决（含 `p124_baseline`
+  300-seed 口径），确认前不把该证据用于 15B 解冻。
 
 ### 产物（`target/p124-intent/`，`#[ignore]` 门产出；gitignored）
 

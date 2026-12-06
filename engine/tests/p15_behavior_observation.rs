@@ -1077,11 +1077,14 @@ fn event_indexes_are_non_empty_monotonic_and_in_range() {
     // release/debug 都命中 seed 253 的形态③，而 CI（rustc 1.99.1 + GitHub runner）上
     // 同一 seed 只给出 1/1/0。⇒ 用候选表**运行时挑出覆盖三种形态的 seed**（判据不变：
     // 三种形态都必须出现、空对象必须在截断时刻）。候选表按已知命中顺序排列。
-    // S2c 重采（2026-12-06）：release 扫 seed 1..=800（5400）按同一三形态判据：
-    // 形态① 72/114/181/…、形态② 30/36/65/…、形态③ 274/501/523/707/710。
+    // S5a 重采（2026-12-06，预测分离 + 硬预算改变事件流）：旧 S2c 候选
+    // [72,30,274,…] 已一种形态都不命中。按同一三形态判据在 5400 下重扫
+    // debug/release seed 1..=120/800：形态① 5/70/75/87/98/…、形态② 11/62/64/176/…、
+    // 形态③ 6/61/134/190/…，取 [70,11,6]（均不在 `CANARY_SEEDS`，计数 1/1/1），
+    // 后随同批 fallback。**换样本，不换判据。**
     const FORM_SEED_CANDIDATES: &[u64] = &[
-        72, 30, 274, 114, 36, 501, 181, 65, 523, 223, 100, 707, 253, 108, 710, 290, 186,
-        298, 197, 304, 206, 331, 231, 347, 252,
+        70, 11, 6, 5, 62, 61, 75, 64, 134, 87, 176, 190, 98, 351, 332, 405, 449, 451,
+        474, 639, 658, 576, 774, 735, 629,
     ];
     let mut form_seeds: Vec<u64> = Vec::new();
     let mut have = (false, false, false);
@@ -1248,14 +1251,15 @@ fn gap_is_a_classified_outcome_not_a_failure() {
     //    凑够 2 个有效样本；判据（每样本 ≥1 gap、原因具名、合计 ≥2）不变。
     let mut classified = 0usize;
     let mut skipped_samples = 0usize;
-    // S2c 重采（2026-12-06）：按同一判据用「默认 5400 的 goal-restart kickoff 时刻
-    // ±0.05..0.5s」重扫，命中 seed 2 @ 3609.55 / seed 3 @ 1614.05（各恰好 1 条
-    // full_time_during_ball_in_flight）；后两条为备份。
+    // S5a 重采（2026-12-06，预测分离 + 硬预算改变事件流）：按同一判据用「默认 5400 的
+    // goal-restart kickoff 时刻 + 0.05..0.5s」重扫 seed 1..=60，命中 seed 2 @ 1460.10 /
+    // seed 3 @ 2129.65（各恰好 1 条 full_time_during_ball_in_flight，total_gaps=1）；
+    // 后两条为备份。**换样本，不换判据。**
     for (seed, dur) in [
-        (2u64, 3609.55),
-        (3u64, 1614.05),
-        (2u64, 5093.05),
-        (3u64, 1703.55),
+        (2u64, 1460.10),
+        (3u64, 2129.65),
+        (60u64, 4979.10),
+        (2u64, 3307.10),
     ] {
         let dm = simulate_with_behavior_observations(seed, cfg(dur));
         if dm.gap_count() == 0 {
@@ -1341,8 +1345,8 @@ fn gap_is_a_classified_outcome_not_a_failure() {
 /// **红**（fail-closed）而不是静默放行，故不构成缺陷信号被漏掉的风险；但它确实是一个漂移面，
 /// 改允许集时要连它一起看。
 ///
-/// **样本含已知产 gap 的流**（R6 重扫候选表：`360@400 / 225@450 / 103@900`；旧样本
-/// `470@120 / 1228@400 / 562@120 / 347@300` 均已在后续事件流改动中失效），
+/// **样本含已知产 gap 的流**（S5a 重扫候选表：`2@1460.10 / 3@2129.65 / 60@4979.10 /
+/// 2@3307.10`；旧样本 `360@400 / 225@450 / 103@900` 已在 S5a 事件流改动中失效），
 /// 因此不是在空集上空转；末尾的防空转断言把这一点钉死。
 #[test]
 fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
@@ -1359,10 +1363,10 @@ fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
     // CI 兜底（2026-10-30）：候选表**全跑**（不挑样本）——本门的判据是「任何样本上的每一条
     // gap 都合法」，多跑样本只增强覆盖；防空转只要求 `observed_gaps > 0`。
     let truncated: [(u64, f64); 4] = [
-        (2, 3609.55),
-        (3, 1614.05),
-        (2, 5093.05),
-        (3, 1703.55),
+        (2, 1460.10),
+        (3, 2129.65),
+        (60, 4979.10),
+        (2, 3307.10),
     ];
     for seed in CANARY_SEEDS {
         for dur in [DUR, 300.0, 120.0] {

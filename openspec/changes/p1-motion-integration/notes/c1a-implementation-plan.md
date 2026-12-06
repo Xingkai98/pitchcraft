@@ -692,6 +692,57 @@ S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；
 **预期红**：预算化会改变分离几何 → golden/L1 预期移动；不 accept（S8b 重基线）。
 2Hz 的 `constraint_infeasible` 可能偏多，**只逐 seed 报告，不在 S5a 判门**；硬门在 S3b。
 **验收**：`cargo test --lib separation_` + `cargo test --lib projection_`
+**S5a 审阅修订（2026-12-06，预注册）**
+
+- **预测提前量（替代 D4.5 严格 2.2m 触发的 ablation）**：严格按 D4.5 只对
+  `d_min < 2.2m` 触发、gain=1 的版本在 20-seed harness 上 seed3 即出现
+  `proj_triggers=10`（pair 0/1；门将贴门线，0.1s/0.08m 预算内无法靠后验修正），
+  故**预注册**预测检测门 = `2.2m + 0.4m`、gain=`1.0`、触发后收敛目标同门；硬投影门
+  仍是 `2.2m`。ablation 结论：提前量把 `proj_triggers` 从 10 降到 0，**没有掩盖**
+  投影触发（严格版会真实触发并红）；gain=1.5/0.5m 不是最小解，不采用。
+- 入场清理：状态切换时用层 3 硬预算把既有 pair 推到 `2.2 + 0.05m`，单独记
+  `entry_pairs/entry_infeasible`，不计入 `projection_triggers`。
+- **S3b 硬门清单（S5a 2Hz 只报告，不得静默放掉）**：
+  `p53_same_team_spacing_ge_2m` 的 `below_2_0 == 0` 且 `worst >= 2.0m`
+  （S5a 10-seed 读数：worst=0.9189m、below_2_0=1）；
+  `p53_same_team_spacing_holds_between_anchors` 的 `below_2_0 == 0`
+  （S5a 8-seed 读数：worst=0.6612m、at_or_below_2.0=376）；
+  `full_match_same_team_spacing_ge_2m` 的 `at_or_below_2.0 == 0`（S5a seed1 为 0）。
+- S5a 2Hz `constraint_infeasible` 实测范围 **152–234 次/场**（20 seed），只报告。
+- **p32 定向诊断**（S5A 309 vs 期望 270.78，95% CI [239.9,301.7]，n=3263）：偏差 +38.2
+  分散在 8 seed（seed4 最大 +12.3；仅 seed2 为负），且全部集中在贴防桶；中距桶
+  143 vs 期望 144.3、远距桶 2 vs 期望 2.5 均在区间内。期望概率/桶边界未变，属 S5A
+  改写事件顺序后的确定性 RNG 抽样尾（z≈2.4），不是接线/桶偏移。**owner 裁决
+  （2026-12-06）**：保留拦截逻辑/桶边界，`p32_interception_self_consistency` 加
+  `#[ignore = "S5a RNG 尾事件：309 vs 期望 270.78、CI 上界 301.7（z≈2.4）；S8b 重采样/重锚"]`；
+  **S8b 任务**：用 C1a 最终流重采样/重锚后恢复默认门。
+- **p17b census**：2231 vs 记录带 [1500,2100]，确定性 +24%。**owner 裁决
+  （2026-12-06）**：不改带；机制为 S5a 分离预算化改变争抢/松散球事件密度；给
+  `loose_census_reproduces_the_design_caliber_and_differs_from_the_card_caliber`
+  加 `#[ignore = "S5a 行为密度 +24%；S8b 用 C1a 最终流重算分布后重定带"]`；
+  **S8b 任务**：用 C1a 最终流重算 30-seed 分布后重定带。
+- **p124 def_jockey**：S5a 后 `current` 臂 AUC=0.660（|Δ|=0.160，越 0.15 判据）。
+  **owner 裁决（2026-12-06）**：接受新发现、**阈值不放宽**；按「记录 + 钉值 +
+  断言仍越线」更新 p124 裁决/记录（`tasks.md §S5a 复跑裁决改写`），其余行仍按 0.15 判；
+  **S8b 任务**：用 C1a 最终流重跑确认（含 300-seed 口径）后再由 owner 决定 15B/phase。
+- **p15/observation 定向夹具重采（2026-12-06，同一判据）**：
+  - 三形态（episode / restart 未 taken / restart 已 taken，5400）：S5a 后旧候选全失效；
+    debug/release 扫 seed 1..=120/800，取 **70 / 11 / 6**（计数 1/1/1，均不在
+    `CANARY_SEEDS`），恢复 `p15 event_indexes_are_non_empty_monotonic_and_in_range`
+    与 `observation::tests::every_episode_and_restart_object_has_event_indexes_or_a_documented_exception`
+    默认跑（不 ignore）。
+  - 尾哨截断 gap（goal-restart kickoff +0.05..0.5s）：扫 seed 1..=60，取
+    **2@1460.10 / 3@2129.65**（各恰好 1 条 `full_time_during_ball_in_flight`，
+    `total_gaps=1`；备份 60@4979.10 / 2@3307.10），恢复
+    `p15 gap_is_a_classified_outcome_not_a_failure` /
+    `every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect` 与
+    `observation::tests::truncated_stream_produces_a_full_time_gap_by_design`。
+  - 以上均只换样本，谓词、允集、防空转断言与判据未动；五条测试默认全绿。
+- **realism `l2_sent_off_kickoff_seeds` 重采（2026-12-06，同一判据）**：S5a 后旧
+  31/166/253/325 失效（seed31 无红牌）。按同一判据（红牌先于进球）release 重扫
+  seed 1..=600，命中 5/47/50/51/139/178/…，取 **5/47/50/51**；谓词、零参与/自传
+  断言均未动，测试默认已绿。
+
 **回滚点**：S2c 绿 commit；S3b 不得在 S5a 未绿时开始。
 
 ### S3b — 开放比赛 5Hz beat + 10Hz 积分

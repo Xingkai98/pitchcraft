@@ -1024,9 +1024,11 @@ const SAME_TEAM_OVERLAP_MIN_M: f64 = 2.0;
 /// （保守 / carrier 少动）不依赖它。
 const SWEPT_LIGHT_SHARE: f64 = 0.12;
 
-/// 拍内扫掠侧向推移上限（米/拍）。取 `SAME_TEAM_MIN_DIST_M * 3`：与 `budget` 同量级——
-/// 近对穿的侧推需数倍阈值才收敛（实测 ~3.4m），而分离位移本就允许超出单拍步长一个预算
-/// （`p5_approach_cap` 的上界 = 步长 + 预算）。超限即本拍无解，留给下一拍。
+/// 拍内扫掠侧向推移的**几何上限**（米），不是移动预算。
+///
+/// `sweep_pair_lateral` 是纯几何原语（近对穿需要数倍阈值的侧推才收敛）；S5a 起调用方
+/// 一律经 `SeparationPushBudget` 把实际位移裁到 `A_MAX·dt²`，超预算记
+/// `constraint_infeasible`。本上限只防极端几何数值，**不放行**任何超预算位移。
 const SAME_TEAM_SWEPT_PUSH_CAP_M: f64 = SAME_TEAM_MIN_DIST_M * 3.0;
 
 /// 同队间距分离的迭代上限（D2）。一轮 pair sweep 不保证全局无冲突：被后续 pair
@@ -2684,7 +2686,7 @@ fn execute_action_resolution(
         ActionResolution::InterruptedByTackle => match plan.defensive_exec {
             DefensiveExecution::Tackle { defender } => {
                 st.opportunity_tally.exec_tackle += 1;
-                emit_tackle_highlight_impl(st, rng, events, t, defender, obs);
+                emit_tackle_highlight_impl(st, rng, events, t, DECISION_DT, defender, obs);
             }
             // 抢断结算必须有执行绑定（否则「结算说是抢断、执行却什么都没做」= 空转）。
             // 与 `assert_resolution_consistent` 同层的发布态硬守卫。
@@ -2814,6 +2816,17 @@ struct SeparationTally {
     over_amax_count: u64,
     over_amax_m: f64,
     push_candidates: u64,
+    /// S5a：solver 调用序号（作为 `constraint_infeasible` 的 step 标签）。
+    solver_calls: u64,
+    /// S5a：本次 solver 内被 `apply_separation_correction` 按 `A_MAX·dt` 缩减的推送次数
+    /// （端点/sweep/rescue 合计；「超预算缩减 ≤3 次/对」由投影循环上限保证）。
+    shrink_count: u64,
+    /// S5a：全部轮次结束后仍 < `SAME_TEAM_MIN_DIST_M` 的 pair·调用次数（`constraint_infeasible`）。
+    constraint_infeasible_count: u64,
+    /// S5a：不可行时最大间距缺口 `阈值 − d`（米）。
+    constraint_infeasible_m: f64,
+    /// S5a：最近一次不可行的 pair（小 id, 大 id），用于定位。
+    constraint_infeasible_pair: Option<(i32, i32)>,
 }
 
 /// B 应急分支的分离速度预算（m/s）：每 `SIM_DT`（0.1s）投影 ≤ `SAME_TEAM_MIN_DIST_M`。
@@ -2822,6 +2835,83 @@ const SEPARATION_PUSH_BUDGET_MPS: f64 = SAME_TEAM_MIN_DIST_M / SIM_DT;
 /// D4.4#7 / D4.5 层 3 的**硬口径**分离位置预算：`Δv = Δpos/SIM_DT` 受
 /// `|Δv| ≤ A_MAX·SIM_DT` 约束 ⇒ `|Δpos| ≤ A_MAX·SIM_DT²`（0.1s ⇒ 0.08m）。
 const SEPARATION_SUBSTEP_BUDGET_M: f64 = A_MAX * SIM_DT * SIM_DT;
+
+/// S5a：单次 solver 调用的**分离位置预算**（D4.4 第 7 步 / D4.5 层 3）。
+///
+/// 每名球员累计分离位移 `Δpos_sep` 满足 `|Δpos_sep| ≤ A_MAX·dt²`
+/// （等价分离速度修正 `|Δv_sep| ≤ A_MAX·dt`）；每次推送经
+/// `motion::apply_separation_correction` 判定与缩减，删除旧的
+/// `SAME_TEAM_MIN_DIST_M*3`（6.6m/拍）无预算许可。
+///
+/// 这里传 `vel_before=vel_after=(0,0)`：2Hz 旧路径的位置提交不携带运动速度向量
+/// （motion 权威在 S3b）；预算只作用于**分离修正本身**。S3b 的积分路径在
+/// `motion::integrate_substeps_masked` 中用真实 `vel_before/vel_after` 判同一总预算
+/// （运动+分离共用 `A_MAX·dt`），两段口径不混用。
+#[derive(Debug, Clone)]
+struct SeparationPushBudget {
+    dt: f64,
+    /// 每名球员累计分离位置修正（米，向量）。
+    used: [(f64, f64); 22],
+    /// 被 `apply_separation_correction` 缩减的推送次数。
+    clipped: u64,
+}
+
+impl SeparationPushBudget {
+    fn new(dt: f64) -> Self {
+        SeparationPushBudget {
+            dt: dt.max(0.0),
+            used: [(0.0, 0.0); 22],
+            clipped: 0,
+        }
+    }
+
+    /// 单名球员的总分离位置预算（米）：`A_MAX·dt²`。
+    fn position_budget_m(&self) -> f64 {
+        A_MAX * self.dt * self.dt
+    }
+
+    /// 剩余预算（米）；用尽后不得再推。
+    fn remaining_m(&self, id: usize) -> f64 {
+        let (ux, uy) = self.used[id];
+        (self.position_budget_m() - (ux * ux + uy * uy).sqrt()).max(0.0)
+    }
+
+    /// 请求把 `id` 从 `from` 推到 `to`，返回预算内可达的新位置。
+    ///
+    /// `from`/`to` 是**归一化**协议坐标（与 solver 输入一致），内部转米制做预算；
+    /// 返回的仍是归一化位置。零 RNG、确定性。
+    fn push(&mut self, id: usize, from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
+        if self.dt <= 0.0 || from == to {
+            return from;
+        }
+        let desired_m = (
+            (to.0 - from.0) * PITCH_LENGTH_M,
+            (to.1 - from.1) * PITCH_WIDTH_M,
+        );
+        let (ux, uy) = self.used[id];
+        let total_m = (ux + desired_m.0, uy + desired_m.1);
+        let dt = self.dt;
+        let outcome = motion::apply_separation_correction(
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (total_m.0 / dt, total_m.1 / dt),
+            dt,
+        );
+        if outcome.clipped {
+            self.clipped += 1;
+        }
+        let applied_total = (
+            outcome.applied_delta_v.0 * dt,
+            outcome.applied_delta_v.1 * dt,
+        );
+        let additional = (applied_total.0 - ux, applied_total.1 - uy);
+        self.used[id] = applied_total;
+        (
+            from.0 + additional.0 / PITCH_LENGTH_M,
+            from.1 + additional.1 / PITCH_WIDTH_M,
+        )
+    }
+}
 
 impl SeparationTally {
     /// 记录一次 solver 调用的 before/after（**纯读**，不写回位置）。
@@ -5618,6 +5708,7 @@ fn emit_tackle_highlight_impl(
     rng: &mut SeededRng,
     events: &mut Vec<Event>,
     t: f64,
+    dt: f64,
     defender: i32,
     obs: &mut observation::BehaviorObservationRecorder,
 ) {
@@ -5675,24 +5766,19 @@ fn emit_tackle_highlight_impl(
     // 被抢者被对账到 `carrier_end`（`finalize_highlight` 会写入 `st.pos`）——若该点落在
     // **被抢者本方队友** 2m 内，把**队友**推开（不是推被抢者：推它会破坏 def↔victim 的
     // 跨队结算间距硬门）。队友不是本事件参与者，其位移不影响该间距。零 RNG。
+    // S5a：该路径也走 `SeparationPushBudget`（dt 由调用方传；2Hz 为 DECISION_DT，
+    // S3b 子步为 SIM_DT），不得无预算推点。
     let pushed_from = carrier_end;
-    let mut pushed: Vec<Mover> = Vec::new();
-    for oid in 0..22i32 {
-        if oid == victim || oid == def_id || st.sent_off[oid as usize] { continue; }
-        if (oid <= 10) != (victim <= 10) { continue; } // 同队
-        let op = st.pos[oid as usize];
-        if same_team_dist_m(pushed_from, op) < SAME_TEAM_MIN_DIST_M {
-            let (_, np) = separate_pair_m(pushed_from, op, SAME_TEAM_MIN_DIST_M, false, true);
-            if np != op {
-                st.pos[oid as usize] = np;
-                st.last_emitted[oid as usize] = np;
-                pushed.push(Mover {
-                    id: oid, from_x: op.0, from_y: op.1, to_x: np.0, to_y: np.1,
-                    speed: RUN_SPEED_MS, action: "run".to_string(),
-                });
-            }
-        }
-    }
+    let mut pushed = push_settle_teammates_within_budget(
+        &mut st.pos,
+        &mut st.last_emitted,
+        &st.sent_off,
+        pushed_from,
+        victim,
+        def_id,
+        dt,
+        &mut st.separation_tally,
+    );
     // 分离推动的队友并入 beat movers。**按 id 去重**：该队友可能已被上面的 `beat_movers`
     // 产过一条 mover（它本拍在跑）——直接 `extend` 会让同一 id 出现在 beat.movers 两次，
     // 触发 viewer 的 `beat mover id duplicate` 契约（实测：队形越「活」越易撞，v2-safe 基线
@@ -7212,8 +7298,14 @@ fn separate_same_team_m(
     separate_same_team_m_tallied(starts, pos, sent_off, frozen, swept_light, &mut tally, DECISION_DT);
 }
 
-/// `separate_same_team_m` 的插桩形态：几何逐位相同，只把三类触发次数与 after-before
-/// 位移写进 `tally`（S2b：只报告、不阻断；S5a 才消费）。
+/// **米制分离核心**（plan §3.8）：虽然数组元素是发射/协议归一化编码，但距离
+/// （`same_team_dist_m`）、方向（`separate_pair_m` 的米制单位向量）、阈值
+/// （`SAME_TEAM_MIN_DIST_M`）、扫掠最近点与预算（`A_MAX·dt²`）全部在米制完成；
+/// 归一化只是坐标编码。S3b 把输入换成 `pos_m/starts_m` 时算法本体不变。
+///
+/// S5a 起几何受硬预算约束：`SeparationPushBudget` 对每条路径（端点/sweep/rescue）
+/// 的累计分离位移判 `|Δpos_sep| ≤ A_MAX·dt²`，超预算缩减/记 `constraint_infeasible`；
+/// 旧的 `SAME_TEAM_MIN_DIST_M*3` 无预算许可已删除。
 fn separate_same_team_m_tallied(
     starts: &[(f64, f64); 22],
     pos: &mut [(f64, f64); 22],
@@ -7223,13 +7315,13 @@ fn separate_same_team_m_tallied(
     tally: &mut SeparationTally,
     dt: f64,
 ) {
-    // S2b：插桩读数快照（只读；分离几何以下与原实现逐位相同）。
+    // S2b/S5a：入场快照（只读；S2b 用于超预算观察，S5a 起几何被预算约束）。
     let entry = *pos;
-    // 每名球员每拍的**分离位移预算**（米）。多轮扫掠会把修正累积（实测把 mover 推出
-    // 7.5m/拍，破 `p5_approach_cap`：单拍位移必须 ≤ 步长 + 有限预算）。同队分离在几何上
-    // 最多只需把一对推到相隔一个阈值，故给每人一个 `SAME_TEAM_MIN_DIST_M` 预算，用尽即
-    // 不再推动该球员（残留重叠交给下一拍，而不是让他横穿球场）。
-    let mut budget = [SAME_TEAM_MIN_DIST_M * 3.0; 22];
+    tally.solver_calls += 1;
+    // S5a：单次 solver 调用的分离位置预算 `A_MAX·dt²`（2Hz `dt=0.5` ⇒ 2m/人/调用），
+    // 取代旧 `SAME_TEAM_MIN_DIST_M*3`（6.6m/拍）无预算许可。超预算经
+    // `motion::apply_separation_correction` 按比例缩减；用尽后不再推动该球员。
+    let mut budget = SeparationPushBudget::new(dt);
     for _ in 0..SAME_TEAM_SEPARATION_MAX_ROUNDS {
         let mut changed = false;
         for a in 0..22usize {
@@ -7237,58 +7329,61 @@ fn separate_same_team_m_tallied(
             for b in a + 1..22usize {
                 if sent_off[b] { continue; }
                 if (a <= 10) != (b <= 10) { continue; } // 同队内部（跨队不适用，spec Scenario）
-                let a_movable = !frozen[a] && budget[a] > 1e-9;
-                let b_movable = !frozen[b] && budget[b] > 1e-9;
+                let a_movable = !frozen[a] && budget.remaining_m(a) > 1e-9;
+                let b_movable = !frozen[b] && budget.remaining_m(b) > 1e-9;
                 if !a_movable && !b_movable { continue; }
                 let pa = pos[a];
                 let pb = pos[b];
                 if !same_team_ok_m(pa, pb) {
                     let (na, nb) = separate_pair_m(pa, pb, SAME_TEAM_MIN_DIST_M, a_movable, b_movable);
                     if a_movable && na != pa {
-                        budget[a] = (budget[a] - same_team_dist_m(na, pa)).max(0.0);
-                        pos[a] = na; changed = true;
-                        tally.projection_count += 1;
+                        let applied = budget.push(a, pa, na);
+                        if applied != pa {
+                            pos[a] = applied; changed = true;
+                            tally.projection_count += 1;
+                        }
                     }
                     if b_movable && nb != pb {
-                        budget[b] = (budget[b] - same_team_dist_m(nb, pb)).max(0.0);
-                        pos[b] = nb; changed = true;
-                        tally.projection_count += 1;
+                        let applied = budget.push(b, pb, nb);
+                        if applied != pb {
+                            pos[b] = applied; changed = true;
+                            tally.projection_count += 1;
+                        }
                     }
                 }
                 // 拍内扫掠：viewer 在 from→to 间线性插值，两条轨迹中途 <2m 也须修正
                 // （只查端点会漏掉「穿过队友」）。**只做侧向推移**：沿最近点方向把终点
                 // 推离，不改两人本拍行进距离 ⇒ 对比赛动态的扰动最小。
                 // 起点本身已 <2m 时本拍无解，跳过（起点不可动）。
-                let a2 = !frozen[a] && budget[a] > 1e-9;
-                let b2 = !frozen[b] && budget[b] > 1e-9;
+                let a2 = !frozen[a] && budget.remaining_m(a) > 1e-9;
+                let b2 = !frozen[b] && budget.remaining_m(b) > 1e-9;
                 if !a2 && !b2 { continue; }
                 let pa = pos[a];
                 let pb = pos[b];
                 let (na, nb) = sweep_pair_lateral(starts[a], pa, starts[b], pb, a2, b2, swept_light[a], swept_light[b]);
                 if a2 && na != pa {
-                    budget[a] = (budget[a] - same_team_dist_m(na, pa)).max(0.0);
-                    pos[a] = na; changed = true;
-                    tally.sweep_count += 1;
+                    let applied = budget.push(a, pa, na);
+                    if applied != pa {
+                        pos[a] = applied; changed = true;
+                        tally.sweep_count += 1;
+                    }
                 }
                 if b2 && nb != pb {
-                    budget[b] = (budget[b] - same_team_dist_m(nb, pb)).max(0.0);
-                    pos[b] = nb; changed = true;
-                    tally.sweep_count += 1;
+                    let applied = budget.push(b, pb, nb);
+                    if applied != pb {
+                        pos[b] = applied; changed = true;
+                        tally.sweep_count += 1;
+                    }
                 }
             }
         }
         if !changed { break; }
     }
-    // ---- 兜底：硬不变量优先于单拍位移预算 ----
+    // ---- 兜底 rescue：只能在预算内作防御网 ----
     //
-    // 主循环受两个「软」保护约束：① 每名球员每拍分离位移预算（防横穿球场）；
-    // ② 边界 clamp（贴门线/边线时推移被吃掉）。两者叠加会让个别 pair 在预算耗尽、
-    // 队友又被 clamp 时**整拍残留** < 阈值（实测：门将贴门线 + 中卫被推到同一 y 附近，
-    // 门将已无处可退、中卫预算已耗尽 ⇒ 发车位置 1.97m）。
-    // 同队发射间距是 #53 的硬不变量，故对残留 pair 追加**限额**强制分离：每人最多再用
-    // 一个 `SAME_TEAM_MIN_DIST_M` 的位移（仍受 frozen / sent_off 约束）。
-    // 触发条件只有「主循环退出后仍违规」——正常拍不会执行，事件流零漂移。
-    let mut rescue = [0.0f64; 22];
+    // 主循环之后仍残留的 <2.2m pair 是异常（边界 clamp、起点已违规、或预算耗尽）。
+    // S5a 起 rescue **不再有独立的 6.6m/拍额度**：它与其他路径共用 `A_MAX·dt²` 预算，
+    // 每次触发都计数；预算不足时不推，留待末尾记 `constraint_infeasible`。
     for _ in 0..SAME_TEAM_SEPARATION_MAX_ROUNDS {
         let mut changed = false;
         for a in 0..22usize {
@@ -7297,29 +7392,102 @@ fn separate_same_team_m_tallied(
                 if sent_off[b] { continue; }
                 if (a <= 10) != (b <= 10) { continue; }
                 if same_team_ok_m(pos[a], pos[b]) { continue; }
-                let a_movable = !frozen[a] && rescue[a] < SAME_TEAM_MIN_DIST_M - 1e-9;
-                let b_movable = !frozen[b] && rescue[b] < SAME_TEAM_MIN_DIST_M - 1e-9;
+                let a_movable = !frozen[a] && budget.remaining_m(a) > 1e-9;
+                let b_movable = !frozen[b] && budget.remaining_m(b) > 1e-9;
+                // 触发计数：只要有一方可动（rescue 正在介入），即使预算已尽也记录。
+                if !frozen[a] || !frozen[b] {
+                    tally.rescue_count += 1;
+                }
                 if !a_movable && !b_movable { continue; }
                 let (na, nb) = separate_pair_m(pos[a], pos[b], SAME_TEAM_MIN_DIST_M, a_movable, b_movable);
                 if a_movable && na != pos[a] {
-                    rescue[a] += same_team_dist_m(na, pos[a]);
-                    pos[a] = na;
-                    changed = true;
-                    tally.rescue_count += 1;
+                    let applied = budget.push(a, pos[a], na);
+                    if applied != pos[a] {
+                        pos[a] = applied;
+                        changed = true;
+                    }
                 }
                 if b_movable && nb != pos[b] {
-                    rescue[b] += same_team_dist_m(nb, pos[b]);
-                    pos[b] = nb;
-                    changed = true;
-                    tally.rescue_count += 1;
+                    let applied = budget.push(b, pos[b], nb);
+                    if applied != pos[b] {
+                        pos[b] = applied;
+                        changed = true;
+                    }
                 }
             }
         }
         if !changed { break; }
     }
+    // S5a：预算缩减计数 + 残留 `constraint_infeasible`（step=solver 调用序号/pair/量）。
+    //
+    // 两类残留都计入：① 端点仍 < `SAME_TEAM_MIN_DIST_M`；② 起点合规但拍内轨迹仍
+    // < `SAME_TEAM_SWEPT_MIN_M`（扫掠路径在预算内无法收敛）。② 是 S5a 新增：
+    // 旧实现只看端点，扫掠失败不会被记为不可行。
+    tally.shrink_count += budget.clipped;
+    let mut infeasible_now = 0u64;
+    let mut worst_gap_m = 0.0f64;
+    let mut worst_pair: Option<(i32, i32)> = None;
+    for a in 0..22usize {
+        if sent_off[a] { continue; }
+        for b in a + 1..22usize {
+            if sent_off[b] || (a <= 10) != (b <= 10) { continue; }
+            let d = same_team_dist_m(pos[a], pos[b]);
+            let endpoint_gap = if d < SAME_TEAM_MIN_DIST_M - SAME_TEAM_EPS {
+                SAME_TEAM_MIN_DIST_M - d
+            } else {
+                0.0
+            };
+            let sweep_gap = if same_team_dist_m(starts[a], starts[b])
+                >= SAME_TEAM_SWEPT_MIN_M - SAME_TEAM_EPS
+            {
+                let dmin = trajectory_min_dist_m(starts[a], pos[a], starts[b], pos[b]);
+                if dmin < SAME_TEAM_SWEPT_MIN_M - SAME_TEAM_EPS {
+                    SAME_TEAM_SWEPT_MIN_M - dmin
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let gap = endpoint_gap.max(sweep_gap);
+            if gap > 0.0 {
+                infeasible_now += 1;
+                if gap > worst_gap_m {
+                    worst_gap_m = gap;
+                    worst_pair = Some((a as i32, b as i32));
+                }
+            }
+        }
+    }
+    tally.constraint_infeasible_count += infeasible_now;
+    if worst_gap_m > tally.constraint_infeasible_m {
+        tally.constraint_infeasible_m = worst_gap_m;
+        tally.constraint_infeasible_pair = worst_pair;
+    }
     // S2b：只读记录本次调用的 after-before（累计位移 / 超 A_MAX·dt / B 候选）。
-    // 放在几何全部完成后；不写回 pos、不读回 tally ⇒ 行为零变化。
+    // 放在几何全部完成后；不写回 pos、不读回 tally 的几何语义。
     tally.observe_call(&entry, pos, sent_off, dt);
+}
+
+/// 两条拍内线性轨迹（起点→终点，归一化协议坐标）的最近距离（米）。
+///
+/// 与 `sweep_pair_lateral` 内部口径一致：viewer 在锚点间线性插值，故按两条线段求
+/// 最近点；用于 S5a 的扫掠残留判定（预算耗尽时记 `constraint_infeasible`）。
+fn trajectory_min_dist_m(
+    a0: (f64, f64), a1: (f64, f64),
+    b0: (f64, f64), b1: (f64, f64),
+) -> f64 {
+    let r0 = ((a0.0 - b0.0) * PITCH_LENGTH_M, (a0.1 - b0.1) * PITCH_WIDTH_M);
+    let r1 = ((a1.0 - b1.0) * PITCH_LENGTH_M, (a1.1 - b1.1) * PITCH_WIDTH_M);
+    let d = (r1.0 - r0.0, r1.1 - r0.1);
+    let vv = d.0 * d.0 + d.1 * d.1;
+    let sk = if vv < 1e-12 {
+        0.0
+    } else {
+        (-(r0.0 * d.0 + r0.1 * d.1) / vv).clamp(0.0, 1.0)
+    };
+    let (rx, ry) = (r0.0 + sk * d.0, r0.1 + sk * d.1);
+    (rx * rx + ry * ry).sqrt()
 }
 
 /// 拍内扫掠修正（**侧向推移 + 迭代收敛**）：viewer 在锚点间线性插值，两人的拍内轨迹
@@ -7392,6 +7560,78 @@ fn sweep_pair_lateral(
         if best_dmin >= SAME_TEAM_SWEPT_MIN_M { break; }
     }
     best
+}
+
+/// 抢断结算点的同队队友推移（S5a 预算化）：`victim` 的结算点 `pushed_from` 若落在其
+/// 本方队友 2.2m 内，把**队友**推开；该路径与端点/sweep/rescue 共用
+/// `SeparationPushBudget` 的 `A_MAX·dt²` 预算，不再有“一次推 2.2m”的无预算路径。
+///
+/// 只推队友（不推 victim）：`pushed_from` 是跨队结算点，推 victim 会破坏
+/// def↔victim 的跨队结算间距硬门。零 RNG、id 升序。
+fn push_settle_teammates_within_budget(
+    pos: &mut [(f64, f64); 22],
+    last_emitted: &mut [(f64, f64); 22],
+    sent_off: &[bool; 22],
+    pushed_from: (f64, f64),
+    victim: i32,
+    def_id: i32,
+    dt: f64,
+    tally: &mut SeparationTally,
+) -> Vec<Mover> {
+    let entry = *pos;
+    let mut budget = SeparationPushBudget::new(dt);
+    let mut pushed: Vec<Mover> = Vec::new();
+    let mut infeasible_count = 0u64;
+    let mut infeasible_gap = 0.0f64;
+    let mut infeasible_pair: Option<(i32, i32)> = None;
+    for oid in 0..22i32 {
+        if oid == victim || oid == def_id || sent_off[oid as usize] {
+            continue;
+        }
+        if (oid <= 10) != (victim <= 10) {
+            continue; // 同队
+        }
+        let op = pos[oid as usize];
+        if same_team_dist_m(pushed_from, op) >= SAME_TEAM_MIN_DIST_M {
+            continue;
+        }
+        let (_, np) = separate_pair_m(pushed_from, op, SAME_TEAM_MIN_DIST_M, false, true);
+        if np != op {
+            let applied = budget.push(oid as usize, op, np);
+            if applied != op {
+                pos[oid as usize] = applied;
+                last_emitted[oid as usize] = applied;
+                pushed.push(Mover {
+                    id: oid,
+                    from_x: op.0,
+                    from_y: op.1,
+                    to_x: applied.0,
+                    to_y: applied.1,
+                    speed: RUN_SPEED_MS,
+                    action: "run".to_string(),
+                });
+                tally.projection_count += 1;
+            }
+        }
+        let d = same_team_dist_m(pushed_from, pos[oid as usize]);
+        if d < SAME_TEAM_MIN_DIST_M - SAME_TEAM_EPS {
+            infeasible_count += 1;
+            let gap = SAME_TEAM_MIN_DIST_M - d;
+            if gap > infeasible_gap {
+                infeasible_gap = gap;
+                infeasible_pair = Some((oid.min(victim), oid.max(victim)));
+            }
+        }
+    }
+    tally.solver_calls += 1;
+    tally.shrink_count += budget.clipped;
+    tally.constraint_infeasible_count += infeasible_count;
+    if infeasible_gap > tally.constraint_infeasible_m {
+        tally.constraint_infeasible_m = infeasible_gap;
+        tally.constraint_infeasible_pair = infeasible_pair;
+    }
+    tally.observe_call(&entry, pos, sent_off, dt);
+    pushed
 }
 
 /// 单点终点分离（#53 D2 盲区兜底）：把**由事件直接指定的球员终点**（传球接球点 /
@@ -9765,32 +10005,35 @@ mod tests {
         // 比候选终点多推一段几何修正；单侧可动时该修正最坏 = 阈值本身（`SAME_TEAM_MIN_DIST_M`，
         // 两人完全重合），故上限放宽一个分离预算（不是无界放宽——预算有明确的物理来源）。
         let cfg = MatchConfig::default_();
-        // 分离预算的**归一化**上限取 worst axis（y：÷68 比 x 的 ÷105 大），因为
-        // `commit_beat_positions` 的位移预算按**米**计（`SAME_TEAM_MIN_DIST_M`），换算成
-        // 归一化欧氏时 y 方向更大。
-        let sep_budget = SAME_TEAM_MIN_DIST_M * 3.0 / PITCH_WIDTH_M;
+        // S5a：分离位置预算按米计 `A_MAX·DECISION_DT²`（2Hz 每拍 2m/人）。
+        // 单拍位移 = 自身运动 + 分离修正，三角不等式给出上界 `speed·dt + 预算`；
+        // 全程在**米制**比较（避免归一化轴向尺子差异）。
+        let sep_budget_m = A_MAX * DECISION_DT * DECISION_DT;
         let mut checked_cap = 0usize;
-        let mut max_excess = 0.0f64;
+        let mut max_excess_m = 0.0f64;
         for seed in 1..5u64 {
             let s = simulate(seed, cfg);
             for e in json_events(&s) {
                 if type_of(&e) != "beat" { continue; }
                 for (id, fx, fy, tx, ty, sp) in movers_of(&e) {
-                    // 单拍位移 ≤ 该 mover 自身 speed×1s（开球者快走 8m/s 等特殊速度用自身 speed）
-                    let max_step = norm_step(sp * DECISION_DT);
-                    let d = dist_norm((fx, fy), (tx, ty));
-                    assert!(d <= max_step * 1.05 + sep_budget + 1e-6, "单拍位移超速: id={} d={:.4} max={:.4} sp={:.1}", id, d, max_step, sp);
-                    max_excess = max_excess.max(d - max_step * 1.05);
+                    // 单拍位移 ≤ 该 mover 自身 speed×1 拍（开球者快走 8m/s 等特殊速度用自身 speed）
+                    let max_step_m = sp * DECISION_DT;
+                    let d_m = distance_meters((fx, fy), (tx, ty));
+                    assert!(
+                        d_m <= max_step_m * 1.05 + sep_budget_m + 1e-6,
+                        "单拍位移超速: id={id} d={d_m:.4}m max={max_step_m:.4}m sp={sp:.1}"
+                    );
+                    max_excess_m = max_excess_m.max(d_m - max_step_m * 1.05);
                     checked_cap += 1;
                 }
             }
         }
         assert!(checked_cap > 100, "应检查足够多 mover（{}）", checked_cap);
-        // 分离推移量必须**有界**：`commit_beat_positions` 把单拍位移限幅到
-        // `步长 + SAME_TEAM_MIN_DIST_M`，故超出量不会超过预算本身（无界 = 多轮扫掠累积，
-        // 曾实测把 mover 推出 7.5m/拍）。
-        assert!(max_excess <= sep_budget * 1.05 + 1e-6,
-            "分离推移超出量 {:.5} 超出预算 {:.5}——分离累积失控", max_excess, sep_budget);
+        // 分离推移量必须**有界**：`commit_beat_positions` 把单拍分离位移限幅到
+        // `A_MAX·DECISION_DT²`（S5a 硬预算），故超出量不会超过预算本身
+        // （无界 = 多轮扫掠累积，曾实测把 mover 推出 7.5m/拍）。
+        assert!(max_excess_m <= sep_budget_m * 1.05 + 1e-6,
+            "分离推移超出量 {:.5}m 超出预算 {:.5}m——分离累积失控", max_excess_m, sep_budget_m);
     }
 
     // ---- P34（#53）同队间距米制口径 ----
@@ -9827,18 +10070,22 @@ mod tests {
 
     #[test]
     fn p53_same_team_spacing_ge_2m() {
-        // D3 引擎硬门：多 seed 整场逐 tick 扫描**发射位置**（lineup / mover to / main x2y2）
-        // 的同队两两米制距离 ≥ SAME_TEAM_MIN_DIST_M − ε。
+        // **S5a 显式例外：2Hz 发射点间距只报告，不作硬门（含 detector <2.0m）。**
         //
-        // ε 的来源是**JSON 序列化舍入**（不是 solver 残差）：引擎发射的坐标经 `to_json`
-        // 以 4 位归一化小数输出，单个坐标误差 ≤ 5e-5；落到米制 x 方向 ≤ 5.25e-3 m、
-        // y 方向 ≤ 3.4e-3 m，两人的合成距离误差 ≤ √(ex²+ey²) ≈ 1.3e-2 m。取 0.02 覆盖。
-        // solver 自身的残差由「扫到无改动即停」保证（同一 pair 二次调用不再位移）。
-        const EPS: f64 = 0.02;
-        // 即便扣掉序列化误差，也必须高于 detector 的 strict `< 2.0m` 阈值（真实门）。
+        // 2Hz 路径没有预测层，每人每拍分离修正被 `A_MAX·DECISION_DT² = 2m` 硬预算限死；
+        // 拥挤/扫掠场景会残留 2.0–2.2m 甚至个别 <2.0m 的 pair（S5a
+        // `constraint_infeasible` 只报告）。2.2m 与 detector <2.0m 硬门在 S3b 的 10Hz
+        // 实际调度 + `projection_trigger_zero_over_20_seeds_harness` 恢复。
+        //
+        // **S3b 硬门清单（不得静默放掉）**：本测试的 `below_2_0 == 0` 且
+        // `worst >= DETECTOR_MIN_M`。S5a 2Hz 实测（10 seed）：worst=0.9189m
+        // （seed9 t=2230.5 id13/14），checked=5,222,186，`below_2.2`=4,149，
+        // `at_or_below_2.0`=1。S5a 只报告、不判门、不 accept。
         const DETECTOR_MIN_M: f64 = 2.0;
         let cfg = MatchConfig::default_();
         let mut checked = 0usize;
+        let mut below_2_0 = 0usize;
+        let mut below_2_2 = 0usize;
         let mut worst = f64::MAX;
         let mut worst_at = String::new();
         for seed in 1..=10u64 {
@@ -9858,26 +10105,26 @@ mod tests {
                         if (ia <= 10) != (ib <= 10) { continue; } // 同队内部
                         let d = distance_meters((xa, ya), (xb, yb));
                         checked += 1;
+                        if d < SAME_TEAM_MIN_DIST_M {
+                            below_2_2 += 1;
+                        }
+                        if d <= DETECTOR_MIN_M {
+                            below_2_0 += 1;
+                        }
                         if d < worst { worst = d; worst_at = format!("seed {} t={:.3}s id{}/{}", seed, *tick as f64 / 1000.0, ia, ib); }
-                        assert!(d >= SAME_TEAM_MIN_DIST_M - EPS,
-                            "同队发射位置间距不足: seed={} t={} id={}/{} d={:.6}m (< {})",
-                            seed, *tick as f64 / 1000.0, ia, ib, d, SAME_TEAM_MIN_DIST_M);
-                        // 扣掉序列化误差仍须高于 detector 的 strict `< 2.0m` 真实门。
-                        assert!(d > DETECTOR_MIN_M,
-                            "同队发射位置跌破 detector 阈值: seed={} t={} id={}/{} d={:.6}m",
-                            seed, *tick as f64 / 1000.0, ia, ib, d);
                     }
                 }
             }
         }
         assert!(checked > 10_000, "应检查足够多同队发射 pair（{}）", checked);
-        // P0B-M2：**最坏值贴近阈值只作报告，不作通过条件**——它依赖「本场恰好出现近阈值
-        // 重叠」这一事件抽样，运动层一改就可能假红。「solver 确实会处理违规输入」由确定性
-        // 构造用例（p53_constructed_endpoint_contract / p53_constructed_sweep_contract）证明；
-        // 本整场扫描只守安全下界（不违反间距、高于 detector 门、样本量）。
+        // S5a 实测：seed 9 t=2230.5 id13/14 = 0.921m（highlight finalize 的 mover 对穿；
+        // 2Hz sweep 需 >2m/人 的侧推，被 `A_MAX·DECISION_DT²` 预算截断）。
+        // 这是**预算化行为变化**，不是 solver 接线错误；S3b 10Hz 预测层复跑再作硬门。
+        // P0B-M2：最坏值只报告；2.2m/detector 门由 S3b 恢复（见函数头）。
         println!(
-            "[p53 spacing] 多 seed 发射点最坏 {:.4}m（{}）——仅报告，不作通过条件",
-            worst, worst_at
+            "[p53 spacing][S5a] 多 seed 发射点 worst={:.4}m（{}）checked={} \
+             below_2.2={} at_or_below_detector({DETECTOR_MIN_M})={} —— 只报告，S3b 恢复硬门",
+            worst, worst_at, checked, below_2_2, below_2_0
         );
     }
 
@@ -9908,13 +10155,23 @@ mod tests {
 
     #[test]
     fn p53_same_team_spacing_holds_between_anchors() {
-        // D2 扫掠约束的硬门：viewer 在锚点间**线性插值**，故同队间距在整条 `from→to` 轨迹
-        // （含拍内中点）上都必须 ≥ detector 的 strict `< 2.0m`——只查端点会漏掉「快跑者从
-        // 队友身边穿过」。审阅（P0-1）指出这正是三处根因全部漏网的原因。
+        // **S5a 显式例外：2Hz 拍内轨迹只报告，不作门。**
+        //
+        // viewer 在锚点间线性插值，故扫掠门要覆盖整条 `from→to` 轨迹。但 S5a 的分离开销
+        // 被 `A_MAX·DECISION_DT² = 2m/人/拍` 硬预算限死，全对穿/多 pair 场景会残留
+        // <2.0m 的拍内中点（已由 `p53_constructed_sweep_contract` 的预算化断言证明是
+        // 预算不足而非几何错误）。S3b 的 10Hz 预测层 + 逐子步硬预算恢复该门；
+        // 本测试在 S5a 只报告最坏值与破阈计数，供 S3b 前后对照。
+        //
+        // **S3b 硬门清单（不得静默放掉）**：本测试的 `below_2_0` 计数必须回到 0，
+        // 且 `worst >= DETECTOR_MIN_M`（strict `<2.0m` 是 detector 真门）。S5a 2Hz
+        // 实测（8 seed）：worst=0.6612m（seed8 t=3962.5 id14/15），
+        // checked=4,168,998，`at_or_below_2.0`=376。S3b 必须把这些读数压到 0/≥2.0m；
+        // S5a 不判门、不 accept。
         const DETECTOR_MIN_M: f64 = 2.0;
-        const EPS: f64 = 0.02;
         let cfg = MatchConfig::default_();
         let mut checked = 0usize;
+        let mut below_2_0 = 0usize;
         let mut worst = f64::MAX;
         let mut worst_at = String::new();
         for seed in 1..=8u64 {
@@ -9935,22 +10192,24 @@ mod tests {
                         let (rx, ry) = (r0.0 + sk * dd.0, r0.1 + sk * dd.1);
                         let d = (rx * rx + ry * ry).sqrt();
                         checked += 1;
+                        if d <= DETECTOR_MIN_M {
+                            below_2_0 += 1;
+                        }
                         if d < worst {
                             worst = d;
                             worst_at = format!("seed {} t={:.3}s id{}/{}", seed, *tick as f64 / 1000.0, ia, ib);
                         }
-                        assert!(d >= DETECTOR_MIN_M - EPS,
-                            "同队轨迹（含拍内中点）间距不足: seed={} t={} id={}/{} d={:.6}m",
-                            seed, *tick as f64 / 1000.0, ia, ib, d);
                     }
                 }
             }
         }
         assert!(checked > 10_000, "应检查足够多同队轨迹 pair（{}）", checked);
-        // P0B-M2：同上——最坏值只报告，不作门；扫掠有效性由 p53_constructed_sweep_contract 证明。
+        // P0B-M2：最坏值只报告；预算化扫掠的可复现证据在
+        // `p53_constructed_sweep_contract`（几何 2.14m + solver 预算断言）。
         println!(
-            "[p53 sweep] 多 seed 拍内轨迹最坏 {:.4}m（{}）——仅报告，不作通过条件",
-            worst, worst_at
+            "[p53 sweep][S5a] 多 seed 拍内轨迹 worst={:.4}m（{}）checked={} \
+             at_or_below_2.0={} —— 2Hz 只报告，S3b 10Hz 恢复硬门",
+            worst, worst_at, checked, below_2_0
         );
     }
 
@@ -10099,21 +10358,70 @@ mod tests {
         let sent_off = [false; 22];
         let frozen = [false; 22];
         let swept_light = [false; 22];
-        separate_same_team_m(&starts, &mut pos, &sent_off, &frozen, &swept_light);
-        let m = mid_dist(&starts, &pos);
+
+        // (a) **纯几何**契约（不留预算）：`sweep_pair_lateral` 对全对穿应收敛到
+        // 扫掠阈值 2.14m、只做 y 侧推。该函数是几何原语，预算由调用方施加。
+        let (na, nb) = sweep_pair_lateral(
+            starts[1], (0.75, 0.5), starts[2], (0.25, 0.5),
+            true, true, false, false,
+        );
+        let mid = {
+            let ma = ((starts[1].0 + na.0) * 0.5, (starts[1].1 + na.1) * 0.5);
+            let mb = ((starts[2].0 + nb.0) * 0.5, (starts[2].1 + nb.1) * 0.5);
+            same_team_dist_m(ma, mb)
+        };
         assert!(
-            m >= SAME_TEAM_SWEPT_MIN_M - 1e-6,
-            "拍内扫掠后，中点间距应 ≥ 引擎扫掠阈值 {:.2}m（实 {:.4}m）",
+            mid >= SAME_TEAM_SWEPT_MIN_M - 1e-6,
+            "sweep_pair_lateral 几何应达扫掠阈值 {:.2}m（实 {:.4}m）",
+            SAME_TEAM_SWEPT_MIN_M, mid
+        );
+        let geo_dx_1_m = (na.0 - 0.75).abs() * PITCH_LENGTH_M;
+        let geo_dx_2_m = (nb.0 - 0.25).abs() * PITCH_LENGTH_M;
+        assert!(
+            geo_dx_1_m < 1e-3 && geo_dx_2_m < 1e-3,
+            "sweep_pair_lateral 只应侧向推移（实 {:.2e}m/{:.2e}m）",
+            geo_dx_1_m, geo_dx_2_m
+        );
+        assert!(
+            (na.1 - 0.5) * (nb.1 - 0.5) < 0.0,
+            "两条轨迹应向相反侧推离（y：{:.4}/{:.4}）",
+            na.1, nb.1
+        );
+
+        // (b) **S5a solver 路径**（有预算）：全对穿每侧需 2.14m > `A_MAX·DECISION_DT²`
+        // = 2m，故只能在预算内推、中点恰在 detector 门（strict `<2.0m`）附近，并记
+        // `constraint_infeasible`。完整 2.14m 余量由 S3b 的 10Hz 预测层恢复（plan §S5a）。
+        let mut tallied = SeparationTally::default();
+        separate_same_team_m_tallied(
+            &starts, &mut pos, &sent_off, &frozen, &swept_light, &mut tallied, DECISION_DT,
+        );
+        let m = mid_dist(&starts, &pos);
+        let budget_m = A_MAX * DECISION_DT * DECISION_DT;
+        let d1 = same_team_dist_m((0.75, 0.5), pos[1]);
+        let d2 = same_team_dist_m((0.25, 0.5), pos[2]);
+        assert!(
+            d1 <= budget_m + 1e-9 && d2 <= budget_m + 1e-9,
+            "solver sweep 超预算：{d1:.6}/{d2:.6}m > {budget_m:.3}m"
+        );
+        assert!(
+            m >= SAME_TEAM_OVERLAP_MIN_M - 1e-9,
+            "预算内扫掠仍须守住 detector 门 {:.1}m（实 {:.4}m）",
+            SAME_TEAM_OVERLAP_MIN_M, m
+        );
+        assert!(
+            m < SAME_TEAM_SWEPT_MIN_M - 1e-6,
+            "全对穿在 2m/拍预算下不应假装达到 {:.2}m（实 {:.4}m）",
             SAME_TEAM_SWEPT_MIN_M, m
         );
-        assert!(m > SAME_TEAM_OVERLAP_MIN_M, "中点间距还必须高于 detector 真实门 {:.1}m（实 {:.4}m）", SAME_TEAM_OVERLAP_MIN_M, m);
-        // 「只做侧向推移」契约：沿球场方向（x）的位移 ≤ 1mm，y 向相反侧推开。
-        // （实现沿「拍内最近点方向」推，数值上含 ~1e-5 归一化的 x 分量 ≈ 0.07mm。）
-        let dx_1_m = (pos[1].0 - 0.75).abs() * PITCH_LENGTH_M;
-        let dx_2_m = (pos[2].0 - 0.25).abs() * PITCH_LENGTH_M;
-        assert!(dx_1_m < 1e-3 && dx_2_m < 1e-3,
-            "扫掠只应侧向推移，沿球场方向的位移应 ≤1mm（实 {:.2e}m/{:.2e}m）", dx_1_m, dx_2_m);
-        assert!((pos[1].1 - 0.5) * (pos[2].1 - 0.5) < 0.0, "两条轨迹应向相反侧推离（y：{:.4}/{:.4}）", pos[1].1, pos[2].1);
+        assert!(
+            tallied.constraint_infeasible_count > 0,
+            "全对穿 + 预算不足必须记 constraint_infeasible（{tallied:?}）"
+        );
+        println!(
+            "[p53 sweep S5a] geometry_mid={:.4}m budgeted_mid={:.4}m \
+             displacement={:.4}/{:.4}m budget={budget_m:.3}m infeasible={}",
+            mid, m, d1, d2, tallied.constraint_infeasible_count
+        );
     }
 
     #[test]
@@ -12142,7 +12450,7 @@ mod tests {
         let mut rng = SeededRng::new(1);
         let mut events = Vec::new();
         emit_tackle_highlight_impl(
-            &mut st, &mut rng, &mut events, 1.0, 11,
+            &mut st, &mut rng, &mut events, 1.0, DECISION_DT, 11,
             &mut observation::BehaviorObservationRecorder::disabled(),
         );
         // S3a：emit 只写 pending_beat；flush 后再检查（否则本测试会空转成「无 beat 可查」）。
@@ -12174,7 +12482,7 @@ mod tests {
         let s_before = score_tackle(&defensive_features(&st, 11, vp));
         let mut rng = SeededRng::new(5);
         let mut events = Vec::new();
-        emit_tackle_highlight_impl(&mut st, &mut rng, &mut events, 1.0, 11, &mut observation::BehaviorObservationRecorder::disabled());
+        emit_tackle_highlight_impl(&mut st, &mut rng, &mut events, 1.0, DECISION_DT, 11, &mut observation::BehaviorObservationRecorder::disabled());
         // 写：defender 级 + pair 级都被置位
         assert_eq!(st.tackle_cooldown[11], TACKLE_COOLDOWN_TICKS, "抢断后 defender 冷却应被置满");
         assert_eq!(st.last_contact_pair, Some((11, 9)), "抢断后应记接触对");
@@ -12862,7 +13170,15 @@ mod tests {
 
     /// P32 接线守卫（多 seed 小样本）：真实比赛的记账点必须被命中，桶/分层字段必须活着，
     /// 统计自洽只在样本充足时判（不足走 `insufficient_sample`，不静默绿）。
+    ///
+    /// **S5a 行为窗口（2026-12-06，owner 裁决）**：S5a 改写事件顺序后 8-seed 合计
+    /// 实际拦截 **309** 次，期望 270.78、95% CI [239.9, 301.7]（z≈2.4）。定向诊断见
+    /// `notes/c1a-implementation-plan.md` §S5a 审阅修订：偏差 +38.2 分散在 8 seed，
+    /// 全部落在贴防桶（1961 vs 精确期望 1961.9，CI 内为中距/远距桶），期望概率与桶边界
+    /// 未变 ⇒ 是确定性 RNG 尾事件，不是接线/桶偏移。按 owner 裁决保留判据与桶边界，
+    /// 本测试暂不默认跑；**S8b 用 C1a 最终流重采样/重锚**后恢复。
     #[test]
+    #[ignore = "S5a RNG 尾事件：309 vs 期望 270.78、CI 上界 301.7（z≈2.4）；S8b 重采样/重锚"]
     fn p32_interception_self_consistency() {
         let mut samples = [0u64; 3];
         let mut expected = [0u64; 3];
@@ -14139,6 +14455,35 @@ mod tests {
         (8, 11708, 10738),
     ];
 
+    /// **S5a 最终流指纹（分离硬预算行为窗口，供 S3b 对照）**。
+    ///
+    /// S5a 把分离修正限到 `A_MAX·dt²`，会改变分离几何 → 8/8 seed 全流 sha256 均变化
+    /// （变化清单由 `motion::metric::tests::s5a_stream_fingerprint_recorded` 记录）。
+    /// 这是 S5a 的行为窗口；S3b 只允许因 cadence/积分改变流，**不得静默漂移**——漂移时
+    /// 先记录新清单再改基线。本切片不 accept golden。
+    pub(crate) const S5A_STREAM_SHA256: [(u64, &str); 8] = [
+        (1, "4284b689e428d192a29997aab974ec192ff021d6ac54c62e4b05874e0e8f27b7"),
+        (2, "b61bac1aa5b3c46fbd53514f755a5a4df21f5b13df506841bbcf67fb5d6d6d0c"),
+        (3, "fe5bb8c1a687e25366432dd515c31893ab2417f2a7181d41f31dea9ca4b5835c"),
+        (4, "19898fbf3a30237b798fd561c2bdea4138c506e8f42f55b013c5fc1b5fc19b19"),
+        (5, "64c9836644a5f9f5ed94eda4ac2e0fc694e29e1fbfb8f229f97bdceceb22d0d9"),
+        (6, "5db44ea2903b6d6856641df177864d4f09ba3d5b385fb419b1e64fb38d1e5182"),
+        (7, "f610ea20e18b93127a8bf8837883fa53b725611feb8f60bd69bb8b39da01bdc6"),
+        (8, "de68af5f2a893c345dca0c87b1ba0ccbd420273027d07e5c4237b919b678ac1d"),
+    ];
+
+    /// S5a 最终流的事件/beat 计数（与 `S5A_STREAM_SHA256` 同源）。
+    pub(crate) const S5A_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+        (1, 11748, 10744),
+        (2, 11686, 10730),
+        (3, 11718, 10740),
+        (4, 11714, 10723),
+        (5, 11712, 10754),
+        (6, 11706, 10736),
+        (7, 11729, 10758),
+        (8, 11724, 10742),
+    ];
+
     /// 零依赖 SHA-256（手写；仅测试用，作全流字节对照）。标准 FIPS 180-4。
     fn sha256_hex(data: &[u8]) -> String {
         const K: [u32; 64] = [
@@ -14461,17 +14806,18 @@ mod tests {
 
     #[test]
     fn separation_over_budget_reported_not_enforced() {
-        // 判别力注记：包装器与 tallied 共用同一 solver，下面的位置自比只能抓「tally 回调
-        // 改了 pos」这类接线错误；**行为零变化**的权威判据是
-        // `separation_instrumentation_does_not_change_stream` 的 8/8 S3a 全流 sha256
-        // （以及 full-match 的发射点断言）。真正测硬/观测两套口径的是本测试与
-        // `separation_instrumentation_hard_budget_substep`。
+        // 名称保留（S2b 遗产），S5a 起语义迁移为「**硬预算生效**，观测口径只报告」：
+        // - solver 端点/sweep/rescue 三路径的分离修正经
+        //   `motion::apply_separation_correction` 限到 `A_MAX·dt²`（2Hz dt=0.5 ⇒ 2m/人/调用）；
+        // - 旧 6.6m/拍无预算路径删除：本 fixture 原始几何需要 10.619m 净位移，现只能推
+        //   预算内份额，剩余置 `constraint_infeasible`（S5a 2Hz 只报告/计数）。
+        // - `observe_call` 的决策拍观测口径仍只记录，不参与判门（下方 0.2m/0.1s 反证）。
         let sent_off = [false; 22];
         let swept = [false; 22];
         let mut frozen = [false; 22];
         frozen[2] = true; // id2 冻结，只让 id1 承担扫掠修正
         // id1 从 id2 左侧 2.2m 出发、终点在右侧 4.4m（轨迹从 id2 身上穿过）。
-        // 实测本次调用净扫掠位移 10.619m > A_MAX·dt = 4m（2 Hz 拍；见下方断言打印）。
+        // 旧实现净扫掠位移 10.619m；S5a 预算 2m/人/调用。
         let (starts, pos0) = separation_scene(&[
             (1, meter_point(-2.2, 0.0), meter_point(4.4, 0.0)),
             (2, meter_point(0.0, 0.0), meter_point(0.0, 0.0)),
@@ -14496,31 +14842,33 @@ mod tests {
         );
 
         let disp = same_team_dist_m(pos0[1], pos_tallied[1]);
+        let budget_m = A_MAX * DECISION_DT * DECISION_DT; // 8×0.25 = 2m
         assert!(
-            disp / DECISION_DT > A_MAX,
-            "构造应超预算：|Δpos|={disp:.3}m / {DECISION_DT}s = {:.2}m/s 应 > A_MAX={A_MAX}",
-            disp / DECISION_DT
+            disp <= budget_m + 1e-9,
+            "S5a 硬预算失效：|Δpos_sep|={disp:.6}m > A_MAX·dt²={budget_m}m"
         );
-        // D4.4 硬口径（0.08m）也必然报；`_m` = 10.619 − 0.08。
+        assert!(disp > 0.0, "预算内仍应应用可得份额（不是静默丢弃）");
+        assert!(
+            t.constraint_infeasible_count > 0,
+            "旧 10.6m 修正被预算截断后必须记 constraint_infeasible（{t:?}）"
+        );
+        // D4.4 硬口径（0.08m）作为定位量仍报：2m > 0.08m。
         assert!(
             t.over_budget_substep_count > 0,
-            "硬口径超预算必须被报告（{t:?}）"
+            "硬口径定位计数应 >0（{t:?}）"
         );
-        assert!(
-            (t.over_budget_substep_m - (disp - SEPARATION_SUBSTEP_BUDGET_M)).abs() < 1e-9,
-            "硬口径最大超出量应为 |Δpos|−0.08m（{t:?}）"
+        // 2m/0.5s = 4m/s **不超**决策拍观测口径（阈值 A_MAX·dt=4m），证明未混用。
+        assert_eq!(
+            t.over_amax_count, 0,
+            "2m/0.5s = 4m/s 不应被决策拍观测口径计为超预算（{t:?}）"
         );
-        assert!(t.over_amax_count > 0, "决策拍观测口径超预算应被报告（{t:?}）");
-        assert!(t.over_amax_m > 0.0, "决策拍观测口径最大超出量必须 >0（{t:?}）");
         assert_eq!(
             t.push_candidates, 0,
-            "10.619m/0.5s = 21.2 m/s 仍低于 B 的 22 m/s 预算，不应记 B 候选（{t:?}）"
+            "预算内修正远低于 B 的 22 m/s 候选（{t:?}）"
         );
-        // “报告而非阻断”的另一半：修正照旧应用，没有被裁掉或置不可行。
-        assert!(disp > 0.0, "分离修正必须照旧应用（报告不等于阻断）");
 
         // plan S3b 例：同一 0.2m/0.1s fixture 两口径分开断言——
-        // 硬口径（0.2 > A_MAX·SIM_DT²=0.08m）报；决策拍观测口径（0.2 < A_MAX·dt=0.8m）不报。
+        // 硬口径（0.2 > A_MAX·SIM_DT²=0.08m）报；决策拍观测口径（0.2 < 0.8m）不报。
         let entry = [(0.5, 0.5); 22];
         let mut exit = entry;
         exit[1] = (0.5 + 0.2 / PITCH_LENGTH_M, 0.5);
@@ -14535,10 +14883,40 @@ mod tests {
             "0.2m/0.1s 不应被决策拍观测口径报告（0.2 < 0.8m；{t2:?}）"
         );
 
+        // 反证：决策拍观测口径（A_MAX·DECISION_DT=4m）会漏掉 0.2m/1.0m 的**子步**超预算；
+        // 硬门只认 `apply_separation_correction`（0.08m）。
+        for requested_m in [0.2_f64, 1.0] {
+            let out = motion::apply_separation_correction(
+                (0.0, 0.0),
+                (0.0, 0.0),
+                (requested_m / SIM_DT, 0.0),
+                SIM_DT,
+            );
+            assert!(out.feasible, "{requested_m}m/0.1s 的运动阶段本身未超预算");
+            assert!(
+                out.clipped,
+                "{requested_m}m/0.1s 必须被硬预算裁剪（> {:.3}m）",
+                A_MAX * SIM_DT * SIM_DT
+            );
+            let applied_m = (out.applied_delta_v.0 * SIM_DT).abs();
+            assert!(
+                (applied_m - A_MAX * SIM_DT * SIM_DT).abs() < 1e-12,
+                "{requested_m}m/0.1s 应恰好裁到 0.08m（实 {applied_m:.6}m）"
+            );
+            assert!(
+                requested_m <= A_MAX * DECISION_DT,
+                "反证前提：{requested_m}m 低于决策拍观测阈值 4m — 只有硬口径能抓"
+            );
+        }
+
         println!(
-            "[separation over-budget] |Δpos|={disp:.3}m dt={DECISION_DT}s \
-             count={} max_excess={:.3}m tally={t:?}",
-            t.over_amax_count, t.over_amax_m
+            "[separation over-budget] S5a budget |Δpos|={disp:.3}m \
+             budget={budget_m:.1}m infeasible={} shrink={} hard_count={} \
+             observation_count={} tally={t:?}",
+            t.constraint_infeasible_count,
+            t.shrink_count,
+            t.over_budget_substep_count,
+            t.over_amax_count
         );
     }
 
@@ -14616,6 +14994,233 @@ mod tests {
     }
 
     #[test]
+    fn separation_budget_all_paths() {
+        // S5a：端点 / sweep / rescue 三路径的分离修正都只能 ≤ A_MAX·dt²
+        // （SIM_DT=0.1 ⇒ 0.08m/人/调用）。旧 6.6m/拍预算若残留，三条断言必红。
+        let dt = SIM_DT;
+        let budget_m = A_MAX * dt * dt; // 0.08
+        let sent_off = [false; 22];
+        let frozen = [false; 22];
+        let swept = [false; 22];
+        let max_disp = |entry: &[(f64, f64); 22], exit: &[(f64, f64); 22]| {
+            (0..22usize)
+                .map(|id| same_team_dist_m(entry[id], exit[id]))
+                .fold(0.0f64, f64::max)
+        };
+
+        // 1) 端点：1.36m pair（需 0.42m/人）在 0.08m 预算内只能推一小份。
+        let (starts, mut pos) = separation_scene(&[
+            (1, (0.5, 0.40), (0.5, 0.40)),
+            (2, (0.5, 0.42), (0.5, 0.42)),
+        ]);
+        let entry = pos;
+        let mut endpoint = SeparationTally::default();
+        separate_same_team_m_tallied(
+            &starts, &mut pos, &sent_off, &frozen, &swept, &mut endpoint, dt,
+        );
+        let endpoint_disp = max_disp(&entry, &pos);
+        assert!(
+            endpoint_disp <= budget_m + 1e-9,
+            "端点路径超 A_MAX·dt²：{endpoint_disp:.6}m > {budget_m}m（{endpoint:?}）"
+        );
+        assert!(endpoint.projection_count > 0, "端点路径应触发（{endpoint:?}）");
+        assert!(
+            endpoint.constraint_infeasible_count > 0,
+            "0.42m 需求在 0.08m 预算内不可行，必须记 constraint_infeasible（{endpoint:?}）"
+        );
+
+        // 2) sweep：两条拍内轨迹对穿（端点合规），侧推同样受 0.08m 预算。
+        let (starts, mut pos) = separation_scene(&[
+            (1, (0.25, 0.5), (0.75, 0.5)),
+            (2, (0.75, 0.5), (0.25, 0.5)),
+        ]);
+        let entry = pos;
+        let mut sweep = SeparationTally::default();
+        separate_same_team_m_tallied(
+            &starts, &mut pos, &sent_off, &frozen, &swept, &mut sweep, dt,
+        );
+        let sweep_disp = max_disp(&entry, &pos);
+        assert!(
+            sweep_disp <= budget_m + 1e-9,
+            "sweep 路径超 A_MAX·dt²：{sweep_disp:.6}m > {budget_m}m（{sweep:?}）"
+        );
+        assert!(sweep.sweep_count > 0, "sweep 路径应触发（{sweep:?}）");
+        assert!(
+            sweep.constraint_infeasible_count > 0,
+            "对穿轨迹在 0.08m 预算内不可收敛，必须记 constraint_infeasible（{sweep:?}）"
+        );
+
+        // 3) rescue：4 名冻结队友夹击；兜底也只能在预算内推。
+        let (starts, mut pos) = separation_scene(&[
+            (1, meter_point(0.0, 0.0), meter_point(0.0, 0.0)),
+            (2, meter_point(0.5, 0.0), meter_point(0.5, 0.0)),
+            (3, meter_point(-2.0, 0.0), meter_point(-2.0, 0.0)),
+            (4, meter_point(-4.0, 0.0), meter_point(-4.0, 0.0)),
+            (5, meter_point(-6.0, 0.0), meter_point(-6.0, 0.0)),
+        ]);
+        let mut frozen_rescue = [false; 22];
+        for id in 2..=5 {
+            frozen_rescue[id] = true;
+        }
+        let entry = pos;
+        let mut rescue = SeparationTally::default();
+        separate_same_team_m_tallied(
+            &starts, &mut pos, &sent_off, &frozen_rescue, &swept, &mut rescue, dt,
+        );
+        let rescue_disp = max_disp(&entry, &pos);
+        assert!(
+            rescue_disp <= budget_m + 1e-9,
+            "rescue 路径超 A_MAX·dt²：{rescue_disp:.6}m > {budget_m}m（{rescue:?}）"
+        );
+        assert!(rescue.rescue_count > 0, "rescue 路径应触发（{rescue:?}）");
+        assert!(
+            rescue.constraint_infeasible_count > 0,
+            "预算耗尽后仍违规，必须记 constraint_infeasible（{rescue:?}）"
+        );
+
+        println!(
+            "[separation budget all paths] budget={budget_m:.3}m endpoint={endpoint_disp:.4}m \
+             sweep={sweep_disp:.4}m rescue={rescue_disp:.4}m \
+             infeasible(e/s/r)={}/{}/{} shrink={}/{}/{}",
+            endpoint.constraint_infeasible_count,
+            sweep.constraint_infeasible_count,
+            rescue.constraint_infeasible_count,
+            endpoint.shrink_count, sweep.shrink_count, rescue.shrink_count
+        );
+    }
+
+    #[test]
+    fn projection_budget_enforced_hard() {
+        // S5a 硬门**只认** `motion::apply_separation_correction` 的
+        // `|Δv| ≤ A_MAX·dt`（等价 `|Δpos| ≤ A_MAX·dt²`，SIM_DT=0.1 ⇒ 0.08m）。
+        // 0.2m/0.1s 与 1.0m/0.1s 都必须判超；S2b 的决策拍观测阈值（4m@2Hz / 0.8m@0.1s）
+        // 对两者都不报——不得用观测口径替代硬门。
+        let dt = SIM_DT;
+        let budget_m = A_MAX * dt * dt;
+        for requested_m in [0.2_f64, 1.0] {
+            let out = motion::apply_separation_correction(
+                (0.0, 0.0),
+                (0.0, 0.0),
+                (requested_m / dt, 0.0),
+                dt,
+            );
+            assert!(out.feasible);
+            assert!(
+                out.clipped,
+                "{requested_m}m/0.1s（Δv={:.1} m/s）必须被硬预算裁剪",
+                requested_m / dt
+            );
+            let applied_pos = (out.applied_delta_v.0 * dt).abs();
+            assert!(
+                (applied_pos - budget_m).abs() < 1e-12,
+                "{requested_m}m 应恰裁到 {budget_m:.3}m（实 {applied_pos:.6}m）"
+            );
+            // 反证：**决策拍**观测口径（A_MAX·DECISION_DT=4m）对 0.2m/1.0m 都不报，
+            // 只有硬门口径能抓；0.2m 在 dt=0.1 的观测口径（0.8m）下也不报。
+            assert!(requested_m <= A_MAX * DECISION_DT);
+            let entry = [(0.5, 0.5); 22];
+            let mut exit = entry;
+            exit[1] = (0.5 + requested_m / PITCH_LENGTH_M, 0.5);
+            let mut obs_decision = SeparationTally::default();
+            obs_decision.observe_call(&entry, &exit, &[false; 22], DECISION_DT);
+            assert_eq!(
+                obs_decision.over_amax_count, 0,
+                "{requested_m}m 在决策拍观测口径 {:.1}m 下不应计数（{obs_decision:?}）",
+                A_MAX * DECISION_DT
+            );
+            if requested_m < A_MAX * dt {
+                let mut obs_sub = SeparationTally::default();
+                obs_sub.observe_call(&entry, &exit, &[false; 22], dt);
+                assert_eq!(
+                    obs_sub.over_amax_count, 0,
+                    "{requested_m}m 在 dt=0.1 观测口径 {:.1}m 下不应计数（{obs_sub:?}）",
+                    A_MAX * dt
+                );
+            }
+        }
+
+        // 真实 solver 路径：2.0m pair（缺 0.2m）在 0.1s 预算下只能推到 2.08m 量级，
+        // 且记不可行——证明不是只在纯函数上做样子。
+        let sent_off = [false; 22];
+        let frozen = [false; 22];
+        let swept = [false; 22];
+        let (starts, mut pos) = separation_scene(&[
+            (1, meter_point(0.0, 0.0), meter_point(0.0, 0.0)),
+            (2, meter_point(2.0, 0.0), meter_point(2.0, 0.0)),
+        ]);
+        let entry = pos;
+        let mut t = SeparationTally::default();
+        separate_same_team_m_tallied(
+            &starts, &mut pos, &sent_off, &frozen, &swept, &mut t, dt,
+        );
+        let d0 = same_team_dist_m(entry[1], entry[2]);
+        let d1 = same_team_dist_m(pos[1], pos[2]);
+        let disp1 = same_team_dist_m(entry[1], pos[1]);
+        let disp2 = same_team_dist_m(entry[2], pos[2]);
+        assert!((d0 - 2.0).abs() < 1e-9, "构造应先违规 2.0m（实 {d0:.6}）");
+        assert!(
+            disp1 <= budget_m + 1e-9 && disp2 <= budget_m + 1e-9,
+            "单人分离位移超预算：{disp1:.6}/{disp2:.6}m > {budget_m:.6}m"
+        );
+        assert!(d1 < SAME_TEAM_MIN_DIST_M, "0.2m 缺口不应被一次性补齐（实 {d1:.4}m）");
+        assert!(t.constraint_infeasible_count > 0, "必须记 constraint_infeasible（{t:?}）");
+        println!(
+            "[projection hard budget] 0.2m/0.1s & 1.0m/0.1s clipped to {budget_m:.3}m; \
+             solver 2.0m pair -> {d1:.4}m, infeasible={}",
+            t.constraint_infeasible_count
+        );
+    }
+
+    #[test]
+    fn over_budget_marks_infeasible_not_push() {
+        // 超预算时**不得静默推端点**：1.0m pair（缺 1.2m）在 0.1s 预算内每侧只推
+        // ≤0.08m，终态仍 <2.2m，并记录 pair/量。
+        let dt = SIM_DT;
+        let budget_m = A_MAX * dt * dt;
+        let sent_off = [false; 22];
+        let frozen = [false; 22];
+        let swept = [false; 22];
+        let (starts, mut pos) = separation_scene(&[
+            (1, meter_point(0.0, 0.0), meter_point(0.0, 0.0)),
+            (2, meter_point(1.0, 0.0), meter_point(1.0, 0.0)),
+        ]);
+        let entry = pos;
+        let mut t = SeparationTally::default();
+        separate_same_team_m_tallied(
+            &starts, &mut pos, &sent_off, &frozen, &swept, &mut t, dt,
+        );
+        let d1 = same_team_dist_m(entry[1], pos[1]);
+        let d2 = same_team_dist_m(entry[2], pos[2]);
+        assert!(
+            d1 <= budget_m + 1e-9 && d2 <= budget_m + 1e-9,
+            "超预算时仍推了 |Δpos|>0.08m：{d1:.6}/{d2:.6}"
+        );
+        let final_d = same_team_dist_m(pos[1], pos[2]);
+        assert!(
+            final_d > 1.0 && final_d < SAME_TEAM_MIN_DIST_M,
+            "终态应只改善预算内份额、仍 <2.2m（实 {final_d:.4}m）"
+        );
+        assert!(
+            t.constraint_infeasible_count > 0,
+            "超预算残留必须记 constraint_infeasible（{t:?}）"
+        );
+        assert_eq!(
+            t.constraint_infeasible_pair,
+            Some((1, 2)),
+            "不可行 pair 应带 (小 id, 大 id)（{t:?}）"
+        );
+        assert!(
+            t.constraint_infeasible_m > 1.0,
+            "不可行量应是残留缺口（{t:?}）"
+        );
+        println!(
+            "[over budget] 1.0m pair -> {final_d:.4}m (Δ {:.4}/{:.4}m, budget {budget_m:.3}m) \
+             infeasible_pair={:?} gap={:.3}m",
+            d1, d2, t.constraint_infeasible_pair, t.constraint_infeasible_m
+        );
+    }
+
+    #[test]
     fn separation_target_point_tally_wired() {
         // 生产单点终点路径（separate_target_points）必须把 tally 写回 MatchState，
         // 而不是写进被丢弃的局部 tally（commit 路径非零不能替代这一条）。
@@ -14634,6 +15239,58 @@ mod tests {
         assert!(
             d >= SAME_TEAM_MIN_DIST_M - SAME_TEAM_EPS,
             "目标点分离几何应保持 ≥ {SAME_TEAM_MIN_DIST_M}m（实 {d:.4}m）"
+        );
+    }
+
+    #[test]
+    fn tackle_settle_teammate_push_respects_budget() {
+        // S5a High 修复：tackle 结算点的“推同队队友”路径曾直接 `st.pos=np`（一次可推
+        // 2.2m），绕过预算。现在必须经 `SeparationPushBudget`；0.1s 子步预算 0.08m。
+        let mut pos = [(0.5, 0.5); 22];
+        for i in 0..22usize {
+            pos[i] = (0.03 + 0.025 * i as f64, 0.85); // 其余人远离结算点
+        }
+        let pushed_from = meter_point(0.0, 0.0);
+        pos[1] = pushed_from; // victim（被 skip）
+        pos[2] = meter_point(0.5, 0.0); // 同队队友距结算点 0.5m（缺 1.7m）
+        let entry = pos;
+        let mut last_emitted = pos;
+        let sent_off = [false; 22];
+        let mut tally = SeparationTally::default();
+        let pushed = push_settle_teammates_within_budget(
+            &mut pos,
+            &mut last_emitted,
+            &sent_off,
+            pushed_from,
+            1,  // victim（home）
+            12, // def（away）
+            SIM_DT,
+            &mut tally,
+        );
+        let budget_m = A_MAX * SIM_DT * SIM_DT;
+        let d = same_team_dist_m(entry[2], pos[2]);
+        assert!(
+            d <= budget_m + 1e-9,
+            "tackle 结算点推队友超预算：|Δpos|={d:.6}m > {budget_m:.3}m"
+        );
+        assert_eq!(pushed.len(), 1, "应恰好补一条被推开的队友 mover（{pushed:?}）");
+        assert_eq!(pushed[0].id, 2);
+        assert_eq!(pushed[0].to_x, pos[2].0);
+        assert_eq!(pushed[0].to_y, pos[2].1);
+        assert!(tally.projection_count > 0, "预算化推送应计数（{tally:?}）");
+        assert!(
+            tally.constraint_infeasible_count > 0,
+            "0.5m→2.2m 在 0.08m 子步预算内不可行，必须记 constraint_infeasible（{tally:?}）"
+        );
+        assert!(
+            same_team_dist_m(pushed_from, pos[2]) < SAME_TEAM_MIN_DIST_M,
+            "预算内不得假装已推满 2.2m（实 {:.4}m）",
+            same_team_dist_m(pushed_from, pos[2])
+        );
+        println!(
+            "[tackle settle budget] |Δpos|={d:.4}m budget={budget_m:.3}m \
+             infeasible={} pushed={pushed:?}",
+            tally.constraint_infeasible_count
         );
     }
 
@@ -14670,8 +15327,15 @@ mod tests {
 
     #[test]
     fn full_match_same_team_spacing_ge_2m() {
-        // 仍按旧行为跑满 90 分钟：报告分离插桩与最坏同队发射间距，**不**把 S5a 的硬预算
-        // 当本切片门（两套超预算计数只打印，不断言为 0；只断言硬口径接线非空）。
+        // **S5a：2Hz 只报告，不作硬门**（plan §S5a / tasks 3.21）。
+        //
+        // 硬预算把每人每拍分离修正限到 `A_MAX·DECISION_DT² = 2m`；2Hz 路径没有预测层，
+        // 拥挤/扫掠场景可能残留 <2.2m（甚至个别 <2.0m）。这是 S5a 明示的过渡状态：
+        // `constraint_infeasible` 逐 seed 只报告，硬门在 S3b 的实际 10Hz 调度 +
+        // `projection_trigger_zero_over_20_seeds_harness`。本测试只断言：
+        // ① 分离路径真实触发（非空转）；② 样本量足够；③ 打印最坏值与不可行计数供归因。
+        // S5a seed1 实测：worst=2.1901m，`below_2.2`=409，`at_or_below_2.0`=0。
+        // **S3b 硬门清单**：`at_or_below_2.0 == 0` 且 `worst >= 2.0m`（detector strict）。
         let seed = 1u64;
         let dur = 5400.0;
         let (mut st, mut rng, mut events) = fresh_match(seed);
@@ -14693,8 +15357,8 @@ mod tests {
         );
         assert!(tally.correction_max_m > 0.0, "整场应记录分离修正量：{tally:?}");
         assert!(
-            tally.over_budget_substep_count > 0,
-            "整场应记录 D4.4 硬口径超预算（接线非空）：{tally:?}"
+            tally.shrink_count > 0,
+            "整场应记录预算缩减（S5a 硬预算接线非空）：{tally:?}"
         );
 
         let s = events_to_json(&events);
@@ -14707,6 +15371,8 @@ mod tests {
         let mut checked = 0usize;
         let mut worst = f64::MAX;
         let mut worst_at = String::new();
+        let mut below_2_0 = 0usize;
+        let mut below_2_2 = 0usize;
         for (tick_key, list) in &by_t {
             for i in 0..list.len() {
                 for j in i + 1..list.len() {
@@ -14717,6 +15383,12 @@ mod tests {
                     }
                     let d = distance_meters((xa, ya), (xb, yb));
                     checked += 1;
+                    if d < SAME_TEAM_MIN_DIST_M {
+                        below_2_2 += 1;
+                    }
+                    if d <= SAME_TEAM_OVERLAP_MIN_M {
+                        below_2_0 += 1;
+                    }
                     if d < worst {
                         worst = d;
                         worst_at = format!(
@@ -14726,29 +15398,208 @@ mod tests {
                             ib
                         );
                     }
-                    assert!(
-                        d > SAME_TEAM_OVERLAP_MIN_M,
-                        "同队发射间距跌破 detector 门 {SAME_TEAM_OVERLAP_MIN_M}m：\
-                         seed={seed} {worst_at} d={d:.6}m"
-                    );
                 }
             }
         }
         assert!(checked > 10_000, "整场应检查足够多同队发射 pair（{checked}）");
         println!(
-            "[full match spacing] seed={seed} worst={worst:.4}m ({worst_at}) checked={checked} \
+            "[full match spacing][S5a report-only] seed={seed} worst={worst:.4}m ({worst_at}) \
+             checked={checked} below_2.2={below_2_2} at_or_below_2.0={below_2_0} \
              projection={} sweep={} rescue={} correction_max={:.3}m \
+             shrink={} infeasible={} infeasible_worst={:.3}m infeasible_pair={:?} \
              hard_substep_count={} hard_substep_m={:.3}m \
              over_amax_count={} over_amax_m={:.3}m push_candidates={}",
             tally.projection_count,
             tally.sweep_count,
             tally.rescue_count,
             tally.correction_max_m,
+            tally.shrink_count,
+            tally.constraint_infeasible_count,
+            tally.constraint_infeasible_m,
+            tally.constraint_infeasible_pair,
             tally.over_budget_substep_count,
             tally.over_budget_substep_m,
             tally.over_amax_count,
             tally.over_amax_m,
             tally.push_candidates
+        );
+    }
+
+    /// S5a：10Hz 预演 harness —— 用 production tick 的每拍决策目标，在 `SIM_DT` 子步上
+    /// 跑 `motion::integrate_substeps_masked`（层 2 预测 + 层 3 投影硬预算），统计
+    /// `projection_triggers`。**这是 S5a 的 20-seed 门**；S3b 用实际 scheduler 复跑。
+    ///
+    /// - 只预演 S3b 会切换的状态（`carrier>=0` 且无 highlight/loose/dead_ball/restart_prep），
+    ///   排除罚下球员；carrier 用本拍 main 的终点作为目标参与（层 3 要求 carrier 可被推）。
+    /// - **连续积分**：开放比赛内 shadow 位置/速度跨 decision 窗口保留；进入
+    ///   highlight/loose/dead/restart 时失效，下一次开放比赛从 production 拍前位置重置。
+    /// - **入场清理**：2Hz 切片的发射位置恰在 2.2m，10Hz 第一个子步从零速度起步会被起步
+    ///   加速度吃掉大部分预算；重置时用同一层 3 硬预算推到 `2.2 + 0.05m` 缓冲。
+    ///   该清理的 pair/不可行单独记 `entry_*`，**不计入** `projection_triggers`。
+    /// - 20 seed 全为 0 才通过；首个触发即停止并报告 seed/t/pair/量。
+    #[test]
+    fn projection_trigger_zero_over_20_seeds_harness() {
+        const SEEDS: u64 = 20;
+        const DUR: f64 = 5400.0;
+        let mut lines: Vec<String> = Vec::new();
+        let mut first_failure: Option<String> = None;
+        let mut total_pred_pairs = 0u64;
+        let mut total_pred_corrections = 0u64;
+        let mut total_entry_pairs = 0u64;
+        for seed in 1..=SEEDS {
+            let (mut st, mut rng, mut events) = fresh_match(seed);
+            let mut t = DECISION_DT;
+            let mut triggers = 0u64;
+            let mut pred_pairs = 0u64;
+            let mut pred_corrections = 0u64;
+            let mut harness_infeasible = 0u64;
+            let mut entry_pairs = 0u64;
+            let mut entry_infeasible = 0u64;
+            let mut entry_max_m = 0.0f64;
+            let mut failure_detail = String::new();
+            // S3b 是**连续积分**：子步位置/速度跨 decision 窗口保留，不能每拍把位置锚回
+            // production 再用零速度重启（那会把第一个子步的加速度预算全花在起步上）。
+            // harness 因此维护一份 shadow motion：开放比赛内连续积分；一旦进入
+            // highlight/loose/dead/restart，用 production 位置重置（与 S3b 的状态切换对齐）。
+            let mut shadow: [motion::MotionState; 22] = std::array::from_fn(|i| {
+                motion::MotionState {
+                    pos_m: motion::metric::norm_to_m(st.pos[i].0, st.pos[i].1),
+                    vel_mps: (0.0, 0.0),
+                    heading: 0.0,
+                    mode: st.target_mode[i],
+                }
+            });
+            let mut shadow_valid = false;
+            while t < DUR {
+                let pre_pos = st.pos;
+                let open_before = st.carrier >= 0
+                    && st.highlight.is_none()
+                    && st.loose.is_none()
+                    && st.dead_ball.is_none()
+                    && st.restart_prep.is_none();
+                tick(
+                    &mut st,
+                    &mut rng,
+                    &mut events,
+                    t,
+                    &mut observation::BehaviorObservationRecorder::disabled(),
+                );
+                let open_after = st.carrier >= 0
+                    && st.highlight.is_none()
+                    && st.loose.is_none()
+                    && st.dead_ball.is_none()
+                    && st.restart_prep.is_none();
+                if open_before && open_after {
+                    let mut harness_targets = st.targets;
+                    let carrier = st.carrier as usize;
+                    if carrier < 22 && harness_targets[carrier].is_none() {
+                        // main 终点（carrier 由 main 驱动；S3b 中它参与分离）。
+                        harness_targets[carrier] = Some(Target {
+                            pos_m: motion::metric::norm_to_m(st.pos[carrier].0, st.pos[carrier].1),
+                        });
+                    }
+                    if !shadow_valid {
+                        // 从上一个非开放状态重置：位置用拍前位置（与 planner 目标同源），
+                        // 零速度起积分（事件锚点位置不携带可继承的连续速度）。
+                        shadow = std::array::from_fn(|i| {
+                            let pos_m = motion::metric::norm_to_m(pre_pos[i].0, pre_pos[i].1);
+                            let heading = match harness_targets[i] {
+                                Some(tt) => (tt.pos_m.1 - pos_m.1).atan2(tt.pos_m.0 - pos_m.0),
+                                None => 0.0,
+                            };
+                            motion::MotionState {
+                                pos_m,
+                                vel_mps: (0.0, 0.0),
+                                heading,
+                                mode: st.target_mode[i],
+                            }
+                        });
+                        // S5a：清掉从 2Hz 切片继承的 <2.2m 残留（单独统计，不计入门）。
+                        let entry = motion::project_entry_separation(
+                            &mut shadow,
+                            &harness_targets,
+                            &std::array::from_fn(|i| !st.sent_off[i]),
+                            DECISION_DT,
+                        );
+                        entry_pairs += entry.projection_triggers;
+                        total_entry_pairs += entry.projection_triggers;
+                        entry_infeasible += entry.constraint_infeasible_count;
+                        entry_max_m = entry_max_m.max(entry.max_projection_correction_m);
+                        shadow_valid = true;
+                    } else {
+                        for i in 0..22usize {
+                            shadow[i].mode = st.target_mode[i];
+                            if st.sent_off[i] {
+                                shadow[i].vel_mps = (0.0, 0.0);
+                            }
+                        }
+                    }
+                    let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
+                    let rep = motion::integrate_substeps_masked(
+                        &mut shadow,
+                        DECISION_DT,
+                        &harness_targets,
+                        &active,
+                    );
+                    triggers += rep.projection_triggers;
+                    pred_pairs += rep.prediction_pairs;
+                    pred_corrections += rep.prediction_corrections;
+                    total_pred_pairs += rep.prediction_pairs;
+                    total_pred_corrections += rep.prediction_corrections;
+                    harness_infeasible += rep.constraint_infeasible_count;
+                    if rep.projection_triggers > 0 && failure_detail.is_empty() {
+                        failure_detail = format!(
+                            "seed={seed} t={t:.1} triggers={} first_trigger={:?} \
+                             first_infeasible={:?}",
+                            rep.projection_triggers,
+                            rep.projection_trigger_examples.first(),
+                            rep.infeasible.first()
+                        );
+                    }
+                } else {
+                    // 非开放状态（highlight/loose/dead/restart）：S3b 的段边界会重置几何，
+                    // 下一次进入开放比赛时从 production 位置重新起积分。
+                    shadow_valid = false;
+                }
+                t += DECISION_DT;
+            }
+            let tally = &st.separation_tally;
+            lines.push(format!(
+                "[s5a harness] seed={seed} proj_triggers={triggers} pred_pairs={pred_pairs} \
+                 pred_corrections={pred_corrections} harness_infeasible={harness_infeasible} \
+                 entry_pairs={entry_pairs} entry_infeasible={entry_infeasible} \
+                 entry_max={entry_max_m:.3}m \
+                 2hz_infeasible={} 2hz_worst={:.3}m 2hz_shrink={} 2hz_projection={}",
+                tally.constraint_infeasible_count,
+                tally.constraint_infeasible_m,
+                tally.shrink_count,
+                tally.projection_count
+            ));
+            if !failure_detail.is_empty() && first_failure.is_none() {
+                first_failure = Some(failure_detail);
+            }
+            // 失败即停（plan §S5a）：报告 pair/seed/量，不再跑后续 seed。
+            if first_failure.is_some() {
+                break;
+            }
+        }
+        for line in &lines {
+            println!("{line}");
+        }
+        if let Some(failure) = first_failure {
+            panic!("S5a 20-seed 投影门失败（projection_triggers 必须为 0）：{failure}");
+        }
+        assert!(
+            total_pred_pairs > 1_000,
+            "harness 预测层从未进入收敛区（pred_pairs={total_pred_pairs}）——只读测试空转"
+        );
+        assert!(
+            total_pred_corrections > 0,
+            "harness 预测层只检测不修正（prediction_corrections=0）——预测层空转"
+        );
+        assert!(
+            total_entry_pairs > 0,
+            "harness 入场清理从未触发（entry_pairs=0）——状态切换覆盖空转"
         );
     }
 

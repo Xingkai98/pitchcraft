@@ -61,8 +61,83 @@ const BUDGET_EPS: f64 = 1e-12;
 /// decisecond 网格的浮点吸附容差（单位：格）。
 const GRID_EPS: f64 = 1e-9;
 
+/// C1a S5a：预测层视野**下限**（秒）。最近的接近时间超过它时，视野扩展到该时间。
+pub const SEPARATION_HORIZON_S: f64 = 0.75;
+/// C1a S5a：同队三层（目标/预测/投影）共用的最小间距（米）。
+///
+/// 与 `lib.rs::SAME_TEAM_MIN_DIST_M` 同值同源（后者是 protocol/detector 合同）；
+/// 这里保留一个运动层别名，供纯函数/测试引用，不另设标定值。
+pub const SEPARATION_MIN_DIST_M: f64 = crate::SAME_TEAM_MIN_DIST_M;
+/// S5a：预测层横向修正增益（D4.5：按 `deficit / t_close` 的确定性比例修正，gain=1）。
+const SEPARATION_PREDICT_GAIN: f64 = 1.0;
+/// S5a：D4.5 的硬触发阈值 = `SEPARATION_MIN_DIST_M`（2.2m）。
+const SEPARATION_PREDICT_TRIGGER_M: f64 = SEPARATION_MIN_DIST_M;
+/// S5a **预注册提前量**（米，plan §S5a 审阅修订）：预测层检测/收敛门 =
+/// `2.2m + 本余量`。ablation：严格 `2.2m` 触发 + gain=1 在 20-seed harness 上
+/// seed3 产生 10 次投影（门将贴线，0.1s/0.08m 内来不及后验修正）；0.4m 提前量
+/// 把 `projection_triggers` 降到 0/20。投影硬门仍是 2.2m；本余量不降低门。
+const SEPARATION_PREDICT_TARGET_MARGIN_M: f64 = 0.4;
+/// S5a：投影层「超预算缩减」迭代上限（D4.4 第 7 步：≤3 次）。
+const SEPARATION_PROJECTION_ITERS: usize = 3;
+/// S5a：预测层 Gauss-Seidel 迭代上限。预测层不是「缩减」门（那 ≤3 次在投影层），
+/// 但同样必须有界终止；8 轮足以让多 pair 冲突在预算内重分配。
+const SEPARATION_PREDICT_ITERS: usize = 8;
+/// S5a harness：状态切换入场时的分离缓冲（米）。2Hz 切片的发射位置恰在 2.2m；10Hz
+/// 第一个子步从零速度起步时，起步加速度会占用大部分 `A_MAX·dt`，没有余量再分离。
+/// 入场清理把 pair 推到 `2.2 + 0.05`，只影响 harness 的初始状态（不改变任何门限）。
+const SEPARATION_ENTRY_CUSHION_M: f64 = 0.05;
+/// S5a：`IntegrationReport.infeasible` 明细上限；计数不受上限影响。
+const SEPARATION_INFEASIBLE_EXAMPLES_MAX: usize = 64;
+
 /// 二维向量（米或 m/s）。
 pub type Vec2 = (f64, f64);
+
+/// S5a：分离约束不可行记录（D4.4 第 7 步 / D4.5 层 3）。
+///
+/// `step` = `integrate_substeps` 内的子步序号（从 0 起）；`pair` = `(小 id, 大 id)`；
+/// `amount_m` = 该子步结束仍未满足的间距缺口 `SEPARATION_MIN_DIST_M − d`（米）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeparationInfeasible {
+    pub step: usize,
+    pub pair: (usize, usize),
+    pub amount_m: f64,
+}
+
+/// S5a：`integrate_substeps` 的分离预算/投影报告。
+///
+/// 20-seed 门的判据是 `projection_triggers == 0`（预测层应在本子步内就避免 <2.2m；
+/// 投影是防御网）。`prediction_*` 与 `projection_*` 只报告，不单独作门。
+#[derive(Debug, Clone, Default)]
+pub struct IntegrationReport {
+    /// 预测层检测次数（视野内最近距离 `<2.2m + 预注册提前量 0.4m` 的 pair·子步）。
+    /// 硬门/投影门仍是 `<2.2m`；提前量只用于预测提前量（ablation 见 plan §S5a）。
+    pub prediction_pairs: u64,
+    /// 预测层实际写入过非零横向偏置的 pair·子步次数。
+    pub prediction_corrections: u64,
+    /// 预测预算分配被缩减的次数（分离优先分配或官方 `apply_separation_correction` 裁剪）。
+    pub prediction_clipped: u64,
+    /// 最大的预测横向偏置向量模（m/s，裁剪前请求值）。
+    pub max_prediction_bias_mps: f64,
+    /// 投影层触发次数：积分后仍 <2.2m 的 pair·迭代（**20-seed 目标 0**）。
+    /// S5a 审阅修复：iter>0 的投影也计数，不再只记 iter==0。
+    pub projection_triggers: u64,
+    /// 其中 iter==0 的首次触发数。
+    pub projection_first: u64,
+    /// 其中 iter>0 的后续触发数（说明首次修正未收敛）。
+    pub projection_later: u64,
+    /// 触发明细（前 [`SEPARATION_INFEASIBLE_EXAMPLES_MAX`] 条；带 step/pair/触发时缺口）。
+    pub projection_trigger_examples: Vec<SeparationInfeasible>,
+    /// 投影层实际应用了非零位移修正的次数。
+    pub projection_corrections: u64,
+    /// 投影修正被 `apply_separation_correction` 按 `A_MAX·dt` 缩减的次数。
+    pub projection_clipped: u64,
+    /// 单次投影修正的最大位置变化（米）。
+    pub max_projection_correction_m: f64,
+    /// `constraint_infeasible` 次数（投影/预测仍不可行；S5a 2Hz 只报告）。
+    pub constraint_infeasible_count: u64,
+    /// 不可行明细（前 [`SEPARATION_INFEASIBLE_EXAMPLES_MAX`] 条；带 step/pair/量）。
+    pub infeasible: Vec<SeparationInfeasible>,
+}
 
 #[inline]
 fn add(a: Vec2, b: Vec2) -> Vec2 {
@@ -574,27 +649,67 @@ pub mod metric {
             );
         }
 
-        /// **S2c 之后的流指纹守卫（供 S3b 对照）**：当前 8 seed 全流 sha256 + 计数必须
-        /// 等于 `S2C_STREAM_SHA256/COUNTS`。S3b 改变 cadence/积分时允许流变化，但必须先
-        /// 记录新清单并更新 note，**不得静默漂移**；本切片不 accept golden。
+        /// **S5a 行为窗口**：记录 S2c → S5a 的 8 seed 全流哈希/计数变化清单（不 accept
+        /// golden）。分离硬预算会改变分离几何，8/8 seed 预期全变；若有 seed 不变，说明
+        /// 预算化未生效。
         #[test]
-        fn s2c_stream_fingerprint_guard() {
+        fn s5a_stream_fingerprint_recorded() {
             let got = crate::tests::s2a_slice_under_test();
-            assert_eq!(got.len(), crate::tests::S2C_STREAM_SHA256.len());
-            for (g, &(seed, want)) in got.iter().zip(crate::tests::S2C_STREAM_SHA256.iter()) {
+            let before = &crate::tests::S2C_STREAM_SHA256;
+            assert_eq!(got.len(), before.len(), "切片 seed 数不一致");
+            let mut changed = 0usize;
+            for (g, &(seed, s2c_sha)) in got.iter().zip(before.iter()) {
                 assert_eq!(g.seed, seed);
-                assert_eq!(
-                    g.stream_sha256, want,
-                    "seed {seed}: S2c 流指纹漂移（S3b 前不得变化；变更须先记录 note）"
-                );
-                let &(_, want_events, want_beats) = crate::tests::S2C_STREAM_COUNTS
+                let &(_, s2c_events, s2c_beats) = crate::tests::S2C_STREAM_COUNTS
                     .iter()
                     .find(|&&(s, _, _)| s == seed)
                     .expect("S2c 计数缺 seed");
+                let same = g.stream_sha256 == s2c_sha;
+                if !same {
+                    changed += 1;
+                }
+                println!(
+                    "[s5a stream] seed={} sha256={} events={} beats={} s2c_sha256={} \
+                     changed={} d_events={} d_beats={} types={:?}",
+                    seed,
+                    g.stream_sha256,
+                    g.events,
+                    g.beats,
+                    s2c_sha,
+                    !same,
+                    g.events as i64 - s2c_events as i64,
+                    g.beats as i64 - s2c_beats as i64,
+                    g.type_counts
+                );
+            }
+            assert_eq!(
+                changed,
+                got.len(),
+                "S5a 是行为变化窗口：应有 seed 流变化；若无变化，预算化未生效"
+            );
+        }
+
+        /// **S5a 之后的流指纹守卫（供 S3b 对照）**：当前 8 seed 全流 sha256 + 计数必须
+        /// 等于 `S5A_STREAM_SHA256/COUNTS`。S3b 改变 cadence/积分时允许流变化，但必须先
+        /// 记录新清单并更新 note，**不得静默漂移**；本切片不 accept golden。
+        #[test]
+        fn s5a_stream_fingerprint_guard() {
+            let got = crate::tests::s2a_slice_under_test();
+            assert_eq!(got.len(), crate::tests::S5A_STREAM_SHA256.len());
+            for (g, &(seed, want)) in got.iter().zip(crate::tests::S5A_STREAM_SHA256.iter()) {
+                assert_eq!(g.seed, seed);
+                assert_eq!(
+                    g.stream_sha256, want,
+                    "seed {seed}: S5a 流指纹漂移（S3b 前不得变化；变更须先记录 note）"
+                );
+                let &(_, want_events, want_beats) = crate::tests::S5A_STREAM_COUNTS
+                    .iter()
+                    .find(|&&(s, _, _)| s == seed)
+                    .expect("S5a 计数缺 seed");
                 assert_eq!(
                     (g.events, g.beats),
                     (want_events, want_beats),
-                    "seed {seed}: S2c 事件/beat 计数漂移"
+                    "seed {seed}: S5a 事件/beat 计数漂移"
                 );
             }
         }
@@ -1181,29 +1296,485 @@ pub fn reachable(
     }
 }
 
-/// C1a S2a：单个决策窗口内的目标保持积分（**零 RNG**，S3 才接线）。
+/// C1a S2a → S5a：单个决策窗口内的目标保持积分（**零 RNG**，S5a 起带三层分离）。
 ///
 /// 输入 `targets` 在子步之间只读——D4.3/D4.4 要求决策窗口内目标固定，子步不得重算目标、
-/// 不得掷骰。`dt_total` 拆成若干 `SIM_DT` 子步 + 最后一个不足一步的部分步；每个子步按
-/// id 升序调用 [`step_motion`]（分离/预算在 S5a 接入，本切片只做单球员步进）。
-/// `None` 的球员不移动。
+/// 不得掷骰。`dt_total` 拆成若干 `SIM_DT` 子步 + 最后一个不足一步的部分步；每个子步：
+///
+/// 1. **层 2（预测）**：按 `pos_m/vel_mps/targets` 预测同队 pair 在
+///    `horizon=max(0.75s, 到最近接近时间)` 内的最近距离；D4.5 硬阈值为 `<2.2m`，
+///    S5a 预注册 0.4m 提前量（检测/收敛门 `2.6m`，ablation 见常量注释），沿相对速度的
+///    确定性垂线调整 `v_des`（计入第 5 步 `A_MAX·dt` 总预算）。投影门仍是硬 `2.2m`。
+/// 2. 按 id 升序提交层 2 规划的终点/速度。
+/// 3. **层 3（投影，防御网）**：积分后仍 `< 2.2m` 的 pair 经
+///    [`apply_separation_correction`] 按 `A_MAX·dt` 投影，超预算缩减至多 3 次；仍不可行
+///    记 `constraint_infeasible`（带 step/pair/量）。
+///
+/// `None` 的球员不移动，只作为静止约束参与预测/投影。返回 [`IntegrationReport`] 供
+/// S5a 的 `projection_trigger_zero_over_20_seeds_harness` 与 S3b 的实际调度复用。
 ///
 /// S2c 起 `Target.pos_m` 已是米制，直接进入积分器（不再做归一化换算）。
 pub fn integrate_substeps(
     states: &mut [MotionState; 22],
     dt_total: f64,
     targets: &[Option<Target>; 22],
-) {
+) -> IntegrationReport {
+    let active = [true; 22];
+    integrate_substeps_masked(states, dt_total, targets, &active)
+}
+
+/// [`integrate_substeps`] 的掩码形态：`active[id] == false` 的球员（罚下/冻结）不移动、
+/// 也不参与同队预测/投影约束。S5a 的 20-seed harness 用它排除罚下球员。
+pub fn integrate_substeps_masked(
+    states: &mut [MotionState; 22],
+    dt_total: f64,
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+) -> IntegrationReport {
+    let mut report = IntegrationReport::default();
     let mut remaining = dt_total.max(0.0);
+    let mut step = 0usize;
     while remaining > 1e-12 {
         let dt = remaining.min(SIM_DT);
+
+        let mut vel_before = [(0.0, 0.0); 22];
+        let mut nominal = *states;
         for id in 0..states.len() {
+            if !active[id] {
+                continue;
+            }
+            vel_before[id] = states[id].vel_mps;
             if let Some(t) = targets[id] {
-                states[id] = step_motion(&states[id], t.pos_m, dt, false).state;
+                // 名义子步：目标响应（零预测偏置），作为层 2 的起点。
+                nominal[id] = step_motion(&states[id], t.pos_m, dt, false).state;
             }
         }
+        // 层 2 预测：从名义子步出发，在 horizon 内做 Gauss-Seidel 分离规划；返回
+        // 本子步应提交的终点/速度（修正经 `apply_separation_correction` 计入总预算）。
+        let (predicted_pos, predicted_vel) = plan_predictive_separation(
+            &nominal,
+            &vel_before,
+            targets,
+            active,
+            dt,
+            &mut report,
+        );
+        for id in 0..states.len() {
+            if !active[id] {
+                continue;
+            }
+            if targets[id].is_some() {
+                // 直接提交层 2 规划终点（仍过第 8 步边界/重预算），避免「名义速度 + 偏置」
+                // 再次经历非线性预算裁剪造成的计划/实际不一致。
+                let boundary = resolve_boundary(
+                    predicted_pos[id],
+                    predicted_vel[id],
+                    vel_before[id],
+                    dt,
+                );
+                let speed = norm(boundary.vel);
+                let heading = if speed > V_EPS {
+                    boundary.vel.1.atan2(boundary.vel.0)
+                } else {
+                    states[id].heading
+                };
+                states[id] = MotionState {
+                    pos_m: boundary.pos,
+                    vel_mps: boundary.vel,
+                    heading,
+                    mode: states[id].mode,
+                };
+            }
+        }
+
+        project_same_team(
+            states,
+            targets,
+            active,
+            &vel_before,
+            dt,
+            step,
+            SEPARATION_MIN_DIST_M,
+            &mut report,
+        );
+
         remaining -= dt;
+        step += 1;
     }
+    report
+}
+
+/// 预测层的**分离优先预算分配**：给定球员从 `vel_before` 出发的目标响应向量 `t`
+/// 与本次分离修正 `s`，在 `|Δv_total| ≤ A_MAX·dt` 内优先保留 `s`，按需缩小 `t`。
+///
+/// 为什么不能直接 `apply_separation_correction(vel_before, planned, s)`：名义目标响应
+/// 可能已占用大部分预算（起步加速 0.64/0.8 m/s），叠加式裁剪只给分离留下 0.16 m/s，
+/// 会在状态切换后的第一个子步放过一次真实接近。D4.4 第 5 步的预算本意是**总向量**
+/// 上限，不是「目标响应优先」；预测层在冲突时让出目标方向分量是允许的（速度更小）。
+///
+/// 返回 `(最终 Δv, 是否发生预算缩放)`。
+fn prioritized_budget_delta(t: Vec2, s: Vec2, budget: f64) -> (Vec2, bool) {
+    let s_len = norm(s);
+    if s_len > budget {
+        return (scale(s, budget / s_len), true);
+    }
+    if norm(add(t, s)) <= budget {
+        return (add(t, s), false);
+    }
+    let a = dot(t, t);
+    if a <= 1e-12 {
+        return (s, true);
+    }
+    let b = 2.0 * dot(t, s);
+    let c = dot(s, s) - budget * budget;
+    let disc = (b * b - 4.0 * a * c).max(0.0);
+    let alpha = ((-b + disc.sqrt()) / (2.0 * a)).clamp(0.0, 1.0);
+    (add(scale(t, alpha), s), true)
+}
+
+/// 预测层（D4.5 层 2）：从名义子步结果出发，对每个同队 pair 在
+/// `horizon = max(0.75s, 到最近接近时间)` 内求最近距离；D4.5 硬阈值为 `<2.2m`，
+/// S5a 预注册 0.4m 提前量（检测/收敛门 2.6m），沿**预测相对速度的确定性垂线**调整
+/// 速度（增益 1），修正经 [`apply_separation_correction`] 计入 `A_MAX·dt` 总预算。
+/// 投影硬门仍是 2.2m；提前量不降低门，只让修正早发生（ablation 见 plan §S5a）。
+///
+/// 用 Gauss-Seidel 迭代（上限 [`SEPARATION_PREDICT_ITERS`]）：每轮用更新后的预测位置/
+/// 速度重算，避免「多 pair 各自加偏置」把球员推入第三个队友（基础版偏置叠加实测会造成
+/// 冲突）。返回层 2 规划的本子步终点/速度；层 3 投影只作防御网。
+fn plan_predictive_separation(
+    nominal: &[MotionState; 22],
+    vel_before: &[Vec2; 22],
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    dt: f64,
+    report: &mut IntegrationReport,
+) -> ([Vec2; 22], [Vec2; 22]) {
+    let mut planned_pos = [(0.0, 0.0); 22];
+    let mut planned_vel = [(0.0, 0.0); 22];
+    for id in 0..22usize {
+        planned_pos[id] = nominal[id].pos_m;
+        planned_vel[id] = nominal[id].vel_mps;
+    }
+    // 预注册的预测**提前量**：检测门不是硬 2.2m，而是 2.2m + margin（见 plan §S5a
+    // 预注册条目）；硬投影门仍是 2.2m。margin 的作用是让 10Hz 离散步进在到达硬门
+    // 前就有足够时间改变速度（严格 2.2m 触发的 ablation 见 note）。
+    let trigger_m = SEPARATION_PREDICT_TRIGGER_M + SEPARATION_PREDICT_TARGET_MARGIN_M;
+    let target_m = trigger_m;
+    let dt_pos = dt.max(1e-12);
+    for iter in 0..SEPARATION_PREDICT_ITERS {
+        let mut changed = false;
+        for a in 0..22usize {
+            if !active[a] {
+                continue;
+            }
+            for b in a + 1..22usize {
+                if !active[b] || (a <= 10) != (b <= 10) {
+                    continue;
+                }
+                // 两人都没有目标（纯静止约束）时预测层无事可做，交给投影层记录残留。
+                if targets[a].is_none() && targets[b].is_none() {
+                    continue;
+                }
+                let (t_close, d_min) = closest_approach(
+                    planned_pos[a],
+                    planned_pos[b],
+                    planned_vel[a],
+                    planned_vel[b],
+                );
+                if d_min >= trigger_m - 1e-9 {
+                    continue;
+                }
+                if iter == 0 {
+                    report.prediction_pairs += 1;
+                }
+                let r = sub(planned_pos[b], planned_pos[a]);
+                let relative_v = sub(planned_vel[b], planned_vel[a]);
+                let normal = separation_side_normal(r, relative_v, a, b);
+                let deficit = target_m - d_min;
+                // 最近接近时刻已过去（t_close=0）时按一个子步计算所需横向速度。
+                let t_eff = t_close.max(dt_pos);
+                let v_req = (deficit / t_eff * SEPARATION_PREDICT_GAIN).min(V_MAX);
+                report.max_prediction_bias_mps = report.max_prediction_bias_mps.max(v_req);
+                let (share_a, share_b) = match (targets[a].is_some(), targets[b].is_some()) {
+                    (true, true) => (0.5, 0.5),
+                    (true, false) => (1.0, 0.0),
+                    (false, true) => (0.0, 1.0),
+                    (false, false) => continue,
+                };
+                for (id, sign, share) in [(a, -1.0, share_a), (b, 1.0, share_b)] {
+                    if share <= 0.0 {
+                        continue;
+                    }
+                    let delta = scale(normal, sign * v_req * share);
+                    // 分离优先：在 A_MAX·dt 内保留 delta，必要时缩小目标响应分量；
+                    // 最终仍由 `apply_separation_correction` 做官方预算判定（硬门口径）。
+                    let target_part = sub(planned_vel[id], vel_before[id]);
+                    let (new_delta, scaled) =
+                        prioritized_budget_delta(target_part, delta, A_MAX * dt);
+                    // 官方硬门：`|Δv_total| = |new_delta| ≤ A_MAX·dt`。分离优先解已把
+                    // 「目标响应 + 分离修正」合成为一个总向量，故以 `vel_before` 为基准
+                    // 交给 `apply_separation_correction` 判定（它按总向量裁剪）。
+                    let gate = apply_separation_correction(
+                        vel_before[id],
+                        vel_before[id],
+                        new_delta,
+                        dt,
+                    );
+                    if !gate.feasible {
+                        continue;
+                    }
+                    if scaled || gate.clipped {
+                        report.prediction_clipped += 1;
+                    }
+                    let new_vel = gate.vel_final;
+                    let change = sub(new_vel, planned_vel[id]);
+                    if norm(change) > 0.0 {
+                        planned_pos[id] = metric::clamp_to_pitch_m(add(
+                            planned_pos[id],
+                            scale(change, dt),
+                        ));
+                        planned_vel[id] = new_vel;
+                        report.prediction_corrections += 1;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (planned_pos, planned_vel)
+}
+
+/// S5a harness 的**入场清理**：从 2Hz 切片继承的状态可能带 `<2.2m` 残留（S5a 的
+/// `constraint_infeasible` 只报告、不阻断）。进入 10Hz 预演前用同一层 3 硬预算把
+/// 这些**既有**违规清一次；返回的报告由 harness 作为 `entry_*` 单独统计，**不计入**
+/// `projection_triggers`（后者只衡量预测层在开放比赛内的表现）。
+///
+/// 这不是生产路径：S3b 的段边界会决定自己的交接语义；本函数只服务 S5a harness。
+pub fn project_entry_separation(
+    states: &mut [MotionState; 22],
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    dt: f64,
+) -> IntegrationReport {
+    let mut report = IntegrationReport::default();
+    let vel_before: [Vec2; 22] = std::array::from_fn(|i| states[i].vel_mps);
+    // 入场缓冲：把 pair 推到 2.2m + 5cm，给第一个子步的起步加速/转向留余量。
+    project_same_team(
+        states,
+        targets,
+        active,
+        &vel_before,
+        dt,
+        0,
+        SEPARATION_MIN_DIST_M + SEPARATION_ENTRY_CUSHION_M,
+        &mut report,
+    );
+    report
+}
+
+/// 视野内最近接近：返回 `(最近接近时刻, 最近距离)`。
+///
+/// 视野 = `max(SEPARATION_HORIZON_S, 到最近接近时间)`（D4.5 层 2）：若相对速度会让
+/// 两人在 0.75s 之后才最近，则视野扩展到该时刻；若最近时刻已过去或相对速度为零，
+/// 取当前距离。
+fn closest_approach(
+    pos_a: Vec2,
+    pos_b: Vec2,
+    vel_a: Vec2,
+    vel_b: Vec2,
+) -> (f64, f64) {
+    let r = sub(pos_b, pos_a);
+    let relative_v = sub(vel_b, vel_a);
+    let vv = dot(relative_v, relative_v);
+    if vv < 1e-12 {
+        return (0.0, norm(r));
+    }
+    let t_raw = -dot(r, relative_v) / vv;
+    let t_close = t_raw.clamp(0.0, separation_horizon(t_raw));
+    let d_min = norm(add(r, scale(relative_v, t_close)));
+    (t_close, d_min)
+}
+
+/// 预测视野：`max(0.75s, 到最近接近时间)`（D4.5 层 2）。
+///
+/// 单独成函数，供 `separation_prediction_horizon_075` 直接钉住下限/扩展规则。
+fn separation_horizon(t_close_unclamped: f64) -> f64 {
+    if t_close_unclamped > SEPARATION_HORIZON_S {
+        t_close_unclamped
+    } else {
+        SEPARATION_HORIZON_S
+    }
+}
+
+/// 分离选边（D4.5 层 2）：返回沿相对速度的垂线单位向量，指向「大 id 一侧」。
+///
+/// `(a,b)` 是按 id 升序的 pair（`a < b`）。叉积 `cross(r, vr)` 的符号决定垂线方向；
+/// 叉积为零（正对穿）时用 `(a+b)%2` 确定性选边。相对速度为零时退化为沿位置连线。
+fn separation_side_normal(r: Vec2, relative_v: Vec2, a: usize, b: usize) -> Vec2 {
+    let vv = dot(relative_v, relative_v);
+    if vv < 1e-12 {
+        let rn = norm(r);
+        if rn > 1e-9 {
+            return (r.0 / rn, r.1 / rn);
+        }
+        return (1.0, 0.0);
+    }
+    let vlen = vv.sqrt();
+    let perp = (-relative_v.1 / vlen, relative_v.0 / vlen);
+    let cross = r.0 * relative_v.1 - r.1 * relative_v.0;
+    if cross < 0.0 {
+        perp
+    } else if cross > 0.0 {
+        (-perp.0, -perp.1)
+    } else if (a + b) % 2 == 0 {
+        perp
+    } else {
+        (-perp.0, -perp.1)
+    }
+}
+
+/// 投影层（D4.5 层 3，硬不变量防御网）：积分后仍 `< SEPARATION_MIN_DIST_M` 的同队 pair
+/// 经 [`apply_separation_correction`] 按 `A_MAX·dt` 投影；每次 pair 内最多重试 3 次
+/// （「超预算缩减 ≤3 次」），仍不可行记 `constraint_infeasible`（step/pair/量）。
+fn project_same_team(
+    states: &mut [MotionState; 22],
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    vel_before: &[Vec2; 22],
+    dt: f64,
+    step: usize,
+    min_dist_m: f64,
+    report: &mut IntegrationReport,
+) {
+    let dt_pos = dt.max(1e-12);
+    for iter in 0..SEPARATION_PROJECTION_ITERS {
+        let mut changed = false;
+        for a in 0..22usize {
+            if !active[a] {
+                continue;
+            }
+            for b in a + 1..22usize {
+                if !active[b] || (a <= 10) != (b <= 10) {
+                    continue;
+                }
+                let pa = states[a].pos_m;
+                let pb = states[b].pos_m;
+                let d_now = dist(pa, pb);
+                if d_now >= min_dist_m - 1e-9 {
+                    continue;
+                }
+                // 每次实际进入投影（任何迭代）都计数：iter>0 的修正/残留不能被漏掉。
+                report.projection_triggers += 1;
+                if iter == 0 {
+                    report.projection_first += 1;
+                    if report.projection_trigger_examples.len()
+                        < SEPARATION_INFEASIBLE_EXAMPLES_MAX
+                    {
+                        report.projection_trigger_examples.push(SeparationInfeasible {
+                            step,
+                            pair: (a, b),
+                            amount_m: min_dist_m - d_now,
+                        });
+                    }
+                } else {
+                    report.projection_later += 1;
+                }
+                let a_movable = targets[a].is_some();
+                let b_movable = targets[b].is_some();
+                if !a_movable && !b_movable {
+                    continue;
+                }
+                let (na, nb) = metric::separate_pair_m(
+                    pa,
+                    pb,
+                    min_dist_m,
+                    a_movable,
+                    b_movable,
+                );
+                if a_movable {
+                    let desired_v = scale(sub(na, pa), 1.0 / dt_pos);
+                    let moved =
+                        projection_push(states, a, desired_v, vel_before[a], dt, report);
+                    if moved > 0.0 {
+                        changed = true;
+                        report.projection_corrections += 1;
+                        report.max_projection_correction_m =
+                            report.max_projection_correction_m.max(moved);
+                    }
+                }
+                if b_movable {
+                    let desired_v = scale(sub(nb, pb), 1.0 / dt_pos);
+                    let moved =
+                        projection_push(states, b, desired_v, vel_before[b], dt, report);
+                    if moved > 0.0 {
+                        changed = true;
+                        report.projection_corrections += 1;
+                        report.max_projection_correction_m =
+                            report.max_projection_correction_m.max(moved);
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // 3 次缩减后仍不可行的 pair：记录 `constraint_infeasible`（带 step/pair/量）。
+    for a in 0..22usize {
+        if !active[a] {
+            continue;
+        }
+        for b in a + 1..22usize {
+            if !active[b] || (a <= 10) != (b <= 10) {
+                continue;
+            }
+            let d = dist(states[a].pos_m, states[b].pos_m);
+            if d < min_dist_m - 1e-9 {
+                report.constraint_infeasible_count += 1;
+                if report.infeasible.len() < SEPARATION_INFEASIBLE_EXAMPLES_MAX {
+                    report.infeasible.push(SeparationInfeasible {
+                        step,
+                        pair: (a, b),
+                        amount_m: min_dist_m - d,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// 单名球员的投影修正：把 `desired_delta_v` 经 [`apply_separation_correction`] 叠加到
+/// 运动后的速度上，返回实际应用的位置变化模（米）。`feasible=false` 时不做修正
+/// （运动阶段已超预算，不允许再叠加分离修正）。
+fn projection_push(
+    states: &mut [MotionState; 22],
+    id: usize,
+    desired_delta_v: Vec2,
+    vel_before: Vec2,
+    dt: f64,
+    report: &mut IntegrationReport,
+) -> f64 {
+    let out = apply_separation_correction(vel_before, states[id].vel_mps, desired_delta_v, dt);
+    if !out.feasible {
+        return 0.0;
+    }
+    if out.clipped {
+        report.projection_clipped += 1;
+    }
+    let delta_pos = scale(out.applied_delta_v, dt);
+    let len = norm(delta_pos);
+    if len > 0.0 {
+        states[id].pos_m = metric::clamp_to_pitch_m(add(states[id].pos_m, delta_pos));
+        states[id].vel_mps = out.vel_final;
+        let speed = norm(out.vel_final);
+        if speed > V_EPS {
+            states[id].heading = out.vel_final.1.atan2(out.vel_final.0);
+        }
+    }
+    len
 }
 
 #[cfg(test)]
@@ -1896,6 +2467,105 @@ mod tests {
         let bad = apply_separation_correction((0.0, 0.0), (1.0, 0.0), (0.0, 0.0), SIM_DT);
         assert!(!bad.feasible);
         assert_eq!(bad.applied_delta_v, (0.0, 0.0));
+    }
+
+    #[test]
+    fn separation_side_choice_deterministic() {
+        // 选边规则（D4.5 层 2）：(小 id, 大 id) 的 r×vr 符号决定垂线方向。
+        let vr = (-1.0, 0.0);
+        // cross = 2·0 − 1·(−1) = +1 > 0 ⇒ n = −perp = (0, +1)。
+        let up = separation_side_normal((2.0, 1.0), vr, 1, 2);
+        assert!(approx_eq(up.0, 0.0, 1e-12) && approx_eq(up.1, 1.0, 1e-12));
+        // 镜像 r ⇒ cross < 0 ⇒ n = perp = (0, −1)。
+        let down = separation_side_normal((2.0, -1.0), vr, 1, 2);
+        assert!(approx_eq(down.0, 0.0, 1e-12) && approx_eq(down.1, -1.0, 1e-12));
+        // 逐位可复现。
+        let again = separation_side_normal((2.0, 1.0), vr, 1, 2);
+        assert_eq!(again.0.to_bits(), up.0.to_bits());
+        assert_eq!(again.1.to_bits(), up.1.to_bits());
+
+        // 叉积为零（正对穿）⇒ 用 (a+b)%2 选边；同一几何不同 id 应取相反侧。
+        let odd = separation_side_normal((2.0, 0.0), vr, 1, 2); // 3 odd
+        let even = separation_side_normal((2.0, 0.0), vr, 2, 4); // 6 even
+        assert_eq!(odd, (0.0, 1.0));
+        assert_eq!(even, (0.0, -1.0));
+
+        // 相对速度为零 ⇒ 退化为沿位置连线（from 小 id 指向大 id）。
+        assert_eq!(
+            separation_side_normal((2.0, 0.0), (0.0, 0.0), 1, 2),
+            (1.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn separation_prediction_horizon_075() {
+        // D4.5 层 2：horizon = max(0.75s, 到最近接近时间)。
+        assert_eq!(SEPARATION_HORIZON_S, 0.75);
+        assert_eq!(separation_horizon(0.2), 0.75, "短于 0.75s 用下限");
+        assert_eq!(separation_horizon(0.75), 0.75, "恰等于下限不缩短");
+        assert_eq!(separation_horizon(-3.0), 0.75, "已在远离用下限");
+        assert_eq!(separation_horizon(1.25), 1.25, "晚于下限则扩展到最近接近时间");
+
+        // 0.5s 后最近（d_min=0）：视野 0.75s 覆盖它。
+        let (t, d) = closest_approach((0.0, 0.0), (3.0, 0.0), (0.0, 0.0), (-6.0, 0.0));
+        assert!(approx_eq(t, 0.5, 1e-12));
+        assert!(approx_eq(d, 0.0, 1e-12));
+
+        // 1.25s 后最近（>0.75s）：视野扩展到 1.25s，仍须报告 d_min=0。
+        let (t, d) = closest_approach((0.0, 0.0), (10.0, 0.0), (0.0, 0.0), (-8.0, 0.0));
+        assert!(approx_eq(t, 1.25, 1e-12), "视野未扩展到最近接近时间（t={t}）");
+        assert!(approx_eq(d, 0.0, 1e-12));
+
+        // 已在远离（最近时刻为负）⇒ 取当前距离，不虚构未来接近。
+        let (t, d) = closest_approach((0.0, 0.0), (3.0, 0.0), (-1.0, 0.0), (0.0, 0.0));
+        assert!(approx_eq(t, 0.0, 1e-12));
+        assert!(approx_eq(d, 3.0, 1e-12));
+    }
+
+    #[test]
+    fn separation_projection_counts_later_iterations() {
+        // S5a 审阅修复：iter>0 的投影修正不得漏计。构造 2.0m pair（0.1s 预算 0.08m），
+        // 第一次投影后仍 <2.2m，第二轮/第三轮必须记入 projection_later。
+        let mut states = [MotionState {
+            pos_m: (0.0, 0.0),
+            vel_mps: (0.0, 0.0),
+            heading: 0.0,
+            mode: MotionMode::Run,
+        }; 22];
+        for i in 0..22usize {
+            states[i].pos_m = (100.0 + i as f64, 100.0); // 其他人远离
+        }
+        states[1].pos_m = (10.0, 10.0);
+        states[2].pos_m = (12.0, 10.0); // 相距 2.0m
+        let mut targets = [None; 22];
+        targets[1] = Some(Target { pos_m: (10.0, 10.0) });
+        targets[2] = Some(Target { pos_m: (12.0, 10.0) });
+        let active = [true; 22];
+        let vel_before = [(0.0, 0.0); 22];
+        let mut report = IntegrationReport::default();
+        project_same_team(
+            &mut states,
+            &targets,
+            &active,
+            &vel_before,
+            SIM_DT,
+            0,
+            SEPARATION_MIN_DIST_M,
+            &mut report,
+        );
+        assert!(
+            report.projection_triggers >= 2,
+            "2.0m pair 在 0.08m/步预算下应至少触发两次投影（{report:?}）"
+        );
+        assert!(report.projection_first >= 1, "首次投影应记 first（{report:?}）");
+        assert!(
+            report.projection_later >= 1,
+            "iter>0 的投影必须记入 projection_later（{report:?}）"
+        );
+        assert!(
+            report.projection_corrections > 0,
+            "投影修正应计数（{report:?}）"
+        );
     }
 
     // ==== C1a S1：时间常量与纯段调度边界 ====
