@@ -1034,6 +1034,59 @@ fn kickoff_flight_basis_separates_first_kickoff_from_a_goal_restart() {
     );
 }
 
+/// **C1a S3c 10 Hz 密度回归（observation 绑定候选范围）**：
+/// `deterministic_flight_end`（`kickoff_end`）由引擎算出，落在 decision 窗口中间；
+/// S3c 在状态转场前仍按 0.1/0.2 s 段发 beat。因此恢复事实的绑定事件必须是
+/// **事实之后的第一条事件**、且落在 0.1 s 网格上、与事实相距不超过一个 beat 周期——
+/// 即 10 Hz 密度覆盖了 `fact → decision` 之间的时间，绑定不能等 decision 边界才发生
+/// （Stage-2 修复前它绑到 decision 边界 beat，跳过了中间的 10 Hz beat）。
+///
+/// 防空转：seed 5 的恢复事实必须**严格落在两个段边界之间**（`fact_t < ev_t`），
+/// 否则本测试没有覆盖密度分支。
+#[test]
+fn deterministic_flight_end_fact_binds_to_first_10hz_beat() {
+    let dm = observed(5);
+    let mut checked = 0usize;
+    let mut mid_window = 0usize;
+    for f in &dm.control_facts {
+        if f.t.basis != TimeBasis::DeterministicFlightEnd {
+            continue;
+        }
+        let Some(ei) = f.source_event_index else { continue };
+        // 判据 1（与 src/observation.rs 的绑定门同源）：不得跳过事实之后的第一条事件。
+        assert!(
+            ei == 0 || dm.events[ei - 1].t < f.t.value,
+            "事实 t={} 的绑定事件 events[{}].t={} 不是其时刻之后的第一条",
+            f.t.value,
+            ei,
+            dm.events[ei].t
+        );
+        // 判据 2：0.1 s 网格（10 Hz 段 beat）。
+        let ev_t = dm.events[ei].t;
+        let grid = (ev_t * 10.0).round() / 10.0;
+        assert!(
+            (ev_t - grid).abs() <= 1e-9,
+            "绑定事件 t={ev_t} 不在 0.1 s 网格上——S3c 段 beat 应 10 Hz 对齐"
+        );
+        // 判据 3：事实与绑定 beat 相距 ≤ 一个 beat 周期（Beat dt ∈ {0.1,0.2}）。
+        assert!(
+            ev_t - f.t.value <= 0.2 + 1e-9,
+            "事实 t={} 与首条 beat t={ev_t} 相距 {:.3}s > 0.2s——密度覆盖断了",
+            f.t.value,
+            ev_t - f.t.value
+        );
+        if ev_t > f.t.value + 1e-9 {
+            mid_window += 1;
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "seed 5 应有 deterministic_flight_end 事实（防空转）");
+    assert!(
+        mid_window > 0,
+        "seed 5 的恢复事实应严格落在两个段边界之间（否则 10 Hz 密度分支空转）"
+    );
+}
+
 // ============================== 4. 事件下标 ==============================
 
 /// **事件下标门**：非空 / 单调 / 范围合法，**并显式只豁免尾哨时创建的对象**。
@@ -1103,7 +1156,17 @@ fn event_indexes_are_non_empty_monotonic_and_in_range() {
     // 三形态判据重扫 release seed 1..=80：形态③ 8、形态② 14/24/70、形态① 80；取
     // [8,14,80,70]（均不在 canary，计数 1/1/1）。**换样本，不换判据。**
     // 扫描日志 `/tmp/final_forms_gaps.log`（本仓内不可自证）。
-    const FORM_SEED_CANDIDATES: &[u64] = &[16, 17, 26];
+    // S3c 重采（2026-12-08）：门球方向修正 + 全状态 10Hz 后重扫（release，判据不变）。
+    // 1..=120：形态① 28/56/79、形态② 149；继续 121..=618：形态① 241、形态②
+    // 200/389/401/417/609、形态③ **618**。取 [618,149,79,…]（均不在 canary，
+    // 计数 1/1/1）；旧候选 [32,59,68,16,17,26] 在本流一种形态都不命中，保留作
+    // 跨环境 fallback。**换样本，不换判据。**
+    // 扫描日志 `/tmp/s3c_forms_wide.log` / `/tmp/s3c_forms_wide2.log`（本仓内不可自证）。
+    // Stage-2 最终流重采（2026-12-08，D2.2 计数边界 + W=0.85）：旧表本流全不命中；
+    // 按同一判据重扫 seed 1..=400：形态① 394、形态② 56/62/119/311、形态③ 85/374。
+    // 取 [394,56,85]（计数 1/1/1），旧候选保留作跨环境 fallback。**换样本，不换判据。**
+    const FORM_SEED_CANDIDATES: &[u64] =
+        &[394, 56, 85, 62, 119, 311, 374, 77, 33, 60, 110, 618, 149, 79, 28, 16, 17, 26];
     let mut form_seeds: Vec<u64> = Vec::new();
     let mut have = (false, false, false);
     for &seed in FORM_SEED_CANDIDATES {
@@ -1284,11 +1347,26 @@ fn gap_is_a_classified_outcome_not_a_failure() {
     // 1@4025.75 / 2@3137.24 / 3@1808.20 / 4@270.18（各 gap=1 且全为
     // full_time_during_ball_in_flight）。**换样本，不换判据。**
     // 扫描日志 `/tmp/mainA_p15_scan.log`。
+    // S3c 重采（2026-12-08，全状态 10 Hz 连续积分 + 重开站立点/墙边修正改变事件流）：
+    // 旧 A 冻结候选全部失效。按同一判据（默认 5400 的 goal-restart kickoff
+    // `open_play_resumed_t` − 0.05s）重扫 release seed 1..=60，命中
+    // 1@2634.26 / 3@1052.26 / 4@2373.65 / 5@650.59（各 gap=1 且全为
+    // full_time_during_ball_in_flight）。**换样本，不换判据。**
+    // 扫描日志 `/tmp/s3c_p15_scan_final.log`（本仓内不可自证；扫描代码见本文件
+    // `s3c_scan_truncation_and_gap_candidates`，ignored）。**门球方向修正后重扫**。
+    // Stage-2 最终流重采（2026-12-08，D2.2 计数边界 + W=0.85）：按同一判据重扫
+    // seed 1..=60，命中 3@2448.28 / 6@296.52 / 7@1450.77 / 2@1903.18（各 gap=1 且
+    // 全为 full_time_during_ball_in_flight）。旧候选保留作跨环境 fallback。
+    // **换样本，不换判据。** 日志 `/tmp/s3c_stage2b_scan_wide.log`（本仓内不可自证）。
     for (seed, dur) in [
-        (1u64, 4025.75),
-        (2u64, 3137.24),
-        (3u64, 1808.20),
-        (4u64, 270.18),
+        (3u64, 2448.28),
+        (6u64, 296.52),
+        (7u64, 1450.77),
+        (2u64, 1903.18),
+        (1u64, 2634.26),
+        (3u64, 1052.26),
+        (4u64, 2373.65),
+        (5u64, 650.59),
     ] {
         let dm = simulate_with_behavior_observations(seed, cfg(dur));
         if dm.gap_count() == 0 {
@@ -1392,11 +1470,19 @@ fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
     // 360@400 / 225@450 / 103@900（见 `gap_is_a_classified_outcome_not_a_failure` 的记录）。
     // CI 兜底（2026-10-30）：候选表**全跑**（不挑样本）——本门的判据是「任何样本上的每一条
     // gap 都合法」，多跑样本只增强覆盖；防空转只要求 `observed_gaps > 0`。
-    let truncated: [(u64, f64); 4] = [
-        (1, 4025.75),
-        (2, 3137.24),
-        (3, 1808.20),
-        (4, 270.18),
+    // S3c 重采：见 `gap_is_a_classified_outcome_not_a_failure` 的同一判据扫描
+    // （1@2634.26 / 3@1052.26 / 4@2373.65 / 5@650.59，各 1 条 full_time gap）。
+    // Stage-2 最终流重采：见 `gap_is_a_classified_outcome_not_a_failure` 的同一判据扫描
+    // （3@2448.28 / 6@296.52 / 7@1450.77 / 2@1903.18，各 1 条 full_time gap）。
+    let truncated: [(u64, f64); 8] = [
+        (3, 2448.28),
+        (6, 296.52),
+        (7, 1450.77),
+        (2, 1903.18),
+        (1, 2634.26),
+        (3, 1052.26),
+        (4, 2373.65),
+        (5, 650.59),
     ];
     for seed in CANARY_SEEDS {
         for dur in [DUR, 300.0, 120.0] {
@@ -1716,3 +1802,57 @@ fn l3_300_seed_90min_calibration_lands_evidence_on_disk() {
 }
 
 
+
+// ===== C1a S3c fixture 重扫（临时；用 `--ignored` 跑，结果用于更新上面的候选表） =====
+
+/// S3c 改变全状态事件流后，按**同一判据**重扫：
+/// - 三种截断形态（`truncation_forms`）覆盖 seed；
+/// - 「默认 5400 的 goal-restart kickoff `open_play_resumed_t` − 0.05s」截断样本。
+#[test]
+#[ignore = "S3c fixture reselection scan（手动，结果写回 FORM_SEED_CANDIDATES / gap 候选表）"]
+fn s3c_scan_truncation_and_gap_candidates() {
+    use fm_engine::observation::{ControlFactKind, ObservationGapReason};
+    for seed in 1..=400u64 {
+        let dm = observed(seed);
+        let forms = truncation_forms(&dm);
+        if forms.0 > 0 || forms.1 > 0 || forms.2 > 0 {
+            eprintln!("[scan form] seed={seed} forms={forms:?}");
+        }
+        if seed > 60 {
+            continue; // gap 截断候选只扫 1..=60（S5a/S3b 同窗口；forms 扫 1..=400）
+        }
+        for r in &dm.restart_sequences {
+            if r.kind != RestartKind::Kickoff {
+                continue;
+            }
+            let Some(resumed) = r.open_play_resumed_t else {
+                continue;
+            };
+            let dur = resumed.value - 0.05;
+            if dur <= 1.0 {
+                continue;
+            }
+            let d2 = simulate_with_behavior_observations(seed, cfg(dur));
+            let gaps: Vec<_> = d2
+                .control_facts
+                .iter()
+                .filter(|f| f.kind == ControlFactKind::ObservationGap)
+                .collect();
+            if !gaps.is_empty() {
+                let all_full_time = gaps.iter().all(|f| {
+                    matches!(
+                        f.detail.as_ref(),
+                        Some(fm_engine::observation::ControlFactDetail::Gap(
+                            ObservationGapReason::FullTimeDuringBallInFlight
+                        ))
+                    )
+                });
+                eprintln!(
+                    "[scan gap] seed={seed} dur={dur:.2} gaps={} all_full_time={all_full_time} whistle={}",
+                    gaps.len(),
+                    tail_whistle_t(&d2)
+                );
+            }
+        }
+    }
+}

@@ -734,6 +734,16 @@ S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；
   （|Δ|=0.154）越过 0.15；按 owner 规则「接受新发现→改写裁决，0.15 不放宽」，在净化
   测试中钉值 **0.346 ±0.03** 并断言**仍越线**，其余非循环特征仍 ≤0.15；**S8b 任务**：
   用 C1a 完整流重跑确认。
+  - **S3c 最终树（2026-12-08/09，W=0.85）已改写该裁决**：`pressure_share` 回落到
+    **0.427**（|Δ|=0.073，不再越线），而 `current/def_jockey` 重新越线为 **0.674**
+    （|Δ|=0.174），并新增 `current/first_window_frac` **0.326**（|Δ|=0.174，pos=56
+    neg=67，样本过门槛）。三条均按同一 owner 规则钉值 ±0.03 + 断言越/未越 0.15
+    （阈值未动）。**口径说明**：本段此前记的 0.435/0.668 是 Stage-2a 中间流
+    （p31 修正 + W=0.75）读数；最终树加入 W=0.85 waiver 后重跑为 0.427/0.674，
+    测试常量与产物已按最终树同步（见 `engine/tests/p124_intent_observations.rs` 的
+    `S3C_*` 钉值、`target/p124-intent/canary.md`）。详见
+    `notes/s3c-stage2-recalibration.md` §4.1 与
+    `openspec/changes/p124-intent-observations/tasks.md` 的「S3c 复跑裁决改写」。
 - **p15/observation 定向夹具重采（2026-12-06，同一判据）**：
   - 三形态（episode / restart 未 taken / restart 已 taken，5400）：S5a 后旧候选全失效；
     debug/release 扫 seed 1..=120/800，取 **70 / 11 / 6**（计数 1/1/1，均不在

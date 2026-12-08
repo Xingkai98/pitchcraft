@@ -294,6 +294,32 @@ A 冻结（贴边 wall 0.60 + 位置连线 always + 通用 extra6）后，p124 �
 - **S8b 任务**：用 C1a 完整流重跑确认（含 `p124_baseline` 300-seed 口径）后，
   再决定它是否进入 15B 证据。
 
+### S3c 复跑裁决改写（2026-12-08，C1a 全状态 10 Hz 连续积分）
+
+C1a S3c 改变全流后，p124 默认门 30-seed 读数变化，按同一 owner 规则（**0.15 判据不放宽**、
+当前值钉 ±0.03、断言仍越/未越 0.15）改写：
+
+- **`current/def_jockey` 重新越线**：S5a 记录 0.660 → S3b 回落 0.615 → **S3c 最终流
+  0.674（\|Δ\|=0.174 > 0.15）**。按「接受新发现」处置：钉值 0.674 ±0.03，断言**仍越线**；
+  `gate_rerun_and_p16_baseline_side_by_side` 与
+  `purification_over_intent_features_reproduces_the_verdict` 两处同步。
+- **S3c 最终流第二条新发现 `current/first_window_frac`**：样本量过门槛（pos=56 neg=67）
+  后 AUC = **0.326（\|Δ\|=0.174 > 0.15）**。按同一 owner 规则钉 0.326 ±0.03 + 断言
+  **仍越线**（0.15 判据未动）。
+- **`drop_passcount/pressure_share` 回落**：A 冻结记录 0.346（\|Δ\|=0.154）→ **S3c 最终流
+  0.427（\|Δ\|=0.073）**。按同一规则钉值 0.427 ±0.03，断言**不再越线**（若再越线，裁决须重写）。
+- **净化四臂**：`[0.261, 0.416, 0.360, 0.500]`（current / drop_restart / drop_passcount /
+  empty_control）——current 由 S3b 0.316 左移到 0.261；「净化下 build_up/progression
+  变得可分」的推翻结论与方向不变，仍按「裁决待定」记录 + 钉值，不自行改判。
+- **P16 基线重锚**：`final_third` 的 `forward_m/s` 0.729 → **0.645**；
+  `build_up vs progression` 0.316 → **0.260**（与 p16 测试 `S3C_RECORDED_*` 同管线同读数，
+  两处一起漂才不红）。
+- 读数出处：`engine/tests/p124_intent_observations.rs` 的 S3c 钉值实跑；日志
+  `/tmp/s3c_p124_actuals2.log`（本仓内不可自证）。`target/p124-intent/` 的 Markdown
+  **生成文本**已同步（裁决段与两条新发现/回落记录）；产物门本身仍需干净树 + 提交后显式跑。
+- **S8b 任务**：用 C1a 最终流重跑确认上述五项（含 `p124_baseline` 300-seed 口径），
+  确认前不把 `def_jockey` / `first_window_frac` 用于 15B 解冻。
+
 ### 产物（`target/p124-intent/`，`#[ignore]` 门产出；gitignored）
 
 - `canary.{md,json}`（30 seed，`p124_canary`）/ `baseline.{md,json}`（300 seed，`p124_baseline`）；

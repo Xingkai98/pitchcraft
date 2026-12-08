@@ -5365,7 +5365,17 @@ mod tests {
         // kickoff `open_play_resumed_t` − 0.05s，命中 1@4025.75 / 2@3137.24 /
         // 3@1808.20 / 4@270.18（各恰好 1 条 full_time_during_ball_in_flight）。
         // **换样本，不换判据。** 扫描日志 `/tmp/mainA_p15_scan.log`。
+        // C1a S3c Stage-2 最终流重采（2026-12-08，W=0.85）：旧候选在本流全为 0 gap；
+        // 按同一判据重扫 seed 1..=60 的 kickoff `open_play_resumed_t` − 0.05s，命中
+        // 3@2448.28 / 6@296.52 / 7@1450.77 / 2@1903.18（各 gap=1 且全为
+        // full_time_during_ball_in_flight）。旧候选保留作跨环境 fallback。
+        // **换样本，不换判据。** 扫描代码同上（ignored）；日志
+        // `/tmp/s3c_stage2b_scan_wide.log`（本仓内不可自证）。
         const GAP_SAMPLE_CANDIDATES: &[(u64, f64)] = &[
+            (3, 2448.28),
+            (6, 296.52),
+            (7, 1450.77),
+            (2, 1903.18),
             (1, 4025.75),
             (2, 3137.24),
             (3, 1808.20),
@@ -5650,7 +5660,13 @@ mod tests {
         // 形态③ 16/38、形态① 17/42/64/66/70、形态② 26/29/109；取 [16,17,26]
         // （均不在 `CANARY_SEEDS`，计数 1/1/1）。**换样本，不换判据。**
         // 扫描日志 `/tmp/mainA_p15_scan.log`。
-        const FORM_SEED_CANDIDATES: &[u64] = &[16, 17, 26];
+        // C1a S3c Stage-2 最终流重采（2026-12-08，W=0.85）：旧候选 [16,17,26]
+        // 本流三种形态全部不命中。按同一判据重扫 seed 1..=400：
+        // 形态① 394、形态② 56/62/119/311、形态③ 85/374；取 [394,56,85]（计数 1/1/1）。
+        // **换样本，不换判据。** 扫描代码见 `engine/tests/p15_behavior_observation.rs`
+        // `s3c_scan_truncation_and_gap_candidates`（ignored）；日志
+        // `/tmp/s3c_stage2b_scan_wide.log`（本仓内不可自证）。
+        const FORM_SEED_CANDIDATES: &[u64] = &[394, 56, 85];
         let mut truncated_episode = 0usize;
         let mut truncated_restart_untaken = 0usize;
         let mut truncated_restart_taken = 0usize;
@@ -5783,9 +5799,16 @@ mod tests {
                 );
                     assert!(
                         ei == 0 || dm.events[ei - 1].t < f.t.value,
-                        "fact[{}] {} 的绑定事件不是其时刻之后的第一条（跳过了中间的 beat）",
+                        "fact[{}] {} 的绑定事件不是其时刻之后的第一条（跳过了中间的 beat）seed={} t={} ei={} ev_t={} prev_t={} prev_type={:?} next_t={:?}",
                         i,
-                        f.kind.as_str()
+                        f.kind.as_str(),
+                        seed,
+                        f.t.value,
+                        ei,
+                        ev.t,
+                        dm.events[ei - 1].t,
+                        dm.events[ei - 1].type_,
+                        dm.events.get(ei + 1).map(|e| e.t)
                     );
                 } else {
                     assert!(

@@ -85,10 +85,27 @@ const SEPARATION_PROJECTION_ITERS: usize = 3;
 /// S5a：预测层 Gauss-Seidel 迭代上限。预测层不是「缩减」门（那 ≤3 次在投影层），
 /// 但同样必须有界终止；8 轮足以让多 pair 冲突在预算内重分配。
 const SEPARATION_PREDICT_ITERS: usize = 8;
-/// A（2026-12-08 owner 条件收口）：**贴边 pair 专用预测提前量**（米）。普通 pair 仍
-/// 用 0.4m（2.6m 检测/收敛门）；`near_pitch_wall`（≤0.25m）pair 用 0.60m（2.8m）。
-/// 硬投影门仍是 2.2m，`A_MAX·dt` 与普通 0.4m 均不放宽。W=0.60 已冻结，不再调参。
-const SEPARATION_WALL_TARGET_MARGIN_M: f64 = 0.60;
+/// **贴边 pair 专用预测提前量**（米）。普通 pair 仍用 0.4m（2.6m 检测/收敛门）；
+/// `near_pitch_wall`（≤0.25m）pair 用 0.85m（3.05m）。
+///
+/// **时间线与 waiver（2026-12-08/09；W=0.85 是 waiver，不是预注册）**：
+/// - S3b 冻结 A 配置 **W=0.60**；S3c 新路径先在若干窗看到墙边投影不可行，按预注册网格
+///   `{0.60, 0.75}` 内的「wall 按失败 state」收紧到 **W=0.75**（三窗 0/200，
+///   min margin 0.0233 / 0.0617 / 0.0488m）。
+/// - Stage-2 的 D2.2 停滞计时边界修正改变流后，官方 601–800 窗出现 **1 次**墙边投影
+///   不可行（seed 670 t=2821.4 pair (16,20)，墙钉住 + 缺口 0.0095m；该窗
+///   `below_5cm=1/200`）。
+/// - **W=0.85 超出预注册网格 `{0.60, 0.75}`**；系见 seed670 后经 **owner 批准的 waiver**。
+///   正式门 = **0/200 + 子步实际 min margin>0**；**5cm 是未签收的软目标**，仅如实披露。
+/// - 最终三窗 0/200：401–600 / 601–800 / 801–1000 min margin
+///   **0.0500 / 0.0496 / 0.0537m**；601–800 **2/200 ≤5cm**（seed674 wall 0.0496；
+///   seed792 non-wall 0.0499）——W 没有降低 ≤5cm 场次（**1→2/200**，且含非 wall seed792）。
+/// - 新独立确认窗 **1001–1200**（冻结后最后未用窗，不用于调参）：**0/200**，
+///   min margin **0.0380m**（seed1186 wall）；below_5cm **2/200**（seed1186 wall 0.0380；
+///   seed1146 non-wall 0.0481）。
+/// - 硬投影门仍是 2.2m，`A_MAX·dt` 与普通 0.4m 均未动。扫描日志
+///   `/tmp/s3c_w085_windows.log`、`/tmp/s3c_window_1001_1200.log`（本仓内不可自证）。
+const SEPARATION_WALL_TARGET_MARGIN_M: f64 = 0.85;
 /// A：通用自适应额外收敛轮上限。只对 `d_min < 2.2 + 0.1m` 的 pair 再迭代，用于把
 /// 贴边/低余量 pair 推离硬门；E=6 已冻结，不再调参。
 const SEPARATION_PREDICT_EXTRA_ITERS: usize = 6;
@@ -131,7 +148,7 @@ pub struct IntegrationReport {
     pub prediction_clipped: u64,
     /// A 观测：额外收敛轮中实际处理过 pair 的轮数（`iter >= SEPARATION_PREDICT_ITERS`）。
     pub prediction_extra_rounds: u64,
-    /// A 观测：iter0 使用贴边 0.60m 提前量触发（wall_near 且 d_min<2.2+0.60）的 pair 次数。
+    /// A 观测：iter0 使用贴边专用提前量触发（wall_near 且 d_min < 2.2 + W）的 pair 次数。
     pub prediction_wall_margin_triggers: u64,
     /// A 观测：使用贴边位置连线方向修正的 pair·轮次数。
     pub prediction_line_directions: u64,
@@ -748,27 +765,27 @@ pub mod metric {
             }
         }
 
-        /// **S3b 之后的流指纹守卫**：8 seed 全流 sha256 + 计数必须等于
-        /// `S3B_STREAM_SHA256/COUNTS`（本切片实测的开放比赛 5Hz/10Hz 新流）。
+        /// **S3c 之后的流指纹守卫**：8 seed 全流 sha256 + 计数必须等于
+        /// `S3C_STREAM_SHA256/COUNTS`（全状态 10Hz 连续积分后的实测新流）。
         /// 任何后续未记录的变化都会红——不得静默漂移；golden 仍待 S8b 重基线。
         #[test]
-        fn s3b_stream_fingerprint_guard() {
+        fn s3c_stream_fingerprint_guard() {
             let got = crate::tests::s2a_slice_under_test();
-            assert_eq!(got.len(), crate::tests::S3B_STREAM_SHA256.len());
-            for (g, &(seed, want)) in got.iter().zip(crate::tests::S3B_STREAM_SHA256.iter()) {
+            assert_eq!(got.len(), crate::tests::S3C_STREAM_SHA256.len());
+            for (g, &(seed, want)) in got.iter().zip(crate::tests::S3C_STREAM_SHA256.iter()) {
                 assert_eq!(g.seed, seed);
                 assert_eq!(
                     g.stream_sha256, want,
-                    "seed {seed}: S3b 流指纹漂移（变更须先记录新清单）"
+                    "seed {seed}: S3c 流指纹漂移（变更须先记录新清单）"
                 );
-                let &(_, want_events, want_beats) = crate::tests::S3B_STREAM_COUNTS
+                let &(_, want_events, want_beats) = crate::tests::S3C_STREAM_COUNTS
                     .iter()
                     .find(|&&(s, _, _)| s == seed)
-                    .expect("S3b 计数缺 seed");
+                    .expect("S3c 计数缺 seed");
                 assert_eq!(
                     (g.events, g.beats),
                     (want_events, want_beats),
-                    "seed {seed}: S3b 事件/beat 计数漂移"
+                    "seed {seed}: S3c 事件/beat 计数漂移"
                 );
             }
         }
@@ -815,6 +832,8 @@ pub enum MotionMode {
     Chase,
     Keeper,
     Hold,
+    /// C1a S3c：重开走位/开球者快走（8 m/s，`lib.rs` 旧 legacy 步进的同一口径）。
+    Restart,
 }
 
 impl MotionMode {
@@ -836,6 +855,7 @@ impl MotionMode {
             MotionMode::Chase => BALL_LOCAL_SPRINT_MS,
             MotionMode::Keeper => GK_SPEED_MS,
             MotionMode::Hold => CARRIER_SPEED_MS,
+            MotionMode::Restart => crate::RESTART_RUN_SPEED_MS,
         }
     }
 }
@@ -1417,6 +1437,32 @@ pub fn integrate_substeps_masked(
     targets: &[Option<Target>; 22],
     active: &[bool; 22],
 ) -> IntegrationReport {
+    let precision = [false; 22];
+    integrate_substeps_masked_ex(
+        states,
+        dt_total,
+        targets,
+        active,
+        &precision,
+        SEPARATION_PREDICT_EXTRA_ITERS,
+        false,
+    )
+}
+
+/// [`integrate_substeps_masked`] 的精确到达掩码形态（C1a S3c）。
+///
+/// `precision[id] == true` 的球员用 `PRECISION_ARRIVE_RADIUS_M`（0.25m）到达语义，其余
+/// 仍用 `ARRIVE_RADIUS_M`（1.0m）。S3c 的高亮参与者 / 松散球追逐者 / 重开走位者需要真正
+/// 走到事件锚点或拾取半径内，不能用 1m 到达半径提前停住。预算/预测/投影路径完全不变。
+pub fn integrate_substeps_masked_ex(
+    states: &mut [MotionState; 22],
+    dt_total: f64,
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    precision: &[bool; 22],
+    extra_iters: usize,
+    wall_tangent_fix: bool,
+) -> IntegrationReport {
     let mut report = IntegrationReport::default();
     // 余量读数的 capping 初值：窗口外 pair 的余量不小于此值；窗口内 pair 会更新。
     report.min_separation_margin_m = SEPARATION_MARGIN_MEASURE_M;
@@ -1441,7 +1487,7 @@ pub fn integrate_substeps_masked(
             sep_baseline[id] = vel_before[id];
             if let Some(t) = targets[id] {
                 // 名义子步：目标响应（零预测偏置），作为层 2 的起点。
-                let step_out = step_motion(&states[id], t.pos_m, dt, false);
+                let step_out = step_motion(&states[id], t.pos_m, dt, precision[id]);
                 let nominal_state = step_out.state;
                 nominal[id] = nominal_state;
                 let nb = resolve_boundary(
@@ -1472,6 +1518,8 @@ pub fn integrate_substeps_masked(
             targets,
             active,
             dt,
+            extra_iters,
+            wall_tangent_fix,
             &mut report,
         );
         for id in 0..states.len() {
@@ -1527,6 +1575,7 @@ pub fn integrate_substeps_masked(
             targets,
             active,
             &sep_baseline,
+            &wall_cleared,
             dt,
             step,
             SEPARATION_MIN_DIST_M,
@@ -1612,6 +1661,8 @@ fn plan_predictive_separation(
     targets: &[Option<Target>; 22],
     active: &[bool; 22],
     dt: f64,
+    extra_iters: usize,
+    wall_tangent_fix: bool,
     report: &mut IntegrationReport,
 ) -> ([Vec2; 22], [Vec2; 22]) {
     let mut planned_pos = [(0.0, 0.0); 22];
@@ -1625,7 +1676,7 @@ fn plan_predictive_separation(
     // 前就有足够时间改变速度（严格 2.2m 触发的 ablation 见 note）。
     let trigger_m = SEPARATION_PREDICT_TRIGGER_M + SEPARATION_PREDICT_TARGET_MARGIN_M;
     let dt_pos = dt.max(1e-12);
-    for iter in 0..SEPARATION_PREDICT_ITERS + SEPARATION_PREDICT_EXTRA_ITERS {
+    for iter in 0..SEPARATION_PREDICT_ITERS + extra_iters {
         let extra_round = iter >= SEPARATION_PREDICT_ITERS;
         let mut extra_round_scanned = false;
         let mut changed = false;
@@ -1655,7 +1706,7 @@ fn plan_predictive_separation(
                         planned_vel[b],
                     );
                     let wall_near = near_pitch_wall(planned_pos[a]) || near_pitch_wall(planned_pos[b]);
-                    // A：贴边 pair 用 2.2+0.60 检测/收敛门；普通 pair 仍 2.2+0.40。
+                    // A：贴边 pair 用 2.2+W（W=0.85）检测/收敛门；普通 pair 仍 2.2+0.40。
                     let pair_trigger_m = if wall_near {
                         SEPARATION_MIN_DIST_M + SEPARATION_WALL_TARGET_MARGIN_M
                     } else {
@@ -1689,17 +1740,30 @@ fn plan_predictive_separation(
                     // 但 pair 已违反硬门且**至少一人贴边**时，侧向垂线可能与位置连线近乎
                     // 正交（贴边 pair 的典型几何），预算无法转化为距离增益；此时改用
                     // **位置连线**方向。硬门 2.2m / A_MAX·dt / 0.4m 提前量均不变。
-                    let already_violating = d_min <= SEPARATION_MIN_DIST_M + 1e-9;
                     let rn = norm(r);
-                    // A（冻结）：贴边 pair 的位置连线方向 always（不再要求已违反 2.2m），
-                    // 仍只改层 2 方向选择，不改硬门/预算/普通 0.4m 提前量。
-                    let (dir_a, dir_b) = if wall_near && rn > 1e-9 {
+                    // 贴边 pair 的位置连线方向 always（S3b A 配置），仍只改层 2 方向选择，
+                    // 不改硬门/预算/普通 0.4m 提前量。
+                    let (mut dir_a, mut dir_b) = if wall_near && rn > 1e-9 {
                         report.prediction_line_directions += 1;
                         let u = scale(r, 1.0 / rn);
                         (scale(u, -1.0), u)
                     } else {
                         (scale(normal, -1.0), normal)
                     };
+                    // C1a S3c：贴墙球员的分离方向若指向场外，
+                    // 改用沿墙切向中远离对方的方向（否则该侧预算全部被 clamp 丢掉）。
+                    if wall_tangent_fix && wall_near {
+                        if near_pitch_wall(planned_pos[a])
+                            && direction_hits_wall(planned_pos[a], dir_a)
+                        {
+                            dir_a = wall_tangent_dir(planned_pos[a], planned_pos[b]);
+                        }
+                        if near_pitch_wall(planned_pos[b])
+                            && direction_hits_wall(planned_pos[b], dir_b)
+                        {
+                            dir_b = wall_tangent_dir(planned_pos[b], planned_pos[a]);
+                        }
+                    }
                     // 边界感知份额：贴墙且方向指向场外的球员不能移动，预算全给另一人，
                     // 避免「一半预算被 clamp 丢掉」导致层 2 计划仍 <2.2m。
                     let feasible_a = !direction_hits_wall(planned_pos[a], dir_a);
@@ -1783,11 +1847,13 @@ pub fn project_entry_separation(
     let mut report = IntegrationReport::default();
     let vel_before: [Vec2; 22] = std::array::from_fn(|i| states[i].vel_mps);
     // 入场缓冲：把 pair 推到 2.2m + 5cm，给第一个子步的起步加速/转向留余量。
+    let no_wall = [false; 22];
     project_same_team(
         states,
         targets,
         active,
         &vel_before,
+        &no_wall,
         dt,
         0,
         SEPARATION_MIN_DIST_M + SEPARATION_ENTRY_CUSHION_M,
@@ -1896,6 +1962,29 @@ fn near_pitch_wall(pos: Vec2) -> bool {
         || pos.1 >= PITCH_WIDTH_M - NEAR_WALL_M
 }
 
+/// C1a S3c 定向修（墙边 pair）：当贴墙 pair 的**位置连线**
+/// 方向对贴墙球员指向场外（`direction_hits_wall`）时，改为沿墙切向中**远离对方**的方向。
+///
+/// 只改层 2 的分离方向选择；2.2m 硬门、`A_MAX·dt` 总预算、普通 pair 0.4m / 贴边 W
+/// 提前量均不变。纯函数零 RNG。
+fn wall_tangent_dir(pos: Vec2, other: Vec2) -> Vec2 {
+    let away = sub(pos, other);
+    let candidates: [Vec2; 4] = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
+    let mut best = (0.0, 0.0);
+    let mut best_dot = f64::NEG_INFINITY;
+    for c in candidates {
+        if direction_hits_wall(pos, c) {
+            continue;
+        }
+        let d = dot(c, away);
+        if d > best_dot {
+            best_dot = d;
+            best = c;
+        }
+    }
+    best
+}
+
 /// 投影层（D4.5 层 3，硬不变量防御网）：积分后仍 `< SEPARATION_MIN_DIST_M` 的同队 pair
 /// 经 [`apply_separation_correction`] 按 `A_MAX·dt` 投影；每次 pair 内最多重试 3 次
 /// （「超预算缩减 ≤3 次」），仍不可行记 `constraint_infeasible`（step/pair/量）。
@@ -1904,6 +1993,7 @@ fn project_same_team(
     targets: &[Option<Target>; 22],
     active: &[bool; 22],
     vel_before: &[Vec2; 22],
+    wall_pinned: &[bool; 22],
     dt: f64,
     step: usize,
     min_dist_m: f64,
@@ -1944,8 +2034,19 @@ fn project_same_team(
                     } else {
                         report.projection_later += 1;
                     }
-                    let a_movable = targets[a].is_some();
-                    let b_movable = targets[b].is_some();
+                    // C1a S3c 定向修（wall 防御网）：以下两类球员不能承担分离份额：
+                    // ① 本子步被边界清零/重预算（`wall_pinned`），预算已交给墙脉冲；
+                    // ② 贴墙且沿位置连线推开会让位置被 clamp 回墙内（份额被浪费）。
+                    // 与预测层的 boundary-aware 份额同语义；2.2m/预算/提前量不变。
+                    let ab = sub(pa, pb);
+                    let ab_n = norm(ab);
+                    let ba = scale(ab, -1.0);
+                    let a_wall_blocked = near_pitch_wall(pa)
+                        && direction_hits_wall(pa, if ab_n > 1e-9 { scale(ab, 1.0 / ab_n) } else { (1.0, 0.0) });
+                    let b_wall_blocked = near_pitch_wall(pb)
+                        && direction_hits_wall(pb, if ab_n > 1e-9 { scale(ba, 1.0 / ab_n) } else { (-1.0, 0.0) });
+                    let a_movable = targets[a].is_some() && !wall_pinned[a] && !a_wall_blocked;
+                    let b_movable = targets[b].is_some() && !wall_pinned[b] && !b_wall_blocked;
                     if !a_movable && !b_movable {
                         continue;
                     }
@@ -2807,12 +2908,14 @@ mod tests {
         targets[2] = Some(Target { pos_m: (12.0, 10.0) });
         let active = [true; 22];
         let vel_before = [(0.0, 0.0); 22];
+        let no_wall = [false; 22];
         let mut report = IntegrationReport::default();
         project_same_team(
             &mut states,
             &targets,
             &active,
             &vel_before,
+            &no_wall,
             SIM_DT,
             0,
             SEPARATION_MIN_DIST_M,
@@ -3497,7 +3600,7 @@ mod target {
 
     /// Medium 1（排除）：高亮参与者在下一拍 planner 中被排除，不得保留上一拍目标。
     #[test]
-    fn excluded_highlight_participant_target_cleared() {
+    fn highlight_participant_target_refreshed_not_frozen() {
         let mut st = base_state();
         let mut rng = SeededRng::new(1);
         let mut events = Vec::new();
@@ -3516,7 +3619,7 @@ mod target {
         }
         assert!(
             !participants.is_empty(),
-            "1200 拍内没有高亮参与者——无法覆盖排除场景"
+            "1200 拍内没有高亮参与者——无法覆盖高亮参与者场景"
         );
         let t_end = st.highlight.as_ref().unwrap().t_end;
         assert!(t < t_end, "高亮已到 t_end（t={t}, t_end={t_end}）");
@@ -3529,13 +3632,14 @@ mod target {
                 st.target_mode[id as usize] = MotionMode::Hold;
             }
         }
-        // 同一 t 再走一次高亮分支（t < t_end ⇒ 不 finalize），excluded = participants。
+        // C1a S3c：高亮参与者不再被排除出目标规划（不再冻结）；同一 t 再走一拍，
+        // 参与者目标应被**刷新**为当前队形/hold 目标（不是残留清空）。
         crate::tick(&mut st, &mut rng, &mut events, t, &mut obs);
         for &id in &participants {
-            if id >= 0 {
+            if id >= 0 && !st.sent_off[id as usize] {
                 assert!(
-                    st.targets[id as usize].is_none(),
-                    "高亮参与者 {id} 残留上一拍 target"
+                    st.targets[id as usize].is_some(),
+                    "高亮参与者 {id} 的目标被清空（S3c 参与者应继续目标规划/连续积分）"
                 );
             }
         }

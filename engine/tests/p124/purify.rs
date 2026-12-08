@@ -183,7 +183,13 @@ pub fn counter_proof_final_third(p: &Pooled) -> RateAuc {
 /// 这**不是「结论变了」**（`final_third` 仍显著可分：0.729 ≫ 0.5），而是**探针的参照锚
 /// 随引擎版本失效**。判别力不变：任何把读数摊平到 ≈0.5 的 join bug 仍判红
 /// （0.729−0.03 = 0.699 ≫ 0.5）。
-pub const COUNTER_PROOF_EXPECTED: f64 = 0.729;
+///
+/// **C1a S3c（2026-12-08）再重锚为 0.645**：全状态 10 Hz 连续积分改变了 `forward_m/s`
+/// 的形态，同一 30-seed 管线的读数由 R6 的 0.729 移到 0.645（仍显著 ≫0.5；±0.03 钉住）。
+/// 读数出处：本仓 `engine/tests/p124_intent_observations.rs` 的
+/// `counter_proof_confirms_the_probe_is_intact` 实跑；扫描日志 `/tmp/s3c_p124_actuals2.log`
+/// （本仓内不可自证）。
+pub const COUNTER_PROOF_EXPECTED: f64 = 0.645;
 /// 反证条的容差。R6 起与 p16 同用 **±0.03**（同管线同钉值，两个数必须一起漂）：
 /// 够松以容纳池化顺序/浮点的极小扰动，够紧以让**任何把它摊平到 0.5 的 join bug** 判红
 /// （0.729−0.03 = 0.699 ≫ 0.5）。

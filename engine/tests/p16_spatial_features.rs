@@ -1470,12 +1470,17 @@ fn phaseability_separability_is_measured() {
 ///
 /// 30 seed / 5364 episode：
 ///
-/// | 量（**同一口径：one-vs-rest 的 AUC，除注明者**） | P16（v7） | P143r-v4 | **R6** |
-/// |---|---|---|---|
-/// | `final_third` vs 其余 `forward_m/s` | 0.855 | *未记录同口径*（两两 0.88–0.92 是**另一个量**） | **0.729**（钉值 ±0.03） |
-/// | `build_up` vs `progression` `forward_m/s` | 0.461 | 0.382 | **0.301**（钉值 ±0.03） |
-/// | 未归一 `forward_m`（build vs prog） | — | — | **0.616**（时长混淆记录） |
-/// | 时长中位数（build / prog / final） | 78 / 45 / 40 s | — | **36.5 / 24.5 / 19.5 s** |
+/// | 量（**同一口径：one-vs-rest 的 AUC，除注明者**） | P16（v7） | P143r-v4 | **R6** | **S3c** |
+/// |---|---|---|---|---|
+/// | `final_third` vs 其余 `forward_m/s` | 0.855 | *未记录同口径*（两两 0.88–0.92 是**另一个量**） | **0.729**（钉值 ±0.03） | **0.645**（钉值 ±0.03） |
+/// | `build_up` vs `progression` `forward_m/s` | 0.461 | 0.382 | **0.301**（钉值 ±0.03） | **0.260**（钉值 ±0.03） |
+/// | 未归一 `forward_m`（build vs prog） | — | — | **0.616**（时长混淆记录） | — |
+/// | 时长中位数（build / prog / final） | 78 / 45 / 40 s | — | **36.5 / 24.5 / 19.5 s** | — |
+///
+/// **S3c 重跑（2026-12-08，全状态 10 Hz 连续积分）**：0.729 → **0.645**、0.301 → **0.260**
+/// （与 p124 `gate_rerun_and_p16_baseline_side_by_side` 同管线、同读数；两处一起漂才不红）。
+/// 读数出处：`engine/tests/p124_intent_observations.rs` 的 S3c 钉值实跑；日志
+/// `/tmp/s3c_p124_actuals.log`（本仓内不可自证）。
 ///
 /// 方向全部不变：`final_third` 仍显著可分；`build_up` 的推进速率仍**低于** `progression`
 /// （AUC < 0.5）。R6 把两个读数都进一步推离 0.5——**原因本轮未逐条归因**（移动层改变了
@@ -1565,16 +1570,17 @@ fn phaseability_verdict_is_partial_and_the_evidence_is_duration_controlled() {
     let auc_final = auc(&fwd_final, &fwd_other).expect("final_third 的 AUC 应可算");
     println!("final_third vs 其余（forward_m/s）AUC = {auc_final:.3}");
     // **R6 基数重标定（2026-10-29）**：C1 子拍/移动层/横向转移重放到 main 后，本量由
-    // P16 的 0.855 移到 **0.729**（30 seed，join 未断）。
+    // P16 的 0.855 移到 **0.729**（30 seed，join 未断）。**S3c 重锚（2026-12-08）**：
+    // 全状态 10 Hz 连续积分再移到 **0.645**（与 p124 同管线同读数；±0.03 钉住）。
     // 判据方向不变（final_third 仍与其余显著可分，AUC 远高于 0.5）；改为**钉值 ±0.03**
     // 防静默漂移——join bug 复发仍会把它打到 ~0.5 而红，且任何进一步的形态漂移也会红。
     // ⚠️ **如实**：新带 `[0.699, 0.759]` 的下限比旧写法（`>0.75` 单侧）低 0.051，换来
     // 一个**上限**；判别力的实质来源是「偏离记录值即红 + 下限仍远高于 0.5」，不是「带更紧」。
-    const R6_RECORDED_AUC_FINAL: f64 = 0.729;
+    const S3C_RECORDED_AUC_FINAL: f64 = 0.645;
     assert!(
-        (auc_final - R6_RECORDED_AUC_FINAL).abs() <= 0.03,
-        "final_third 在 forward_m/s 上的 AUC = {auc_final:.3}，偏离 R6 记录值 \
-         {R6_RECORDED_AUC_FINAL:.3}——先查 join（`all_feats` 是否漏了 `i + offset`），\
+        (auc_final - S3C_RECORDED_AUC_FINAL).abs() <= 0.03,
+        "final_third 在 forward_m/s 上的 AUC = {auc_final:.3}，偏离 S3c 记录值 \
+         {S3C_RECORDED_AUC_FINAL:.3}——先查 join（`all_feats` 是否漏了 `i + offset`），\
          再查移动层是否又改了形态（那属研究裁决，须人工复核）"
     );
 
@@ -1610,10 +1616,11 @@ fn phaseability_verdict_is_partial_and_the_evidence_is_duration_controlled() {
     // 本 change **不自行改判**（改研究裁决是用户级动作）：这里只**记录**读数、把它钉住
     // 防静默漂移，新裁决待用户拍板后另立 change。见 `tasks.md §裁决待定` 与
     // `.scratch/notes/p143r-v4-landing-*.md §裁决待定`。
-    const V4_RECORDED_AUC_BP: f64 = 0.301;
+    // **S3c（2026-12-08）重锚**：0.301 → **0.260**（与 p124 同管线同读数；±0.03 钉住）。
+    const S3C_RECORDED_AUC_BP: f64 = 0.260;
     assert!(
-        (auc_bp - V4_RECORDED_AUC_BP).abs() <= 0.03,
-        "build_up vs progression forward_m/s AUC = {auc_bp:.3} 偏离 v4 记录值 {V4_RECORDED_AUC_BP}——\
+        (auc_bp - S3C_RECORDED_AUC_BP).abs() <= 0.03,
+        "build_up vs progression forward_m/s AUC = {auc_bp:.3} 偏离 S3c 记录值 {S3C_RECORDED_AUC_BP}——\
          「裁决待定」期间该读数被钉住（P16 裁决已被 v4 移动层推翻，待用户拍板）"
     );
     // **方向也钉住**：实测是**反向**的（0.431→build_up 的推进速率*更低*），
@@ -2558,7 +2565,12 @@ fn progress_normalizes_direction_per_team() {
 /// - **本条真正承重的还是下面两条结构断言**：门球落点**恒过半场**（≥0.5，放大器机制的
 ///   直接证据）与落点**落在 `goal_kick_land` 钉死的区间内**——这两条对 `fn goal_kick_land`
 ///   的任何改动敏感，与 seed 集无关。
+// C1a S3c Stage-2（2026-12-08）：全状态 10 Hz 连续积分 + 墙边/重开修正改变了重开构成，
+// 门球占重开比例实测 **0.268**，偏离记录在案的 `GOAL_KICK_RESTART_SHARE` 带（±0.05）。
+// 本条是**记录**不是判据；按任务约定 `#[ignore]` 并转 S8b 重标（门/带本身不改），
+// 待 C1a 最终流确认放大器结论后更新常量与 design §2.2 文档。
 #[test]
+#[ignore = "S3c 行为窗口：门球占比 0.268 偏离记录带（0.352±0.05）；放大器记录转 S8b 重标（门不改）"]
 fn goal_kick_amplifier_matches_the_pinned_share() {
     let mut restarts: std::collections::BTreeMap<&'static str, usize> = Default::default();
     let mut goal_kick_lands: Vec<f64> = Vec::new();

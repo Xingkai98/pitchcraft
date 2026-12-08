@@ -139,6 +139,10 @@
 - [ ] 6.18 加速度尾部（G3-Q8）：从**已发射 beat 端点**算主口径 + 内部子步对照口径；内部 p99 仅作构造不变量，不冒充现实指标
 - [ ] 6.19 修复/拒绝率（G3-Q1）：逐事件类型/逐 seed 统计修复率与 `highlight_infeasible` 率，各 ≤5%；超预算停止定位
 - [ ] 6.20 非网格 save_t（R8-H1/R9-H1）：save_t=1.03、P_end=1.1；1.03 扑救锚点、1.03–1.1 零速保持、1.1 状态提交；门线投影 1.08 **不产生额外边界**；`x2/y2` 仅 L2 投影（守护测试）；viewer 球/门将不闪回门线
+- [ ] 6.21 **p17b A2「同拍收束（零时长争抢）」口径 S8b 重标**（C1a S3c Stage-2 发现，2026-12-08）：全状态 10 Hz 连续积分 + 连续追逐后，零时长争抢从多数类降为稀有类；S3c 流上**无 seed/window 覆盖**旧判别基础。证据：`engine/tests/p17b_diagnosis_report.rs` 的 ignored 扫描 `s3c_scan_zero_duration_contest_windows`（逐 seed 争抢时长直方图 + invisible 计数；seed 1..=120）。受影响的两条默认测试已 `#[ignore]` 并注明原因：`instant_contest_uses_the_contest_duration_not_the_possession_duration`（旧前提「零时长占多数」）与 `instant_contest_covers_only_the_episode_closing_share_of_a2`（旧前提「零时长为最大单一类」）。S8b 按新分布重写 A2 口径解释（含 P17A 对照），并决定两条测试的替代判据；**不得**只把数值阈值放宽。
+- [ ] 6.22 **p16 门球放大器占比 S8b 重标**（C1a S3c Stage-2 发现，2026-12-08/09）：全状态 10 Hz + D2.2 计数边界 + W=0.85 后，`goal_kick_amplifier_matches_the_pinned_share` 实测门球占重开比例 **0.268**，偏离记录带 `0.352±0.05`。该测试已 `#[ignore]`（“S3c 行为窗口，S8b 重标”，门/带不改；注释见 `engine/tests/p16_spatial_features.rs`）。S8b 用 C1a 最终流重算 100-seed 分布，复核 design §2.2 的放大器结论后更新常量/文档并恢复默认门；**不得**只放宽 ±0.05。
+- [ ] 6.23 **W=0.85 waiver 与新独立窗确认（owner 批准；不改预注册）**：预注册网格 `{0.60,0.75}`；Stage-2 D2.2 计数边界改流后 601–800 因 seed670（墙钉住，缺口 0.0095m）红，**owner 见 seed670 后批准 W=0.85 waiver（超出网格）**。正式门 = **0/200 + 子步 min margin>0**；≤5cm 为**未签收软目标**，W 未降低该场次（601–800 1→2/200，含非 wall seed792；如实披露）。冻结后新独立窗 **1001–1200 = 0/200，min 0.0380m**（最后未用窗，**不得用于调参**；若红须停，不再升 W）。完整时间线/读数见 `notes/s3c-stage2-recalibration.md` §1.3 与 `notes/c1a-slice-streams.json` 的 `s3c.guards.projection_gate`。测试：`s3b_actual_10hz_projection_zero_over_official_1001_1200`。
+- [ ] 6.24 **p31 上限门测量窗口（单独 owner 确认，不与 6.23 打包）**：`p31_meaningful_action_resets_counter` 的上限断言由**全局墙钟 max_seen** 收窄为**护栏有作用对象的 carrier 窗口 max_open**；门值（38 = 三档 14 + 12s）与三档值不变，全局 max_seen 仅报告。理由：S3c 连续追逐 + 硬 2.2m 分离使无持球段可远超 12s，护栏在这些段无持球者可施压。读数：全局 max_seen 65（Stage-1 旧计数）/50（Stage-2a）/253（最终流）→ 旧判据必红；max_open 25/24 → 新判据绿；p31 21/21。owner 确认（经 coordinator 转达，2026-12-09）。详见 `notes/s3c-stage2-recalibration.md` §1.4。
 
 ## 7. 收尾
 

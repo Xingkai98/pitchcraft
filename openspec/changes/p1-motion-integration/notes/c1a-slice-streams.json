@@ -723,7 +723,7 @@
       "projection_gate": {
         "test": "s3b_actual_10hz_projection_zero_over_20_seeds + s3b_actual_10hz_projection_zero_over_official_401_600 + s3b_actual_10hz_projection_zero_over_official_601_800 + s3b_actual_10hz_projection_zero_over_official_801_1000",
         "criteria": "交接点之外的 10Hz 段 projection_triggers=0 且 constraint_infeasible=0；交接点一次性入场清理（entry_*）与 boundary_infeasible（D4.4#8）单独计数，不作硬门；交接后首段积分计入 10Hz 硬门。A 冻结后门扩展到 401–600/601–800/801–1000 三个连续窗，均须 0 投影且子步实际 min margin>0；并输出 4 个只读计数 extra_rounds/wall_trig/line_dir/extra_scans。",
-        "result": "0/20（1–20）+ 0/200（401–600）+ 0/200（601–800）+ 0/200（801–1000）；min margin 0.1001 / 0.0664 / 0.0657，三窗均 0/200≤5cm",
+        "result": "【历史·S3b 时点 W=0.60】0/20（1–20）+ 0/200（401–600）+ 0/200（601–800）+ 0/200（801–1000）；min margin 0.1001 / 0.0664 / 0.0657。**S3c 最终树（W=0.85 waiver）的读数见 `s3c.guards.projection_gate`，不要引用本节旧数。**",
         "totals_1_20": {
           "substeps": 610755,
           "beats": 366453,
@@ -1192,7 +1192,8 @@
           "min_wall_margin_m": 0.0948,
           "min_wall_margin_seed": 873,
           "wall_below_5cm": 0
-        }
+        },
+        "historical_note": "本条目记录 S3b 切片的 W=0.60 配置；S3c Stage-2 最终树为 W=0.85（owner waiver，超出预注册网格 {0.60,0.75}），读数已重录于 s3c.guards.projection_gate。"
       },
       "wall_budget": {
         "test": "substep_budget_never_exceeds_amax",
@@ -1325,6 +1326,194 @@
         "d_events_vs_s5a": 12122,
         "d_beats_vs_s5a": 12130,
         "stream_changed_vs_s5a": true
+      }
+    ]
+  },
+  "s3c": {
+    "slice": "s3c",
+    "description": "C1a S3c 切片（四态 10 Hz 连续积分：highlight/loose/restart_prep/dead_ball；finalize 在第一个 ≥t_end 的 0.1s 网格；交接点一次性入场清理预算 A_MAX·SIM_DT²；门球参数在发射 decision 预掷；tick 包装器与生产 match_events 共用 scheduler_advance）。Stage-2（2026-12-08）另含 D2.2 停滞计时边界修正（+1 移到 finalize 之前）、kickoff deterministic_flight_end 的「≥ 事实时刻第一条事件」绑定，以及按「wall 失败 state」把贴边预测提前量 0.75→0.85 的 **owner waiver**（超出预注册网格 {0.60,0.75}；修复 seed 670 的一次墙边投影不可行；正式门 0/200+min>0，5cm 为未签收软目标）。本切片是预期行为变化窗口：8/8 seed 全流哈希与 S3b 不同。不 accept golden/MODEL_VERSION；S8b 用最终流重基线。",
+    "measurement": {
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "duration_seconds": 5400,
+      "config": {
+        "match_duration_seconds": 5400
+      },
+      "stream_sha256_basis": "与 s3b 同口径：events_to_json 原始 UTF-8 JSON 串（wasm simulate 同源）的 sha256",
+      "change_basis": "逐 seed 与 s3c Stage-1 / Stage-2a 记录比较；d_events/d_beats = 最终值 − 对应列",
+      "source": "engine/src/lib.rs S3C_STREAM_SHA256/COUNTS；由 motion::metric::tests::s3c_stream_fingerprint_guard 对照",
+      "record_log": "/tmp/s3c_stream_record4.log（本仓内不可自证；Stage-1/Stage-2a 见 /tmp/s3c_stream_record2.log / /tmp/s3c_stream_record3.log）",
+      "note": "S3c 是预期行为变化窗口：8/8 seed 流哈希均变化。不得当 golden accept，也不得改 MODEL_VERSION。Stage-2a = D2.2 计数边界 + observation 绑定后的流；最终 = 另加 wall 提前量 0.75→0.85。"
+    },
+    "guards": {
+      "stream_fingerprint": "motion::metric::tests::s3c_stream_fingerprint_guard（8/8 seed sha256 + 事件/beat 计数逐位相等）",
+      "live_scheduler": "engine/tests/p15_behavior_observation.rs + lib.rs scheduler 测试：段边界 S=B∪D∪E、beat.dt∈{0.1,0.2}、finalize 在第一个 ≥t_end 的 0.1s 网格",
+      "projection_gate": {
+        "test": "s3b_actual_10hz_projection_zero_over_20_seeds + s3b_actual_10hz_projection_zero_over_official_401_600 + ..._601_800 + ..._801_1000 + ..._1001_1200",
+        "config": "W=0.85（SEPARATION_WALL_TARGET_MARGIN_M）。**owner 批准的 waiver：超出预注册网格 {0.60, 0.75}**，见 seed670 失败后批准；不是预注册值。",
+        "formal_gate": "0/200 投影触发 + 子步实际 min margin>0（硬投影门仍 2.2m；A_MAX·dt 与普通 pair 0.4m 未动）",
+        "soft_target": "≤5cm 场次**未签收为门**，仅如实披露；W=0.85 没有降低该场次：601–800 由 W=0.75 时 1/200（seed670 wall）变为 2/200（seed674 wall 0.0496；seed792 non-wall 0.0499）。",
+        "result_401_600": "0/200；min_margin_m=0.0500；below_5cm=0/200；min seed=407",
+        "result_601_800": "0/200；min_margin_m=0.0496；below_5cm=2/200（seed674 wall 0.0496；seed792 non-wall 0.0499）；wall_below_5cm=1/200",
+        "result_801_1000": "0/200；min_margin_m=0.0537；below_5cm=0/200；min seed=939",
+        "result_1001_1200": "0/200；min_margin_m=0.0380；below_5cm=2/200（seed1186 wall 0.0380；seed1146 non-wall 0.0481）；wall_below_5cm=1/200。冻结后最后未用窗，**不得用于调参**",
+        "source_logs": "/tmp/s3c_w085_windows.log（401–600/601–800/801–1000）、/tmp/s3c_window_1001_1200.log（1001–1200）——本仓内不可自证",
+        "waiver_record": "notes/s3c-stage2-recalibration.md §1.3（时间线：0.60 → 0.75 → 0.85；seed670 失败 state；正式门与 5cm 软目标披露）"
+      },
+      "observation_binding": "observation::tests::every_bound_fact_event_index_is_not_after_the_fact（deterministic_flight_end 绑定「≥ 事实时刻第一条事件」）"
+    },
+    "seeds": [
+      {
+        "seed": 1,
+        "s3c_stage1_sha256": "12c7882570eaaf56a7f1c882aadc79115a77219292382a173b46985653d54ac0",
+        "s3c_stage1_event_count": 33487,
+        "s3c_stage1_beat_count": 32439,
+        "s3c_stage2a_sha256": "f6dce2bcb399a7343ef098f936dc19d5dc3acdff152e2e133edf49df2e514eb9",
+        "s3c_stage2a_event_count": 33539,
+        "s3c_stage2a_beat_count": 32470,
+        "stream_sha256_s3c": "4f2fb1a19966ba72271be95a8f64194566f2dd1650a88898de9f53ec016214e8",
+        "event_count": 33510,
+        "beat_count": 32458,
+        "d_events_vs_stage1": 23,
+        "d_beats_vs_stage1": 19,
+        "d_events_vs_stage2a": -29,
+        "d_beats_vs_stage2a": -12,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 2,
+        "s3c_stage1_sha256": "9861ba7eff191d18a0bc6ebb9483245acc95eb6f29da7c614829e97f311f96b8",
+        "s3c_stage1_event_count": 33592,
+        "s3c_stage1_beat_count": 32519,
+        "s3c_stage2a_sha256": "6e53b2777fc2cebbe7de6d98023bf99d46998ae0727ba91400c659827b8da448",
+        "s3c_stage2a_event_count": 33556,
+        "s3c_stage2a_beat_count": 32514,
+        "stream_sha256_s3c": "d2bc131591efea6377f6532c87b1ca6715dc5a48c12fc0d69d277a8fd62dd4da",
+        "event_count": 33440,
+        "beat_count": 32391,
+        "d_events_vs_stage1": -152,
+        "d_beats_vs_stage1": -128,
+        "d_events_vs_stage2a": -116,
+        "d_beats_vs_stage2a": -123,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 3,
+        "s3c_stage1_sha256": "77c7e9a1105c23664b459c34f411ef074e47028a1e27ba69d4050e5af7502958",
+        "s3c_stage1_event_count": 33458,
+        "s3c_stage1_beat_count": 32412,
+        "s3c_stage2a_sha256": "dcb6e79d92697c394a59049340910bdeb2ef6445a1afa6473731d24143640ee8",
+        "s3c_stage2a_event_count": 33669,
+        "s3c_stage2a_beat_count": 32601,
+        "stream_sha256_s3c": "a51dd104eec835965d8e2e3b9a3b56c1e5c89508c765c60e67a665daa10409fe",
+        "event_count": 33475,
+        "beat_count": 32439,
+        "d_events_vs_stage1": 17,
+        "d_beats_vs_stage1": 27,
+        "d_events_vs_stage2a": -194,
+        "d_beats_vs_stage2a": -162,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 4,
+        "s3c_stage1_sha256": "287d5dba5917d77115a6030e67ddde6d478541cca44196e66d2cf45ee243e787",
+        "s3c_stage1_event_count": 33545,
+        "s3c_stage1_beat_count": 32474,
+        "s3c_stage2a_sha256": "75c055c93a969ebfaa132448715e8f6dc8f2c3af3b1a4098af9a52b24b29631f",
+        "s3c_stage2a_event_count": 33608,
+        "s3c_stage2a_beat_count": 32566,
+        "stream_sha256_s3c": "f7c1171f152ae18ce71b09c2a33be9ab52c620635a2658a85488e1821fada3b8",
+        "event_count": 33476,
+        "beat_count": 32448,
+        "d_events_vs_stage1": -69,
+        "d_beats_vs_stage1": -26,
+        "d_events_vs_stage2a": -132,
+        "d_beats_vs_stage2a": -118,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 5,
+        "s3c_stage1_sha256": "7aa0f56a767aeedfe22d4f374dedfe624da6d95ee30de5a1fcbcf2c7eb212dde",
+        "s3c_stage1_event_count": 33635,
+        "s3c_stage1_beat_count": 32563,
+        "s3c_stage2a_sha256": "81929c191709bb784556fff8370cc1ffb3d6e21e9da676f4ac146470356f15d3",
+        "s3c_stage2a_event_count": 33561,
+        "s3c_stage2a_beat_count": 32518,
+        "stream_sha256_s3c": "191d671e4393d8536bdcda32b6e01d3630aa4b519f327838791517ea3b68898e",
+        "event_count": 33442,
+        "beat_count": 32417,
+        "d_events_vs_stage1": -193,
+        "d_beats_vs_stage1": -146,
+        "d_events_vs_stage2a": -119,
+        "d_beats_vs_stage2a": -101,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 6,
+        "s3c_stage1_sha256": "b6b52cf358a48c02671e7036b9461e1a834a7caa865ef76f8cef6b3f10a18646",
+        "s3c_stage1_event_count": 33371,
+        "s3c_stage1_beat_count": 32322,
+        "s3c_stage2a_sha256": "a7bc8a9945c6bdea5f9563cdaaee3f42c6db48f21f2adf2d65696cfaa361a737",
+        "s3c_stage2a_event_count": 33343,
+        "s3c_stage2a_beat_count": 32499,
+        "stream_sha256_s3c": "baa574ef15834821e74c0effef0faa19fe4dea03a5833c9e87af17ac4581c50e",
+        "event_count": 33596,
+        "beat_count": 32531,
+        "d_events_vs_stage1": 225,
+        "d_beats_vs_stage1": 209,
+        "d_events_vs_stage2a": 253,
+        "d_beats_vs_stage2a": 32,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 7,
+        "s3c_stage1_sha256": "f8bc5e84dcc36e868d3d99a4de50ebc155c08db28a4c73e16437cd9e6b588032",
+        "s3c_stage1_event_count": 33466,
+        "s3c_stage1_beat_count": 32426,
+        "s3c_stage2a_sha256": "22fedbe80c79c322563e169ebebff18e6ff8f5bde7e7c0d56cf3b8b48a6fae6a",
+        "s3c_stage2a_event_count": 33442,
+        "s3c_stage2a_beat_count": 32400,
+        "stream_sha256_s3c": "cc70acbcfc941501b34d1c58b09641f6d240175ac61e46a5d4a4d56ea4c084b1",
+        "event_count": 33484,
+        "beat_count": 32450,
+        "d_events_vs_stage1": 18,
+        "d_beats_vs_stage1": 24,
+        "d_events_vs_stage2a": 42,
+        "d_beats_vs_stage2a": 50,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
+      },
+      {
+        "seed": 8,
+        "s3c_stage1_sha256": "48df07bb3d06eabb7f1bd16b194b5c37f4e1bc110540f2b1bc88c94e02ebb9db",
+        "s3c_stage1_event_count": 33519,
+        "s3c_stage1_beat_count": 32434,
+        "s3c_stage2a_sha256": "52f04a241991f6d10f38930ee7eec1df7fa05b96ea85e2e90a06da6757750a0f",
+        "s3c_stage2a_event_count": 33640,
+        "s3c_stage2a_beat_count": 32572,
+        "stream_sha256_s3c": "8d2a21e12e3f8a6a4b8f90a0b97dba87bc265941a9851cf7c94703fac00f2d6c",
+        "event_count": 33556,
+        "beat_count": 32508,
+        "d_events_vs_stage1": 37,
+        "d_beats_vs_stage1": 74,
+        "d_events_vs_stage2a": -84,
+        "d_beats_vs_stage2a": -64,
+        "stream_changed_vs_stage1": true,
+        "stream_changed_vs_stage2a": true
       }
     ]
   }
