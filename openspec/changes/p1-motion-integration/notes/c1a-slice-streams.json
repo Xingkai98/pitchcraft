@@ -692,5 +692,640 @@
         }
       }
     ]
+  },
+  "s3b": {
+    "slice": "s3b",
+    "description": "C1a S3b 切片（开放比赛段边界 S=B∪D、每段 dt∈{0.1,0.2}；决策 cadence 仍 2Hz、子步零 RNG；tick_filling_flight 用 0.19s + 传球速度带守卫；删除 dead_zone 整拍冻结与 A1 pos_m 桥）。接触标定 FOUL_PRESS_DIST_M=6.7；分离预测盲区修复 + A 冻结配置（贴边 wall 0.60 提前量、贴边位置连线 always、通用 extra6[d_min<2.3m]）。本切片是预期行为变化窗口：8/8 seed 全流哈希与 S5a 不同。不 accept golden/MODEL_VERSION；S8b 用最终流重基线。601–800 已不再是留出窗；冻结后新确认窗 801–1000。",
+    "measurement": {
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "duration_seconds": 5400,
+      "config": {
+        "match_duration_seconds": 5400
+      },
+      "stream_sha256_basis": "与 s5a 同口径：events_to_json 原始 UTF-8 JSON 串（wasm simulate 同源）的 sha256",
+      "change_basis": "逐 seed 与 s5a.stream_sha256_s5a / s5a 计数比较；d_events/d_beats = S3b − S5a",
+      "source": "engine/src/lib.rs S3B_STREAM_SHA256/COUNTS；由 motion::metric::tests::s3b_stream_fingerprint_guard 对照",
+      "note": "S3b 是预期行为变化窗口：8/8 seed 流哈希均变化。不得当 golden accept，也不得改 MODEL_VERSION。"
+    },
+    "guards": {
+      "stream_fingerprint": "motion::metric::tests::s3b_stream_fingerprint_guard（8/8 seed sha256 + 事件/beat 计数逐位相等）",
+      "zero_pos_m_bridge_references": "engine 源码守卫：生产路径无 sync_pos_m_from_pos 调用；st.pos/st.ball_pos 只由 m_to_norm(motion.pos_m/ball_motion.pos_m) 产生",
+      "scheduler_boundary_table_0_1s": "开放比赛段边界 S=B∪D，beat.dt∈{0.1,0.2} 且 t+dt 对齐下一 beat/切段事件",
+      "projection_gate": {
+        "test": "s3b_actual_10hz_projection_zero_over_20_seeds + s3b_actual_10hz_projection_zero_over_official_401_600 + s3b_actual_10hz_projection_zero_over_official_601_800 + s3b_actual_10hz_projection_zero_over_official_801_1000",
+        "criteria": "交接点之外的 10Hz 段 projection_triggers=0 且 constraint_infeasible=0；交接点一次性入场清理（entry_*）与 boundary_infeasible（D4.4#8）单独计数，不作硬门；交接后首段积分计入 10Hz 硬门。A 冻结后门扩展到 401–600/601–800/801–1000 三个连续窗，均须 0 投影且子步实际 min margin>0；并输出 4 个只读计数 extra_rounds/wall_trig/line_dir/extra_scans。",
+        "result": "0/20（1–20）+ 0/200（401–600）+ 0/200（601–800）+ 0/200（801–1000）；min margin 0.1001 / 0.0664 / 0.0657，三窗均 0/200≤5cm",
+        "totals_1_20": {
+          "substeps": 610755,
+          "beats": 366453,
+          "boundary_infeasible": 305,
+          "min_margin_m": 0.1009,
+          "min_margin_seed": 19,
+          "min_margin_pair": [
+            1,
+            4
+          ],
+          "extra_rounds": 385971,
+          "wall_trig": 1667,
+          "line_dir": 14115,
+          "extra_scans": 42318090,
+          "projection_triggers": 0,
+          "constraint_infeasible": 0
+        },
+        "totals_official_401_600": {
+          "seeds": 200,
+          "substeps": 6103450,
+          "beats": 3662070,
+          "boundary_infeasible": 2280,
+          "projection_triggers": 0,
+          "constraint_infeasible": 0,
+          "extra_rounds": 3837724,
+          "wall_trig": 16826,
+          "line_dir": 140074,
+          "extra_scans": 420431114,
+          "min_margin_m": 0.1001,
+          "min_margin_seed": 541,
+          "min_margin_pair": [
+            12,
+            15
+          ],
+          "below_5cm": 0,
+          "min_wall_margin_m": 0.1056,
+          "min_wall_margin_seed": 517,
+          "wall_below_5cm": 0
+        },
+        "totals_official_601_800": {
+          "seeds": 200,
+          "substeps": 6095260,
+          "beats": 3657156,
+          "boundary_infeasible": 2420,
+          "projection_triggers": 0,
+          "constraint_infeasible": 0,
+          "extra_rounds": 3839793,
+          "wall_trig": 15431,
+          "line_dir": 129212,
+          "extra_scans": 420856460,
+          "min_margin_m": 0.0664,
+          "min_margin_seed": 643,
+          "min_margin_pair": [
+            14,
+            19
+          ],
+          "below_5cm": 0,
+          "min_wall_margin_m": 0.1111,
+          "min_wall_margin_seed": 634,
+          "wall_below_5cm": 0
+        },
+        "blindspot_regressions": [
+          "s3b_projection_blindspot_seed29",
+          "s3b_projection_blindspot_seed484"
+        ],
+        "seeds_1_20": [
+          {
+            "seed": 1,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 72,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 5,
+            "min_margin_m": 0.1274,
+            "min_margin_pair": [
+              17,
+              20
+            ],
+            "substeps": 31815,
+            "beats": 19089,
+            "extra_rounds": 20182,
+            "wall_trig": 10,
+            "line_dir": 91,
+            "extra_scans": 2220020
+          },
+          {
+            "seed": 2,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 59,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 17,
+            "min_margin_m": 0.1103,
+            "min_margin_pair": [
+              15,
+              19
+            ],
+            "substeps": 29370,
+            "beats": 17622,
+            "extra_rounds": 18721,
+            "wall_trig": 49,
+            "line_dir": 428,
+            "extra_scans": 2059310
+          },
+          {
+            "seed": 3,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 68,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 21,
+            "min_margin_m": 0.1187,
+            "min_margin_pair": [
+              11,
+              13
+            ],
+            "substeps": 31375,
+            "beats": 18825,
+            "extra_rounds": 19780,
+            "wall_trig": 112,
+            "line_dir": 960,
+            "extra_scans": 2175800
+          },
+          {
+            "seed": 4,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 67,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 11,
+            "min_margin_m": 0.1034,
+            "min_margin_pair": [
+              5,
+              9
+            ],
+            "substeps": 30965,
+            "beats": 18579,
+            "extra_rounds": 19831,
+            "wall_trig": 61,
+            "line_dir": 400,
+            "extra_scans": 2181410
+          },
+          {
+            "seed": 5,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 60,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 25,
+            "min_margin_m": 0.1287,
+            "min_margin_pair": [
+              11,
+              14
+            ],
+            "substeps": 30265,
+            "beats": 18159,
+            "extra_rounds": 18999,
+            "wall_trig": 104,
+            "line_dir": 868,
+            "extra_scans": 2089890
+          },
+          {
+            "seed": 6,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 55,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 23,
+            "min_margin_m": 0.1042,
+            "min_margin_pair": [
+              2,
+              3
+            ],
+            "substeps": 30540,
+            "beats": 18324,
+            "extra_rounds": 17391,
+            "wall_trig": 103,
+            "line_dir": 790,
+            "extra_scans": 1774290
+          },
+          {
+            "seed": 7,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 56,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 9,
+            "min_margin_m": 0.1114,
+            "min_margin_pair": [
+              11,
+              14
+            ],
+            "substeps": 30445,
+            "beats": 18267,
+            "extra_rounds": 19556,
+            "wall_trig": 83,
+            "line_dir": 603,
+            "extra_scans": 2151160
+          },
+          {
+            "seed": 8,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 54,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 20,
+            "min_margin_m": 0.1023,
+            "min_margin_pair": [
+              12,
+              15
+            ],
+            "substeps": 30315,
+            "beats": 18189,
+            "extra_rounds": 19276,
+            "wall_trig": 86,
+            "line_dir": 624,
+            "extra_scans": 2120360
+          },
+          {
+            "seed": 9,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 64,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 10,
+            "min_margin_m": 0.1065,
+            "min_margin_pair": [
+              8,
+              10
+            ],
+            "substeps": 29860,
+            "beats": 17916,
+            "extra_rounds": 18792,
+            "wall_trig": 66,
+            "line_dir": 407,
+            "extra_scans": 2067120
+          },
+          {
+            "seed": 10,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 73,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 1,
+            "boundary_infeasible": 12,
+            "min_margin_m": 0.1021,
+            "min_margin_pair": [
+              11,
+              14
+            ],
+            "substeps": 31145,
+            "beats": 18687,
+            "extra_rounds": 19673,
+            "wall_trig": 113,
+            "line_dir": 1115,
+            "extra_scans": 2164030
+          },
+          {
+            "seed": 11,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 52,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 12,
+            "min_margin_m": 0.1051,
+            "min_margin_pair": [
+              12,
+              15
+            ],
+            "substeps": 29625,
+            "beats": 17775,
+            "extra_rounds": 18949,
+            "wall_trig": 215,
+            "line_dir": 1989,
+            "extra_scans": 2084390
+          },
+          {
+            "seed": 12,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 72,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 14,
+            "min_margin_m": 0.1067,
+            "min_margin_pair": [
+              7,
+              10
+            ],
+            "substeps": 30370,
+            "beats": 18222,
+            "extra_rounds": 19183,
+            "wall_trig": 47,
+            "line_dir": 503,
+            "extra_scans": 2110130
+          },
+          {
+            "seed": 13,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 61,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 14,
+            "min_margin_m": 0.1139,
+            "min_margin_pair": [
+              11,
+              14
+            ],
+            "substeps": 30015,
+            "beats": 18009,
+            "extra_rounds": 19341,
+            "wall_trig": 68,
+            "line_dir": 597,
+            "extra_scans": 2127510
+          },
+          {
+            "seed": 14,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 73,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 24,
+            "min_margin_m": 0.1286,
+            "min_margin_pair": [
+              11,
+              13
+            ],
+            "substeps": 30850,
+            "beats": 18510,
+            "extra_rounds": 19848,
+            "wall_trig": 119,
+            "line_dir": 942,
+            "extra_scans": 2183280
+          },
+          {
+            "seed": 15,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 60,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 13,
+            "min_margin_m": 0.1173,
+            "min_margin_pair": [
+              7,
+              10
+            ],
+            "substeps": 30115,
+            "beats": 18069,
+            "extra_rounds": 19023,
+            "wall_trig": 119,
+            "line_dir": 978,
+            "extra_scans": 2092530
+          },
+          {
+            "seed": 16,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 51,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 10,
+            "min_margin_m": 0.1399,
+            "min_margin_pair": [
+              2,
+              7
+            ],
+            "substeps": 30885,
+            "beats": 18531,
+            "extra_rounds": 19689,
+            "wall_trig": 82,
+            "line_dir": 628,
+            "extra_scans": 2165790
+          },
+          {
+            "seed": 17,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 65,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 16,
+            "min_margin_m": 0.1144,
+            "min_margin_pair": [
+              0,
+              1
+            ],
+            "substeps": 31000,
+            "beats": 18600,
+            "extra_rounds": 19711,
+            "wall_trig": 46,
+            "line_dir": 415,
+            "extra_scans": 2168210
+          },
+          {
+            "seed": 18,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 62,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 20,
+            "min_margin_m": 0.1165,
+            "min_margin_pair": [
+              2,
+              6
+            ],
+            "substeps": 30160,
+            "beats": 18096,
+            "extra_rounds": 19234,
+            "wall_trig": 49,
+            "line_dir": 509,
+            "extra_scans": 2115740
+          },
+          {
+            "seed": 19,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 49,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 22,
+            "min_margin_m": 0.1009,
+            "min_margin_pair": [
+              1,
+              4
+            ],
+            "substeps": 30580,
+            "beats": 18348,
+            "extra_rounds": 19235,
+            "wall_trig": 64,
+            "line_dir": 577,
+            "extra_scans": 2115850
+          },
+          {
+            "seed": 20,
+            "projection_triggers": 0,
+            "entry_projection_triggers": 62,
+            "constraint_infeasible": 0,
+            "entry_infeasible": 0,
+            "boundary_infeasible": 7,
+            "min_margin_m": 0.1534,
+            "min_margin_pair": [
+              11,
+              14
+            ],
+            "substeps": 31060,
+            "beats": 18636,
+            "extra_rounds": 19557,
+            "wall_trig": 71,
+            "line_dir": 691,
+            "extra_scans": 2151270
+          }
+        ],
+        "totals_official_801_1000": {
+          "seeds": 200,
+          "substeps": 6076025,
+          "beats": 3645615,
+          "boundary_infeasible": 2350,
+          "projection_triggers": 0,
+          "constraint_infeasible": 0,
+          "extra_rounds": 3825954,
+          "wall_trig": 16856,
+          "line_dir": 140239,
+          "extra_scans": 419133679,
+          "min_margin_m": 0.0657,
+          "min_margin_seed": 998,
+          "min_margin_pair": [
+            0,
+            4
+          ],
+          "below_5cm": 0,
+          "min_wall_margin_m": 0.0948,
+          "min_wall_margin_seed": 873,
+          "wall_below_5cm": 0
+        }
+      },
+      "wall_budget": {
+        "test": "substep_budget_never_exceeds_amax",
+        "criteria": "所有子步（含 boundary-wall 路径）提交速度 |Δv| ≤ A_MAX·SIM_DT=0.8 m/s；墙清零脉冲超出部分在后续子步继续衰减。5 seed × 300s（含 seed6/17 wall 覆盖）防止 anti-vacuity。",
+        "result": "max_dv=0.800000；boundary_infeasible=7；proj_triggers=0；separation_infeasible=0"
+      },
+      "arrive_radius_m": 1.0,
+      "fill_flight_seconds": 0.19,
+      "pass_speed_band_mps": [
+        10.0,
+        25.0
+      ],
+      "projection_blindspot_fix": {
+        "mechanism": "预测层边界感知份额：贴墙且方向指向场外的球员不分配预算；pair 已违反硬门且至少一人贴边时改用位置连线方向；入场用 S5a harness 同语义的 2.25m 缓冲。",
+        "hard_limits_unchanged": "2.2m 分离门 / A_MAX·dt 预算 / 0.4m 提前量均未放宽。",
+        "evidence": "seed29/484 回归 + 官方 401–600 200-seed 0 投影"
+      },
+      "a_freeze": {
+        "config": "W=0.60 (wall-near detection/convergence gate 2.80m); wall-near position-line always; universal extra6 for d_min<2.2+0.1m",
+        "frozen": true,
+        "nonlinear_minimal_set": true,
+        "single_component_ablations_red": {
+          "no_extra": "seed616 -0.0161m",
+          "no_wall": "seed608/632/756",
+          "no_line": "seed620 -0.0518m"
+        },
+        "residual_risk": {
+          "boundary_infeasible_401_600": 2280,
+          "boundary_infeasible_601_800": 2420,
+          "boundary_infeasible_801_1000": 2350,
+          "baseline_B_401_600": 1947,
+          "baseline_B_601_800": 2151,
+          "hard_gate": false
+        }
+      }
+    },
+    "seeds": [
+      {
+        "seed": 1,
+        "s5a_sha256_before": "4284b689e428d192a29997aab974ec192ff021d6ac54c62e4b05874e0e8f27b7",
+        "s5a_event_count_before": 11748,
+        "s5a_beat_count_before": 10744,
+        "stream_sha256_s3b": "7a84ebe2a14eff8f62d12bea5419801d999293eec779b889396cef03ee762e1a",
+        "event_count": 24475,
+        "beat_count": 23486,
+        "d_events_vs_s5a": 12727,
+        "d_beats_vs_s5a": 12742,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 2,
+        "s5a_sha256_before": "b61bac1aa5b3c46fbd53514f755a5a4df21f5b13df506841bbcf67fb5d6d6d0c",
+        "s5a_event_count_before": 11686,
+        "s5a_beat_count_before": 10730,
+        "stream_sha256_s3b": "42e4abf7e06ed43d648df6310aa55d65d94ffdf9a093331c03bf867c9fc19f23",
+        "event_count": 23450,
+        "beat_count": 22484,
+        "d_events_vs_s5a": 11764,
+        "d_beats_vs_s5a": 11754,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 3,
+        "s5a_sha256_before": "fe5bb8c1a687e25366432dd515c31893ab2417f2a7181d41f31dea9ca4b5835c",
+        "s5a_event_count_before": 11718,
+        "s5a_beat_count_before": 10740,
+        "stream_sha256_s3b": "b8ea2cf0645687662ca4cbb0cdf67f6c1223ae318491fce91d2674774c77aa64",
+        "event_count": 24290,
+        "beat_count": 23301,
+        "d_events_vs_s5a": 12572,
+        "d_beats_vs_s5a": 12561,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 4,
+        "s5a_sha256_before": "19898fbf3a30237b798fd561c2bdea4138c506e8f42f55b013c5fc1b5fc19b19",
+        "s5a_event_count_before": 11714,
+        "s5a_beat_count_before": 10723,
+        "stream_sha256_s3b": "134814ec2fc5581176531b5ebb65087a4ba5f7923e6b2df9b5632e0e47daf526",
+        "event_count": 24135,
+        "beat_count": 23125,
+        "d_events_vs_s5a": 12421,
+        "d_beats_vs_s5a": 12402,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 5,
+        "s5a_sha256_before": "64c9836644a5f9f5ed94eda4ac2e0fc694e29e1fbfb8f229f97bdceceb22d0d9",
+        "s5a_event_count_before": 11712,
+        "s5a_beat_count_before": 10754,
+        "stream_sha256_s3b": "fb56af79847146da5baed608999f17ff6268e844f78fb5d9887f61fbb09d3f3e",
+        "event_count": 23833,
+        "beat_count": 22831,
+        "d_events_vs_s5a": 12121,
+        "d_beats_vs_s5a": 12077,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 6,
+        "s5a_sha256_before": "5db44ea2903b6d6856641df177864d4f09ba3d5b385fb419b1e64fb38d1e5182",
+        "s5a_event_count_before": 11706,
+        "s5a_beat_count_before": 10736,
+        "stream_sha256_s3b": "74e5f3f17bf0df4301be2ef7893f506eec526f90e1421607348af2b5173e024f",
+        "event_count": 23940,
+        "beat_count": 22966,
+        "d_events_vs_s5a": 12234,
+        "d_beats_vs_s5a": 12230,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 7,
+        "s5a_sha256_before": "f610ea20e18b93127a8bf8837883fa53b725611feb8f60bd69bb8b39da01bdc6",
+        "s5a_event_count_before": 11729,
+        "s5a_beat_count_before": 10758,
+        "stream_sha256_s3b": "2ec4c29f6af3850820ca118a911d3718daca687183a6889514d8bf08882b142a",
+        "event_count": 23887,
+        "beat_count": 22929,
+        "d_events_vs_s5a": 12158,
+        "d_beats_vs_s5a": 12171,
+        "stream_changed_vs_s5a": true
+      },
+      {
+        "seed": 8,
+        "s5a_sha256_before": "de68af5f2a893c345dca0c87b1ba0ccbd420273027d07e5c4237b919b678ac1d",
+        "s5a_event_count_before": 11724,
+        "s5a_beat_count_before": 10742,
+        "stream_sha256_s3b": "ebcee96bd750ce3e878d441390fcfb2eeb3cccea60b3c7b9f6d5844a2600ca94",
+        "event_count": 23846,
+        "beat_count": 22872,
+        "d_events_vs_s5a": 12122,
+        "d_beats_vs_s5a": 12130,
+        "stream_changed_vs_s5a": true
+      }
+    ]
   }
 }

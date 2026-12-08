@@ -687,7 +687,8 @@ S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；
 - `projection_trigger_zero_over_20_seeds_harness`（失败即停）。
 - `separation_side_choice_deterministic`、`separation_prediction_horizon_075`。
 - `full_match_same_team_spacing_ge_2m`：S5a 的 2Hz 路径**只报告**（infeasible 可能偏多）；
-  S3b 10Hz 实际调度再作为硬门复跑。
+  **S3b 只做开放比赛 10Hz 的分离/投影硬门**；全状态 p53 硬门在 S3c（高亮/重开仍 2Hz，
+  S3b 跑必红）。
 
 **预期红**：预算化会改变分离几何 → golden/L1 预期移动；不 accept（S8b 重基线）。
 2Hz 的 `constraint_infeasible` 可能偏多，**只逐 seed 报告，不在 S5a 判门**；硬门在 S3b。
@@ -702,12 +703,16 @@ S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；
   投影触发（严格版会真实触发并红）；gain=1.5/0.5m 不是最小解，不采用。
 - 入场清理：状态切换时用层 3 硬预算把既有 pair 推到 `2.2 + 0.05m`，单独记
   `entry_pairs/entry_infeasible`，不计入 `projection_triggers`。
-- **S3b 硬门清单（S5a 2Hz 只报告，不得静默放掉）**：
-  `p53_same_team_spacing_ge_2m` 的 `below_2_0 == 0` 且 `worst >= 2.0m`
-  （S5a 10-seed 读数：worst=0.9189m、below_2_0=1）；
-  `p53_same_team_spacing_holds_between_anchors` 的 `below_2_0 == 0`
-  （S5a 8-seed 读数：worst=0.6612m、at_or_below_2.0=376）；
-  `full_match_same_team_spacing_ge_2m` 的 `at_or_below_2.0 == 0`（S5a seed1 为 0）。
+- **验收边界（审阅修订）**：
+  - **S3b 只判开放比赛 10Hz**：分离/投影硬门 + 20-seed `projection_triggers=0`；
+    **不跑全状态 p53 硬门**（高亮/重开/死球仍 2Hz，S3b 跑必红）。
+  - **S3c 才判全状态 p53 硬门**（高亮/松散球/重开/死球连续积分完成后）：
+    `p53_same_team_spacing_ge_2m` 的 `below_2_0 == 0` 且 `worst >= 2.0m`
+    （S5a 10-seed 读数：worst=0.9189m、below_2_0=1）；
+    `p53_same_team_spacing_holds_between_anchors` 的 `below_2_0 == 0`
+    （S5a 8-seed 读数：worst=0.6612m、at_or_below_2.0=376）；
+    `full_match_same_team_spacing_ge_2m` 的 `at_or_below_2.0 == 0`（S5a seed1 为 0）。
+    这些读数在 S3b 只作报告，不作门。
 - S5a 2Hz `constraint_infeasible` 实测范围 **152–234 次/场**（20 seed），只报告。
 - **p32 定向诊断**（S5A 309 vs 期望 270.78，95% CI [239.9,301.7]，n=3263）：偏差 +38.2
   分散在 8 seed（seed4 最大 +12.3；仅 seed2 为负），且全部集中在贴防桶；中距桶
@@ -725,6 +730,10 @@ S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；
   **owner 裁决（2026-12-06）**：接受新发现、**阈值不放宽**；按「记录 + 钉值 +
   断言仍越线」更新 p124 裁决/记录（`tasks.md §S5a 复跑裁决改写`），其余行仍按 0.15 判；
   **S8b 任务**：用 C1a 最终流重跑确认（含 300-seed 口径）后再由 owner 决定 15B/phase。
+- **p124 R6 `drop_passcount/pressure_share`（A 冻结，2026-12-08）**：A 流 AUC=**0.346**
+  （|Δ|=0.154）越过 0.15；按 owner 规则「接受新发现→改写裁决，0.15 不放宽」，在净化
+  测试中钉值 **0.346 ±0.03** 并断言**仍越线**，其余非循环特征仍 ≤0.15；**S8b 任务**：
+  用 C1a 完整流重跑确认。
 - **p15/observation 定向夹具重采（2026-12-06，同一判据）**：
   - 三形态（episode / restart 未 taken / restart 已 taken，5400）：S5a 后旧候选全失效；
     debug/release 扫 seed 1..=120/800，取 **70 / 11 / 6**（计数 1/1/1，均不在
@@ -790,11 +799,23 @@ S2c 把 planner 目标与**决策几何**迁到 `pos_m/ball_m` + 米制距离；
   `pos_m = st.pos`/`ball_m = st.ball_pos`；`motion_authoritative_pos_projection`：
   每个段边界 `st.pos == m_to_norm(motion.pos_m)` 且
   `st.ball_pos == m_to_norm(ball_motion.pos_m)`。
+- **扩展硬门（2026-12-08 审阅）**：
+  `s3b_actual_10hz_projection_zero_over_official_401_600`（官方 401–600 的 0/200
+  非入场投影/分离不可行探针）+ `s3b_projection_blindspot_seed29` /
+  `s3b_projection_blindspot_seed484`（边界盲区 0 投影回归；2.2m/A_MAX/0.4m 不变）。
 
-**预期红**：`realism.rs` 的 L2 beat gap（旧 `{0.5,1.0}`）、所有 golden（`gm_canary_seeds`）、
-`p16` 位置投影、benchmark 哨兵、viewer/interpretation 测试（若运行）。这些是预期 red，
-S7/S8b 统一迁移；本切片内先更新 `l2_beat_gap_allowed_set_is_exact` 到新路径集合，
-但 golden **不在本切片 accept**。
+**验收边界（审阅修订）**：S3b **只判开放比赛 10Hz** 的分离/投影硬门与
+20-seed `projection_triggers=0`；**不跑** `p53` 全状态/高亮/重开 `<2.0m` 硬门
+（这些状态仍 2Hz，S3b 跑必红）。全状态 p53 硬门移到 S3c。
+
+**预期处理**：`realism.rs` 的 L2 beat gap 已在本切片更新到新路径集合（不再预期红）；
+所有 golden（`gm_canary_seeds`）**预期红**；`p16` 位置投影
+（`state_snapshots_are_per_tick_and_bit_identical` /
+`state_snapshot_positions_match_the_beat_projection_bit_for_bit`，S3b 5Hz beat vs 2Hz
+快照语义，S7 迁移）与 `p16`
+`phaseability_verdict_is_partial_and_the_evidence_is_duration_controlled`
+（S3b 流改变记录 AUC，S8b 重标）在本切片加 `#[ignore]` 迁移；benchmark 哨兵、
+viewer/interpretation 测试（若运行）预期红。golden **不在本切片 accept**。
 
 **验收**
 ```bash
@@ -805,6 +826,42 @@ cd engine && cargo test --lib substep_budget_never_exceeds_amax
 ```
 
 **回滚点**：S5a 绿 commit。
+
+### S3c 前置 — 投影余量预注册与实测（2026-12-08 对抗审阅）
+
+**预注册**：普通 pair 仍用 `2.2 + 0.4m`；贴边（`near_pitch_wall` ≤0.25m）pair 的 wall
+专用提前量候选 `W ∈ {0.60, 0.75}`（检测/收敛门 `2.2 + W`），并测试“贴边 pair 始终用
+位置连线方向”；另测通用额外 Gauss-Seidel 收敛轮 `E ∈ {0, 6}`（仅对 `d_min < 2.3m`
+的 pair）。**判据**：官方 401–600 0/200 且子步实际最小余量 `min(d − 2.2m) > 5cm`；
+ablation 去掉 wall 余量应复现 seed543/seed29 红。2.2m 硬门、A_MAX·dt、0.4m 通用提前量
+不得放宽。
+
+**实测**（隔离副本）：
+- baseline（W 不特殊、E=0）：官方 0/200，min 余量 **0.0083m**，9/200 ≤5cm。
+- W=0.75（无 E/连线）：官方红 seed525 0.5127m。
+- W=0.60（无 E/连线）：0/200，min **0.0008m**，7/200 ≤5cm。
+- W=0.60 + 贴边位置连线：0/200，min **0.0222m**，4/200 ≤5cm。
+- W=0.60 + 连线 + E=6：**0/200，min 0.1001m，0/200 ≤5cm，wall min 0.1056m**。
+- 去 W/连线、保留 E=6：官方**红 seed553** t=2442.8 pair(17,18) 0.0426m；seed543/29
+  被 E=6 补偿为绿。去 E、保留 W/连线：0/200 但 min 0.0222m。
+
+**结论**：纯 wall 专用余量无法把 401–600 全局最小余量稳定做到 >5cm；联合候选达标但
+指定 ablation（seed543/29 红）未复现，wall 余量与额外迭代存在冗余。按“无法稳定 >5cm /
+不硬签”要求，**本切片不采用 wall 余量**，`FOUL_PRESS_DIST_M` 维持 6.7；候选（联合/
+当前基线/纯 wall）与代价见 `notes/s3b-contact-calibration.md` §5.4。
+
+**Owner 决定（2026-12-08）：选 B（当前 6.7 基线），A/C 不采用。** S3c 预注册门 = 401–600
+与 601–800 均 0 投影且 min margin>0。独立窗 601–800 实测 **红 seed607**
+（t=2239.6 pair(12,16) proj=3/sep_inf=2，min −0.0478m），预注册门未满足，S3b 停止提交；
+详见 `notes/s3b-contact-calibration.md` §5.5。
+
+**2026-12-08 owner 条件收口：采纳 A（W=0.60 + 贴边线 always + 通用 extra6[d_min<2.3m]），
+冻结不再调参。** 401–600 与 601–800 均 **0/200**（min 0.1001 / 0.0664，两窗
+0/200≤5cm）；三件套为**非线性最小必要集**（单件 ablation 失败记录保留，不宣称单件
+充分）。601–800 **不再是留出窗**；冻结后的新确认窗为 **801–1000**（0 投影 + min>0，
+红则停止报告、不调参）。残余风险：`boundary_infeasible` 2280/2420（B 1947/2151）
+列为非恶化报告项，不作硬门。诊断/候选/计数器见 `notes/s3b-contact-calibration.md`
+§5.6–§5.7。
 
 ### S3c — 高亮/松散球/重开/死球连续积分
 
@@ -829,12 +886,20 @@ cd engine && cargo test --lib substep_budget_never_exceeds_amax
 - `beat_order_events_before_beat_same_t`：同 t 非 beat 事件先。
 - `finalize_first_grid_ge_t_end`：t_end=1.03 ⇒ 1.1；t_end=1.0 ⇒ 1.0。
 - `terminal_no_beats_after_dur` / `terminal_last_short_dt`。
+- **全状态 p53 硬门（S3c 才判）**：`p53_same_team_spacing_ge_2m` 的
+  `below_2_0 == 0` 且 `worst >= 2.0m`；`p53_same_team_spacing_holds_between_anchors` 的
+  `below_2_0 == 0`；`full_match_same_team_spacing_ge_2m` 的 `at_or_below_2.0 == 0`。
+  高亮/松散球/重开/死球全部连续积分完成后再跑；S5a/S3b 只报告。
+
+**验收边界（审阅修订）**：S3c 收口后，高亮/松弛球/重开/死球与开放比赛统一 10Hz，
+此时才把 `p53` `<2.0m` 硬门转为正式门；S3b 的开放比赛 10Hz 门不替代它。
 
 **预期红**：`p6_*`（事件结构/同刻顺序）、`p53_*`（高亮/分离）、`p15` 源扫描（排空循环）、
 `gm_canary_seeds`、L1 体量。迁移测试与实现同批；golden 留 S8b。
 
 **验收**：`cargo test --test realism l2_` + `cargo test --lib p6_` +
-`cargo test --test p16_spatial_features`（快照点仍在 S7 改，先看红在哪）。
+`cargo test --test p16_spatial_features`（快照点仍在 S7 改，先看红在哪）+
+`cargo test --lib p53_`（全状态硬门在 S3c 绿）。
 
 **回滚点**：S3b 绿 commit（若 S3b 未全绿，禁止进 S3c）。
 
@@ -1702,14 +1767,14 @@ saved shot 段内采样（`save_t` 在段中不闪回门线）。
 验收：cd engine && cargo test --test realism l2_beat_gap_allowed_set_is_exact；
        cd engine && cargo test --lib scheduler_；
        cargo test --lib substep_budget_never_exceeds_amax
-证据：0–1s dt 表；每条 beat t+dt=下一边界；实际 10Hz 逐子步 ≤A_MAX·dt 且
-       constraint_infeasible 计数/量；五类状态无 dead-zone 冻结；同 seed 每 decision
-       RNG 状态与 S2c 相同；零桥引用且 st.pos/st.ball_pos =
-       m_to_norm(motion.pos_m/ball_motion.pos_m)；
-       golden/benchmark 预期红清单。
+证据：0–1s dt 表；每条 beat t+dt=下一边界；开放比赛 10Hz 逐子步 ≤A_MAX·dt 且
+       constraint_infeasible 计数/量；20-seed 投影触发=0；五类状态无 dead-zone 冻结；
+       同 seed 每 decision RNG 状态与 S2c 相同；零桥引用且 st.pos/st.ball_pos =
+       m_to_norm(motion.pos_m/ball_motion.pos_m)；golden/benchmark 预期红清单。
 禁止：改 decision cadence（仍 2Hz）；在子步调用 tick/计时器；保留 dead-zone；
-       只改开放比赛而让门将/重开/松球/死球继续冻结；留无预算路径；
-       保留 A1 桥；本切片 accept golden 或改 L1 带。
+       只改开放比赛而让门将/重开/松球/死球继续冻结；留无预算路径；保留 A1 桥；
+       **在本切片跑/判 p53 全状态 `<2.0m` 硬门**（高亮/重开仍 2Hz，必红；留 S3c）；
+       本切片 accept golden 或改 L1 带。
 回滚：S5a 绿点。
 ```
 
@@ -1721,11 +1786,12 @@ saved shot 段内采样（`save_t` 在段中不闪回门线）。
 允许改：engine/src/lib.rs（tick/advance_*/emit_*/finalize_highlight/beat_event）、
        engine/src/motion.rs、engine/tests 的 p6/p53/p15 迁移。
 验收：cd engine && cargo test --test realism l2_；cd engine && cargo test --lib p6_；
-       cd engine && cargo test --test p16_spatial_features
+       cd engine && cargo test --test p16_spatial_features；cd engine && cargo test --lib p53_
 证据：highlight 连续、loose 状态转移只在 0.1 网格、3s 死球相邻 beat gap≤2.0、
-       finalize 首个 ≥t_end 网格、终场短 dt；生产段 beat_event 调用只剩 emit_segment/定义。
+       finalize 首个 ≥t_end 网格、终场短 dt；生产段 beat_event 调用只剩 emit_segment/定义；
+       **全状态 p53 硬门绿**（`below_2_0==0 && worst>=2.0m`，高亮/松散球/重开/死球都 10Hz 后）。
 禁止：在 emit/finalize 内再发 beat；高亮期发 main/ball；用位置投影算 finalize；
-       本切片 accept golden。
+       在本切片前跑/判 p53 全状态门；本切片 accept golden。
 回滚：S3b 绿点。
 ```
 
@@ -1957,3 +2023,4 @@ saved shot 段内采样（`save_t` 在段中不闪回门线）。
 | owner：L1 | §0.2、§5.6、S8b、§7.5 | 已决 gate 401–600、留出 201–320；留出不参与调参 |
 | owner：viewer | §0.1、§5.3、§7.3 | 已决 viewer 最小兼容是 C1a 前置（S8a），先于 S9a/S8b |
 | S2b 审阅：两套预算口径 | §S2b、§S5a、S3b、S2b/S5a/S3b brief | 观测口径 = decision 拍 `|Δpos|>A_MAX·DECISION_DT`，只报告；硬口径 = `motion::apply_separation_correction` 的 `|Δv|≤A_MAX·dt_sim`/`|Δpos|≤A_MAX·dt_sim²`（0.1s=0.08m）；S5a/S3b 硬门只认后者，禁止拿 S2b 计数当 20-seed 门；0.2m/0.1s 两口径都断言（观测不超、硬超），5m/0.5s 为观测超限对照 |
+| S5a 残留：p53 `<2.0m` 硬门前移 | S5a、S3b、S3c、S3b/S3c brief | S3b 只判开放比赛 10Hz 的分离/投影硬门 + 20-seed 投影 0；全状态 `p53_same_team_spacing_ge_2m`（`below_2_0==0 && worst>=2.0m`）、`p53_holds_between_anchors`、`full_match_same_team_spacing_ge_2m` 硬门移到 S3c（高亮/松散球/重开/死球也 10Hz 后）；S3b 只报告、不判 |

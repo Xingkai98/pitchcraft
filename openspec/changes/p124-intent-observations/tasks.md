@@ -280,6 +280,20 @@ S5a（预测分离 + 硬预算 `A_MAX·dt²`）改变同队推挤/重叠形态�
 - **S8b 任务**：用 C1a 最终流重跑确认 `def_jockey` AUC 与新裁决（含 `p124_baseline`
   300-seed 口径），确认前不把该证据用于 15B 解冻。
 
+### A 冻结后 R6 信号新发现（2026-12-08，owner 接受新发现）
+
+A 冻结（贴边 wall 0.60 + 位置连线 always + 通用 extra6）后，p124 净化测试的
+`drop_passcount` 臂 **`pressure_share` AUC = 0.346（|Δ| = 0.154）**，越过 0.15 判据。
+按 owner 规则「接受新发现 → 改写裁决，**0.15 阈值不放宽**」：
+
+- 值按 **0.346 ± 0.03** 钉住，测试断言它**仍越线**（若回落，裁决/记录须一起更新）；
+  其余非循环意图特征仍按 `|AUC−0.5| ≤ 0.15` 判。删除该测试的 `#[ignore]`，
+  p124 复跑 **35 passed / 0 failed / 2 ignored**。
+- **裁决改写**：R6 的跨臂弱信号在 A 流重新成为可分证据（机制归因 A 的贴边位置连线 /
+  额外收敛修正），与 S5a `def_jockey` 的「已回落（0.614）」分开记录。
+- **S8b 任务**：用 C1a 完整流重跑确认（含 `p124_baseline` 300-seed 口径）后，
+  再决定它是否进入 15B 证据。
+
 ### 产物（`target/p124-intent/`，`#[ignore]` 门产出；gitignored）
 
 - `canary.{md,json}`（30 seed，`p124_canary`）/ `baseline.{md,json}`（300 seed，`p124_baseline`）；

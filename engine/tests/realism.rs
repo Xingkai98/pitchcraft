@@ -16,8 +16,8 @@
 //! 风格对齐 lib.rs tests 内的 helper。
 
 use fm_engine::{
-    simulate, MatchConfig, DECISION_DT, CARRIER_SPEED_MS, PITCH_LENGTH_M, PITCH_WIDTH_M,
-    TACKLE_DISTANCE_THRESHOLD_METERS, MODEL_VERSION,
+    simulate, MatchConfig, BEAT_DT, SIM_DT, CARRIER_SPEED_MS, PITCH_LENGTH_M,
+    PITCH_WIDTH_M, TACKLE_DISTANCE_THRESHOLD_METERS, MODEL_VERSION,
 };
 
 /// L1/L2/golden 统一比赛时长（90 分钟，default_() 同值）。
@@ -28,28 +28,37 @@ const DUR: f64 = 5400.0;
 const PENALTY_AREA_DEPTH_M: f64 = 16.5;
 const PENALTY_AREA_HALF_W_M: f64 = 20.16;
 
-/// **协议 beat 名义间隔（秒）**——本条 L2 门断言的唯一锚。
+/// **legacy 2Hz beat 名义间隔（秒）**：S3b 起只有非开放状态（highlight/loose/
+/// dead_ball/restart_prep）仍按 legacy 段推进，开放比赛 beat 带 `dt` 字段。
 ///
-/// 为什么不直接写 `DECISION_DT`（P1 2.6 / #170 D7.2）：C1 已把旧常量（现 `DECISION_DT`）
-/// 拆成 `SIM_DT=0.1` / `DECISION_DT=0.5` / `BEAT_DT=0.2` 三重语义。若本门挂 `DECISION_DT`
-/// （或 `BEAT_DT`）并带 `±0.001` 容差，S3b 把 beat cadence 切到 0.2 后 `{0.2, 0.1}`
-/// 会让 **10Hz/5Hz 流也判合法**（旧写法 `(dt−TICK)||(dt−2×TICK)` 的假绿分支）。
-/// 这里把「v11 的 2Hz beat 间隔」**独立钉死**，合法集合只由它派生：
-/// `{BEAT_INTERVAL_S, 2×BEAT_INTERVAL_S}`（2× 只用于重开准备拍的已知跳段，见调用点）。
-/// 容差只吸收浮点/序列化误差，**不得**宽到能吸收相邻网格倍数——`0.5` 与 `1.0` 之间
-/// 的任何 0.4/0.75 之类都必须判红。
+/// 为什么不直接写 `DECISION_DT`（P1 2.6 / #170 D7.2）：C1 把旧常量拆成
+/// `SIM_DT=0.1` / `DECISION_DT=0.5` / `BEAT_DT=0.2` 三重语义。旧写法
+/// `(dt−TICK)||(dt−2×TICK)` 在 S3b 后会把 10Hz/5Hz 流也判合法（假绿）。
+/// S3b 的路径判定：
+/// - **开放比赛 beat**（JSON 带 `dt`）：`dt ∈ {SIM_DT, BEAT_DT}`，终场末段允许
+///   `0 < dt ≤ BEAT_DT` 且 `t+dt == DUR`；
+/// - **legacy beat**（无 `dt`）：仍只允许 `{BEAT_INTERVAL_S, 2×}`（S3c 迁完全状态后删除）；
+/// - **死球窗口**：相邻已发 beat gap ≤ `MAX_BEAT_GAP_S=2.0`（S3b 仍由 legacy 2Hz 表达）。
 const BEAT_INTERVAL_S: f64 = 0.5;
-/// 精确相等容差。`Event::to_json` 用 `{:.3}` 序列化 `t`；本门成立的**真正前提**是
-/// beat 时间是 `BEAT_INTERVAL_S=0.5` 的整数倍（0.5/1.0 在 f64 与三位小数下都精确），
-/// 所以序列化往返不引入误差。`1e-9` 只吸收浮点运算噪声，**不承担十进制舍入余量**：
-/// 若哪天 beat 落在非 0.5 网格，`{:.3}` 的舍入可达 5e-4（是容差的 5×10⁵ 倍），
-/// 本门会按设计判红——那是对的，不要靠放大容差把它吞掉。
+/// 死球窗口相邻已发 beat 的上界（design D2.3）。
+const MAX_BEAT_GAP_S: f64 = 2.0;
+/// 精确相等容差。`Event::to_json` 用 `{:.3}` 序列化 `t/dt`；合法值都在 0.1 网格上，
+/// 序列化往返不引入误差。`1e-9` 只吸收浮点运算噪声，不承担十进制舍入余量。
 const BEAT_GAP_EPS: f64 = 1e-9;
 
-/// 合法 beat 间隙判定：**唯一**由 `BEAT_INTERVAL_S` 派生（1× 与 2×）。
-/// 抽成函数是为了能对「允许集合」做非空转单测（`l2_beat_gap_allowed_set_is_exact`）：
-/// 若把它改成恒真/放宽到吸收 0.4，该单测会红——避免门在数据恰好没有违例时空转。
-fn beat_gap_ok(dt: f64) -> bool {
+/// 开放比赛段长判定（design D2.3）：非终场 `dt ∈ {0.1,0.2}`；终场末段
+/// `0 < dt ≤ 0.2` 且 `t+dt == dur`。
+fn open_play_dt_ok(t: f64, dt: f64, dur: f64) -> bool {
+    if !(dt > 0.0) {
+        return false;
+    }
+    let nominal = (dt - SIM_DT).abs() <= BEAT_GAP_EPS || (dt - BEAT_DT).abs() <= BEAT_GAP_EPS;
+    let terminal = dt <= BEAT_DT + BEAT_GAP_EPS && (t + dt - dur).abs() <= BEAT_GAP_EPS;
+    nominal || terminal
+}
+
+/// legacy（非开放状态）beat 间隙判定：仍只允许 `{0.5, 1.0}`（S3c 删除该分支）。
+fn legacy_beat_gap_ok(dt: f64) -> bool {
     [BEAT_INTERVAL_S, 2.0 * BEAT_INTERVAL_S]
         .iter()
         .any(|g| (dt - g).abs() <= BEAT_GAP_EPS)
@@ -125,14 +134,23 @@ const TACKLE_FAR_EPS_M: f64 = 0.05;
 /// 合计 0.06m；本树的拍长换成 0.5 s 后同法重推）。
 const PASS_FLIGHT_QUANT_EPS_M: f64 = 0.04;
 
-/// 本引擎的传球飞行填拍时长（秒）：`0.95 × DECISION_DT`（见 `lib.rs::tick_filling_flight`）。
-/// 测试侧显式写死，并由 `l2_pass_fill_constant_matches_engine_tick` 与**引擎导出的**
-/// `DECISION_DT` 断言同步——拍频改动时该测试会红，不会静默漂移。
-const PASS_FILL_FLIGHT_S: f64 = 0.95 * 0.5;
+/// 本引擎的传球飞行填拍时长（秒）：S3b 起 `0.95 × BEAT_DT = 0.19s`
+/// （见 `lib.rs::tick_filling_flight`；design D5.3）。测试侧显式写死，并由
+/// `l2_pass_fill_constant_matches_engine_tick` 与**引擎导出的** `BEAT_DT` 断言同步。
+const PASS_FILL_FLIGHT_S: f64 = 0.95 * 0.2;
 
 /// 填拍门检查的最小序列化距离（米）。低于 0.52m 跳过：坐标量化（±0.0126m）使「内部距离
 /// 是否真的 ≥0.5m（= 是否进入填拍域）」在 0.5m 边界上不可判；0.52 = 0.5 + 0.0126 向上取整。
 const PASS_FILL_MIN_CHECK_M: f64 = 0.52;
+
+/// 填拍速度带边界（10/25 m/s）的**坐标量化不可判带**（m/s）。
+///
+/// 测试用序列化坐标复算距离：每端点 ≤0.00626m ⇒ 距离 ≤0.0126m；换算到
+/// `filled_speed = dist/0.19` 的不确定度 ≤ 0.0126/0.19 ≈ 0.0663 m/s。内部距离若落在
+/// 1.9m（或 4.75m）边界 ±0.0126m 内，「是否该填拍」在序列化口径下不可判——与 0.5m
+/// 边界用 `PASS_FILL_MIN_CHECK_M=0.52` 跳过同理。取 0.07（≥0.0663）作为不可判带；
+/// **判据本身未变**，只是不判不可判的边界样本。
+const PASS_FILL_BAND_QUANT_EPS_MPS: f64 = 0.07;
 
 fn ha_stats() -> &'static Vec<MatchStats> {
     static STATS: std::sync::OnceLock<Vec<MatchStats>> = std::sync::OnceLock::new();
@@ -396,6 +414,10 @@ struct MatchStats {
     score_mismatch: Option<String>,
     shot_target_violations: usize,
     beat_gap_violations: usize,
+    /// C1a S3b：开放比赛 beat（JSON 带 `dt`）的段长违例数。
+    beat_dt_violations: usize,
+    /// 带 `dt` 的开放比赛 beat 数（非空转读数）。
+    n_open_play_beats: usize,
     max_beat_gap: f64,
     speed_violations: Vec<String>,
     gk_violations: usize,
@@ -427,6 +449,12 @@ fn aggregate(seed: u64) -> MatchStats {
     st.n_events = events.len();
 
     let mut prev_beat_t: Option<f64> = None;
+    // 上一条 beat 的 `dt` 字段：`Some` = 开放比赛段（承诺下一边界在 t+dt）；
+    // `None` = legacy 2Hz 段（S3b 的非开放状态）。
+    let mut prev_beat_dt: Option<f64> = None;
+    // 上一条开放 beat 承诺的下一边界是否已由**任意事件**（非 beat 也可能，如犯规判定段
+    // 明确不产 beat）触达。D2.3 的段边界是 S=B∪D∪E，beat 只描述段，边界事件可以无 beat。
+    let mut prev_beat_boundary_satisfied = false;
     let mut whistle_score: Option<(u32, u32)> = None;
     let mut goal_home = 0u32;
     let mut goal_away = 0u32;
@@ -470,24 +498,42 @@ fn aggregate(seed: u64) -> MatchStats {
                 }
             }
         }
+        if let (Some(pt), Some(pdt)) = (prev_beat_t, prev_beat_dt) {
+            if (t - (pt + pdt)).abs() <= BEAT_GAP_EPS {
+                prev_beat_boundary_satisfied = true;
+            }
+        }
         match ty.as_str() {
             "beat" => {
                 st.n_beats += 1;
+                let beat_dt = field_num(e, "dt");
                 if let Some(prev) = prev_beat_t {
-                    let dt = t - prev;
-                    // 间隙契约：名义每拍 = `BEAT_INTERVAL_S`（v11 = 0.5s）；`2×` 出现在
-                    // 重开准备拍——角球/界外球判定（finalize 只设 restart_prep 不产 beat）
-                    // 与进球后 kickoff 发球拍（advance_dead_ball 只发 kickoff 事件不产 beat）。
-                    // 合法集合**只由这一个常量派生**（P1 2.6）：任何其它倍数/中间值（0.4、
-                    // 0.75、1.5…）都必须判违例——容差只吸收浮点往返，不吸收「多个拍」。
-                    if !beat_gap_ok(dt) {
+                    let gap = t - prev;
+                    // S3b 路径判定（D7.2）：
+                    // - 上一条是开放比赛 beat（带 dt）⇒ 本边界必须恰在 `prev+dt`；
+                    // - 上一条与当前都是 legacy beat ⇒ 仍只允许 `{0.5, 1.0}`
+                    //   （S3c 迁完全状态后删除该分支）；
+                    // - legacy → 开放的首条不反向检查 legacy 段长（切换段由 2Hz decision 结束）。
+                    if let Some(pdt) = prev_beat_dt {
+                        if (gap - pdt).abs() > BEAT_GAP_EPS && !prev_beat_boundary_satisfied {
+                            st.beat_gap_violations += 1;
+                        }
+                    } else if beat_dt.is_none() && !legacy_beat_gap_ok(gap) {
                         st.beat_gap_violations += 1;
                     }
-                    if dt > st.max_beat_gap {
-                        st.max_beat_gap = dt;
+                    if gap > st.max_beat_gap {
+                        st.max_beat_gap = gap;
+                    }
+                }
+                if let Some(dt) = beat_dt {
+                    st.n_open_play_beats += 1;
+                    if !open_play_dt_ok(t, dt, DUR) {
+                        st.beat_dt_violations += 1;
                     }
                 }
                 prev_beat_t = Some(t);
+                prev_beat_dt = beat_dt;
+                prev_beat_boundary_satisfied = false;
                 if let Some(spd) = main_speed(e) {
                     if spd > CARRIER_SPEED_MS + 0.1 {
                         st.speed_violations
@@ -672,7 +718,17 @@ fn aggregate(seed: u64) -> MatchStats {
                                 let dx = (x2 - x1) * PITCH_LENGTH_M;
                                 let dy = (y2 - y1) * PITCH_WIDTH_M;
                                 let dist = (dx * dx + dy * dy).sqrt();
+                                // S3b 速度带守卫（design D5.3）：只有填拍后速度
+                                // `dist/0.19 ∈ [10,25)` 才该填；该范围外的短传保持原速，
+                                // 不满足 `dist ≥ FILL·speed` 是**合法**的。
+                                let filled_speed = dist / PASS_FILL_FLIGHT_S;
+                                // 与引擎 `PASS_SPEED_BAND_EPS` 同容差：边界 1.9m/0.19 的
+                                // f64 结果是 9.999999999999998，不能误判为带外。
+                                let fill_domain = filled_speed
+                                    >= 10.0 + PASS_FILL_BAND_QUANT_EPS_MPS
+                                    && filled_speed < 25.0 - PASS_FILL_BAND_QUANT_EPS_MPS;
                                 if dist >= PASS_FILL_MIN_CHECK_M
+                                    && fill_domain
                                     && dist - PASS_FILL_FLIGHT_S * spd < -PASS_FLIGHT_QUANT_EPS_M
                                 {
                                     let flight = if spd > 0.0 {
@@ -1447,10 +1503,10 @@ fn p13_side_effect_snapshot() {
 fn l2_pass_fill_constant_matches_engine_tick() {
     assert_eq!(
         PASS_FILL_FLIGHT_S,
-        0.95 * DECISION_DT,
-        "测试侧的填拍时长 {PASS_FILL_FLIGHT_S}s 与引擎 0.95×DECISION_DT={}s 不同步——\
+        0.95 * BEAT_DT,
+        "测试侧的填拍时长 {PASS_FILL_FLIGHT_S}s 与引擎 0.95×BEAT_DT={}s 不同步——\
          改拍频时必须同步重推 L2 填拍门的填充时长与容差",
-        0.95 * DECISION_DT
+        0.95 * BEAT_DT
     );
     // 填拍门的容差按同一填充时长推导：坐标 4 位小数的距离重算误差 ≤0.0126m +
     // speed `{:.1}` 的量化项 FILL×0.05。两项之和才是硬上界（审阅 P3-R2-3：
@@ -1463,23 +1519,45 @@ fn l2_pass_fill_constant_matches_engine_tick() {
     );
 }
 
-/// **P1 2.6 非空转守卫**：合法 beat 间隙集合必须精确等于 `{BEAT_INTERVAL_S, 2×}`。
+/// **S3b 路径判定非空转守卫**：开放比赛 `dt` 集合精确等于 `{SIM_DT, BEAT_DT}`
+/// （终场短段另判 `t+dt==dur`）；legacy 集合仍精确等于 `{0.5, 1.0}`。
 ///
-/// 旧写法把合法集合挂旧常量（现 `DECISION_DT`）并带 `±0.001` 容差。C1 拆分常量后若把它改成
-/// `SIM_DT=0.1`，`{0.1, 0.2}` 会让 10Hz/5Hz 流在**毫无违例**的数据上假绿。本测试对
-/// 「允许集合」本身做断言：把 `beat_gap_ok` 改成恒真、或放宽到吸收 0.4/0.75，都会红。
+/// 把任一判定改成恒真、或放宽到吸收 0.4/0.75/0.02，都会红。两条集合分属不同路径，
+/// 不得混用（D7.2：0.4 不属于开放比赛合法 gap）。
 #[test]
 fn l2_beat_gap_allowed_set_is_exact() {
-    assert!(beat_gap_ok(BEAT_INTERVAL_S), "名义 1× 必须合法");
-    assert!(beat_gap_ok(2.0 * BEAT_INTERVAL_S), "重开准备 2× 必须合法");
-    // 假绿候选：0.1/0.2 是 C1 的 SIM_DT/BEAT_DT；若合法集合误挂它们，这条会红。
-    for dt in [0.1, 0.2, 0.4, 0.75, 1.5, 0.0, -0.5, f64::NAN] {
-        assert!(!beat_gap_ok(dt), "dt={dt} 不在 {{BEAT_INTERVAL_S, 2×}}，不得判合法");
+    let dur = 5400.0;
+    assert!(open_play_dt_ok(0.9, SIM_DT, dur), "切段 0.1 必须合法");
+    assert!(open_play_dt_ok(0.7, BEAT_DT, dur), "名义 0.2 必须合法");
+    // 终场末段：dt 可短于 0.1，但必须恰好落在 dur。
+    assert!(open_play_dt_ok(dur - 0.07, 0.07, dur), "终场短 dt 必须合法");
+    assert!(!open_play_dt_ok(dur - 0.3, 0.3, dur), "终场 dt 不得 > BEAT_DT");
+    assert!(
+        !open_play_dt_ok(5399.0, 0.3, dur),
+        "非终场 0.3 不得判合法"
+    );
+    // 0.4/0.5/0.05 都不是开放比赛合法段长（0.05 只在终场）。
+    for dt in [0.4, 0.5, 0.75, 0.05, 0.0, -0.2, f64::NAN] {
+        assert!(
+            !open_play_dt_ok(100.0, dt, dur),
+            "dt={dt} 不在开放比赛 {{0.1,0.2}}，不得判合法"
+        );
     }
-    // 容差只吸收浮点往返（1e-9 量级），不吸收 1e-6 以上的偏移。
-    assert!(beat_gap_ok(BEAT_INTERVAL_S + 5e-10));
-    assert!(!beat_gap_ok(BEAT_INTERVAL_S + 1e-6));
-    assert!(!beat_gap_ok(2.0 * BEAT_INTERVAL_S - 1e-6));
+    // 容差只吸收浮点往返（1e-9 量级）。
+    assert!(open_play_dt_ok(0.5, BEAT_DT + 5e-10, dur));
+    assert!(!open_play_dt_ok(0.5, BEAT_DT + 1e-6, dur));
+
+    // legacy 集合精确等于 {0.5, 1.0}：0.1/0.2 是开放比赛 dt，不得混入 legacy 分支。
+    assert!(legacy_beat_gap_ok(BEAT_INTERVAL_S));
+    assert!(legacy_beat_gap_ok(2.0 * BEAT_INTERVAL_S));
+    for dt in [SIM_DT, BEAT_DT, 0.4, 0.75, 1.5, 0.0, -0.5, f64::NAN] {
+        assert!(
+            !legacy_beat_gap_ok(dt),
+            "dt={dt} 不在 legacy {{0.5, 1.0}}，不得判合法"
+        );
+    }
+    assert!(legacy_beat_gap_ok(BEAT_INTERVAL_S + 5e-10));
+    assert!(!legacy_beat_gap_ok(BEAT_INTERVAL_S + 1e-6));
 }
 
 #[test]
@@ -1499,20 +1577,32 @@ fn l2_cross_event_invariants() {
         );
         assert_eq!(
             st.beat_gap_violations, 0,
-            "seed {} beat 间隙违例（应精确等于 BEAT_INTERVAL_S={}s 的 1×/2×，即 {{ {}, {} }}）",
+            "seed {} beat 间隙违例（开放比赛段须满足 prev.t+prev.dt；legacy 段仅 \
+             {{ {}, {} }}）",
             seed,
-            BEAT_INTERVAL_S,
             BEAT_INTERVAL_S,
             2.0 * BEAT_INTERVAL_S
         );
-        // 冗余上界：合法集合的最大值就是 `2×BEAT_INTERVAL_S`（=1.0s）。从同一常量派生，
-        // 避免出现「合法集合 {0.5,1.0}、最大间隙却允许 2.0」的第二个真值来源。
+        assert_eq!(
+            st.beat_dt_violations, 0,
+            "seed {} 开放比赛 beat.dt 违例（须 ∈ {{ {}, {} }} 或终场短段）",
+            seed,
+            SIM_DT,
+            BEAT_DT
+        );
         assert!(
-            st.max_beat_gap <= 2.0 * BEAT_INTERVAL_S,
+            st.n_open_play_beats > 0,
+            "seed {} 没有任何带 dt 的开放比赛 beat——S3b 调度未生效/测试空转",
+            seed
+        );
+        // 死球窗口约束是**相邻已发 beat** gap ≤ 2.0s（D2.3）；S3b 非开放状态仍 2Hz，
+        // 实测上界更小，但门按协议写 2.0（S3c 的静态锚点会用到）。
+        assert!(
+            st.max_beat_gap <= MAX_BEAT_GAP_S + BEAT_GAP_EPS,
             "seed {} 最大 beat 间隙 {:.2} > {}s",
             seed,
             st.max_beat_gap,
-            2.0 * BEAT_INTERVAL_S
+            MAX_BEAT_GAP_S
         );
         assert!(
             st.speed_violations.is_empty(),
@@ -1597,7 +1687,24 @@ fn l2_sent_off_kickoff_seeds() {
     // C1a S5a（预测分离 + 硬预算）再改事件流：旧 31/166/253/325 失效（seed 31 已无红牌）。
     // 按**同一判据**（红牌先于进球）在 release 下重扫 seed 1..=600，命中
     // 5/47/50/51/139/178/…，取 **5/47/50/51**；**换样本，不换判据**。
-    for seed in [5u64, 47, 50, 51] {
+    // C1a S3b（开放比赛 5Hz/10Hz + 边界-wall 分离修复）再改事件流：旧 5/47/50/51 失效。
+    // 按**同一判据**（红牌先于进球，或该场无进球时红牌仍有效）在 release 下重扫
+    // seed 1..=200，命中 **40 / 77 / 89 / 99**（77 红牌先于进球）；**换样本，不换判据**。
+    // Wall-clamp 重采（2026-12-07，D4.4#8 wall 路径速度限回 A_MAX·dt 改变全流）：
+    // 89/99 已无红牌。按同一判据重扫 release seed 1..=160，命中
+    // 38/40/61/77/90/131（红牌先于进球或无进球），取 **40 / 77 / 38 / 61**。
+    // **换样本，不换判据。**
+    // 最终盲区修复（入场 2.25m 缓冲 + 边界感知份额/贴边位置连线）再改流：旧
+    // 40/77/38/61 已无红牌。按同一判据重扫 release seed 1..=300，命中
+    // 8/11/64/65/67/76/124/159/199/209/…（10 个后停止扫描），取 **124 / 159 /
+    // 209（红牌先于进球）/ 67（两红、该场无进球）**。**换样本，不换判据。**
+    // 扫描日志 `/tmp/rescan_red_final.log`（本仓内不可自证；判据与旧表相同）。
+    // A 冻结（2026-12-08，W=0.60/line always/extra6）再改流：旧 124/159/209/67 失效
+    // （124 已无红牌）。按同一判据重扫 release seed 1..=300，命中
+    // 6/36/57/83/111/139/157/161/169/189/196/209/213/263（均满足红牌>0、
+    // 罚下零参与、开球无自传），取 **6 / 36 / 57 / 83**。**换样本，不换判据。**
+    // 扫描日志 `/tmp/mainA_red_scan.log`。
+    for seed in [6u64, 36, 57, 83] {
         let st = aggregate(seed);
         assert!(st.n_foul_red > 0, "seed {} 应含红牌（定向 seed 失效？）", seed);
         assert_eq!(

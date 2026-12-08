@@ -18,7 +18,7 @@ mod wasm;
 pub use motion::{BEAT_DT, DECISION_DT, SIM_DT};
 use motion::A_MAX;
 // C1a S2a：规划目标（归一化）与运动模式；`Target` 暂不迁移米制（S2c）。
-use motion::{MotionMode, Target};
+use motion::{MotionMode, MotionState, Target};
 
 /// #15A 比赛行为观察 sidecar（独立模块：不改 `simulate()`、不碰 RNG 与模拟决策）。
 pub mod observation;
@@ -96,6 +96,8 @@ struct BeatPayload {
     main: Option<MainAction>,
     ball: Option<BallState>,
     movers: Vec<Mover>,
+    /// C1a S3b：开放比赛段长；legacy producer 写 `None`（本切片非开放状态仍 2Hz）。
+    dt: Option<f64>,
 }
 
 /// C1a S2a：无球目标/动作分类（mover 的 `action` 字符串的强类型镜像）。
@@ -190,6 +192,10 @@ pub struct Event {
     pub movers: Option<Vec<Mover>>, // beat: 并行跑位数组（增量，只含移动球员）
     pub main: Option<MainAction>,   // beat: 持球者带球/控球（carrier，main-only）
     pub ball: Option<BallState>,    // beat: 松散球（loose:true，滚动轨迹）
+    /// C1a S3b：beat 段长（秒）。**只有开放比赛（10Hz 段边界 S=B∪D）的 beat 带 dt**；
+    /// 本切片非开放状态仍按 2Hz legacy 段推进，字段缺省。`t + dt` == 下一边界
+    /// （beat 或同刻非 beat 事件；终场末段 `t + dt == dur`）。design D2.3/D5.2。
+    pub dt: Option<f64>,
 }
 
 impl Default for Event {
@@ -204,6 +210,7 @@ impl Default for Event {
             score: None, detail: None, card: None, h: None, players: None,
             out_pos: None, out_side: None,
             movers: None, main: None, ball: None,
+            dt: None,
         }
     }
 }
@@ -216,6 +223,10 @@ impl Event {
         parts.push(format!("\"t\":{:.3}", self.t));
         parts.push(format!("\"type\":\"{}\"", self.type_.as_str()));
         if self.type_ == EventType::Beat {
+            // C1a S3b：开放比赛段长（design D2.3）；缺省 = 本切片非开放 legacy beat。
+            if let Some(dt) = self.dt {
+                parts.push(format!("\"dt\":{:.3}", dt));
+            }
             if let Some(movers) = &self.movers {
                 let inner: Vec<String> = movers.iter().map(|m| {
                     format!("{{\"id\":{},\"from_x\":{:.4},\"from_y\":{:.4},\"to_x\":{:.4},\"to_y\":{:.4},\"speed\":{:.1},\"action\":\"{}\"}}",
@@ -421,7 +432,18 @@ pub const PASS_MISS_P: f64 = 2.5;
 /// ≤ FOUL_PRESS_DIST_M 贴身持球者（真实犯规多发生在逼抢/缠斗），carrier 非门将、
 /// 距所攻球门 > BOX_DIST_M（禁区内防守犯规 = 点球，本试点不做点球 → 禁区内不产犯规）。
 /// 频率由「防守动作打分选一」标定（P30 起，见 `score_foul` / `FOUL_PRESS_DIST_M` 为本条资格门槛）。
-pub const FOUL_PRESS_DIST_M: f64 = 8.0;
+///
+/// **C1a S3b 接触标定：8.0 → 6.7。** 开放比赛 10Hz 连续积分让防守者整段保持贴身，
+/// 同一批决策机会点上的 `dist_m` 分布整体左移，犯规从 S5a 的 23.6/场升到官方
+/// 401–600 的 30.5/场（train 1–80 基线 31.0）。资格阈值与 `foul_closeness` 同尺度
+/// 收到 6.7m 后，犯规回到带内：
+/// 24.2（train 1–160）/ 23.9（val 201–320）/ 23.6（final 401–600，标定期读数；
+/// 盲区修复后官方复跑 23.81），而抢断、射门、
+/// 传球成功率、角球带不动。最终预算夹具 [1,2,3,6,17] 复核（2026-12-08）：6.65 也可行，
+/// 6.6/6.8 在官方 401–600 门红；6.7 保留是为了更大的 boundary 样本（11 vs 7）与
+/// 20-seed 余量（5.06cm vs 4.74cm），不再声称“6.7 是保门最低值”（读数与门禁见
+/// `openspec/changes/p1-motion-integration/notes/s3b-contact-calibration.md` §5.1）。
+pub const FOUL_PRESS_DIST_M: f64 = 6.7;
 /// 黄牌率（无牌犯规中）：犯规 ~24/场 × 13% ≈ ~3.1 黄事件/场（带 [2.5,5]；真实 3.8）。
 /// 同人第二黄自动升级红（真实规则）——威慑折扣把二黄升级压到 ~0.2 红/场量级。
 pub const CARD_YELLOW_P: f64 = 0.13;
@@ -462,9 +484,10 @@ const CONTACT_PAIR_COOLDOWN_TICKS: u32 = 6 * TPF;
 /// **抢断**的接触尺度（米）：`tackle_closeness = clamp01(1 - d / SCALE)`。取 2.5m——抢断是
 /// 「脚下」动作，只在极近处成立。校准依据：每场 90min 约 715 次防守评估，抢断目标 ~5-7/场
 /// → 命中率需 ~1%，故抢断只能在评估中占比很小的「≤2.5m」带里胜出（见 `.p30-progress.md`）。
-/// 犯规用更宽尺度（`foul_closeness` 用 `FOUL_PRESS_DIST_M`=8m，与犯规资格阈值同尺度）。
+/// 犯规用更宽尺度（`foul_closeness` 用 `FOUL_PRESS_DIST_M`=6.7m，与犯规资格阈值同尺度）。
 const DEF_CONTACT_SCALE_M: f64 = 2.50;
 /// 跟防的距离衰减尺度（米）：`distance_fit` 在 `DEF_JOCKEY_IDEAL_M` 之外按此尺度线性衰减。
+/// 派生自 `FOUL_PRESS_DIST_M`，S3b 接触标定随其从 8m 收到 6.7m（jockey 的远距衰减略快）。
 const DEF_PRESS_SCALE_M: f64 = FOUL_PRESS_DIST_M;
 /// 纵深领先的归一化尺度（米）：防守者领先持球者此距离 → `approach` 满、`bad_angle` 归 0。
 const DEF_APPROACH_SCALE_M: f64 = 6.0;
@@ -567,7 +590,7 @@ const TACKLE_PAIR_CD_PENALTY: f64 = 0.60;
 ///
 /// **p143r-v4 重标定：−0.06 → −0.19**（犯规 21.3/场，带 `[16,30]` 内）。
 /// 依据：四层叠加把犯规抬到 39/场——**开放局逼抢**（`PRESS_N`）让防守者贴到
-/// `FOUL_PRESS_DIST_M`(8m) 缠斗距离内，而事件密度↑又让每个 tick 都多一次机会点；
+/// `FOUL_PRESS_DIST_M`（当时 8m；S3b 接触标定后 6.7m）缠斗距离内，而事件密度↑又让每个 tick 都多一次机会点；
 /// 与 `BASE_DEF_TACKLE` 同属「同一块饼」：压抢断会把犯规份额**还回去**，故二者必须
 /// **联合**调（单独压犯规 → 抢断反弹破上界）。
 ///
@@ -682,7 +705,7 @@ fn lineup_event(t: f64, lineup: &[LineupPlayer]) -> Event {
         h: None,
         out_pos: None, out_side: None,
         players: Some(lineup.iter().map(|p| (p.id, p.x, p.y)).collect()),
-        movers: None, main: None, ball: None,
+        movers: None, main: None, ball: None, dt: None,
     }
 }
 
@@ -696,13 +719,15 @@ const TPF: u32 = (1.0 / DECISION_DT) as u32;
 // 决策网格必须整除 1 秒，否则 `TPF` 的截断会让「秒语义」常量漂移。
 const _: () = assert!((TPF as f64) * DECISION_DT == 1.0);
 /// movers 位移阈值 = 静区（dead-zone），2.0m（移动 ⇔ 发 movers；P7 由 0.5m 放大）
-pub const DEAD_ZONE_METERS: f64 = 2.0; // P7 观感：到位静止距离——前锋到位后目标微变（球位置波动）不追，避免球门旁来回小幅摆动
 /// 松散球拾取半径（米）
 pub const PICKUP_RADIUS_METERS: f64 = 0.5;
 /// 松散球最长持续 tick 数；超时球 hold 等待（不瞬移）
 pub const LOOSE_MAX_TICKS: u32 = 2 * TPF;
 /// carrier 带球速度上限（m/s）：main 每拍位移 ≤ speed×DECISION_DT（2 Hz 下 = 2.5 m/拍）
 pub const CARRIER_SPEED_MS: f64 = 5.0;
+/// C1a S3b：beat 的 movers 位移阈值（米/段，design D5.1 `ε_move = 1e-3 m`）。
+/// 位移不超过它的球员不进 movers（稳定静止段省略；下一次出现时 `from` = 段首状态）。
+const MOVER_EPS_MOVE_M: f64 = 1e-3;
 /// 无球跑位速度（m/s）——**远端** movers 的队形追踪速度。
 pub const RUN_SPEED_MS: f64 = 4.0;
 /// **近球** movers（双方，距球 ≤ `BALL_LOCAL_SPRINT_RADIUS_M`）的冲刺速度（m/s）。
@@ -836,7 +861,7 @@ const SHOT_WINDOW_FREE_M: f64 = 8.0;
 const CIRCULATION_PASS_P: f64 = 0.15;
 
 /// 出球档阈值（米）：最近防守者 ≤ 此距离即视为「被贴身逼抢」→ 出球（球权流动由状态涌现，
-/// 不由时钟配额）。取 `FOUL_PRESS_DIST_M`(8m) 同尺度——与防守侧「贴身缠斗」同口径。
+/// 不由时钟配额）。取当时 `FOUL_PRESS_DIST_M`(8m) 同尺度——与防守侧「贴身缠斗」同口径。
 ///
 /// **p143r-v4 重标定：8 → 4**（def 层的关键出路）。依据：开放局逼抢（`PRESS_N`）让防守者
 /// 常态贴到 ~4m，若阈值仍 8m，则持球者**每 tick 都判定为「被逼抢」→ 恒出球**，
@@ -2633,7 +2658,7 @@ fn execute_action_resolution(
     let plan = match plan {
         Some(p) => p,
         None => {
-            emit_beat_with_main(st, rng, events, t);
+            emit_beat_with_main_or_plan(st, rng, events, t);
             return;
         }
     };
@@ -2743,7 +2768,7 @@ fn execute_action_resolution(
             }
             CarrierExecution::ContinueDribble => {
                 st.opportunity_tally.exec_continue += 1;
-                emit_beat_with_main(st, rng, events, t);
+                emit_beat_with_main_or_plan(st, rng, events, t);
             }
         },
         ActionResolution::DefensiveContainment | ActionResolution::DefensiveJockey => {
@@ -2752,11 +2777,11 @@ fn execute_action_resolution(
             st.pressure_state_ticks = PRESSURE_STATE_HOLD_TICKS;
             st.opportunity_tally.pressure_state_sets += 1;
             st.opportunity_tally.exec_continue += 1;
-            emit_beat_with_main(st, rng, events, t);
+            emit_beat_with_main_or_plan(st, rng, events, t);
         }
         ActionResolution::NoAction => {
             st.opportunity_tally.exec_continue += 1;
-            emit_beat_with_main(st, rng, events, t);
+            emit_beat_with_main_or_plan(st, rng, events, t);
         }
     }
     // P31 D3：emit 完成后再归零停滞计时（见函数头注释：emit 需读到决策时刻的停滞值）。
@@ -2954,6 +2979,90 @@ impl SeparationTally {
     }
 }
 
+/// C1a S3b：开放比赛 10Hz 段推进的**可观测读数**（只写不参与决策；测试读取）。
+///
+/// 这是「实际 scheduler 逐子步 ≤ A_MAX·SIM_DT」与「motion 权威投影一致」的证据来源，
+/// 不是门本身——门在测试里断言这些读数。生产路径只做常数级累加。
+#[derive(Debug, Clone, Default)]
+struct MotionProbe {
+    /// 开放比赛实际积分的 0.1s 子步数（含终场短段的部分步）。
+    substeps: u64,
+    /// 单子步 `|Δv_total| = |v_after − v_before|` 的最大值（m/s）。
+    max_substep_dv: f64,
+    max_substep_dv_id: i32,
+    /// 单子步总位置变化模 `|Δpos|` 的最大值（米，含运动 + 分离；只作报告）。
+    max_substep_dpos_m: f64,
+    /// 分离投影层单次位置修正的最大值（米；硬预算 `A_MAX·SIM_DT² = 0.08m`）。
+    max_projection_correction_m: f64,
+    /// 投影层触发次数（20-seed 目标 0；本切片只报告）。
+    projection_triggers: u64,
+    /// 开放比赛**交接点**一次性 `project_entry_separation` 的投影次数（只记交接调用，
+    /// 不记交接后的首段积分；首段积分已计入 `projection_triggers`）。
+    entry_projection_triggers: u64,
+    /// 交接点一次性入场的分离 `constraint_infeasible` 次数（同上，只记交接调用）。
+    entry_infeasible_count: u64,
+    /// 审计：交接后**首段**（`anchor_motion_for_open_play` 后第一段）的投影次数。
+    /// 这些次数**同时计入** `projection_triggers` 硬门；本字段只用于 entry 审计。
+    entry_first_segment_projection_triggers: u64,
+    /// 审计：交接后首段的分离不可行次数（同样已计入硬门）。
+    entry_first_segment_infeasible_count: u64,
+    /// A 观测：额外收敛轮中实际处理过 pair 的轮数。
+    prediction_extra_rounds: u64,
+    /// A 观测：贴边 0.60m 提前量触发的 pair 次数（iter0）。
+    prediction_wall_margin_triggers: u64,
+    /// A 观测：贴边位置连线方向修正的 pair·轮次数。
+    prediction_line_directions: u64,
+    /// A 观测：额外轮内 pair-scan 次数。
+    prediction_extra_pair_scans: u64,
+    /// 子步实际（投影后）最小同队间距余量（米，`d − 2.2m`，窗口 capping 见 motion 常量）。
+    min_separation_margin_m: f64,
+    /// 最小余量对应的同队 pair（只报告）。
+    min_separation_margin_pair: Option<(i32, i32)>,
+    /// 最小余量 pair 是否贴边（只报告）。
+    min_separation_margin_wall_near: bool,
+    /// 最小余量出现的子步时刻（只报告；段内近似到子步起点）。
+    min_separation_margin_t: Option<f64>,
+    /// 贴边 pair 的最小间距余量（米，只报告）。
+    min_wall_separation_margin_m: f64,
+    /// 最小余量出现时的交接上下文：是否交接后**首段**（`open_play_entry_segment`）。
+    min_separation_margin_entry_first: bool,
+    /// 最小余量所属段的交接时刻（最近一次 `anchor_motion_for_open_play` 的 decision 边界）。
+    min_separation_margin_handoff_t: Option<f64>,
+    /// 最小余量所属段交接前的非开放状态类别（0=other, 1=highlight, 2=loose,
+    /// 3=dead_ball, 4=restart_prep, 5=shot_setup；只报告）。
+    min_separation_margin_handoff_phase: u8,
+    /// 内部追踪：最近一个非开放边界的状态类别 / 最近一次开放比赛交接时刻（只读）。
+    last_non_open_phase: u8,
+    last_open_play_anchor_t: Option<f64>,
+    /// 首次投影触发/分离不可行的定位（t/pair/量）。
+    first_projection_t: Option<f64>,
+    first_projection_pair: Option<(i32, i32)>,
+    first_projection_amount_m: f64,
+    first_infeasible_t: Option<f64>,
+    first_infeasible_pair: Option<(i32, i32)>,
+    first_infeasible_amount_m: f64,
+    /// `integrate_substeps` 的 `constraint_infeasible` 次数（带 step/pair 明细由 report 提供）。
+    constraint_infeasible_count: u64,
+    /// 其中由 D4.4#8 边界清零/重预算触发的次数（此类子步不可能同时满足预算与出界约束）。
+    boundary_infeasible_count: u64,
+    /// **无边界不可行**子步的最大 `|Δv_total|`（硬预算 `A_MAX·SIM_DT` 的实际断言口径）。
+    max_substep_dv_clean: f64,
+    constraint_infeasible_max_m: f64,
+    /// 开放比赛段数 / 带 dt 的 beat 数。
+    open_play_segments: u64,
+    open_play_beats: u64,
+    /// `st.pos == m_to_norm(motion.pos_m)` 的检查次数/不匹配次数/最大偏差。
+    projection_checks: u64,
+    projection_mismatches: u64,
+    max_projection_mismatch: f64,
+    /// 每 decision 边界后的 RNG 状态（仅 cfg(test) 填充；见 `rng_state_of`）。
+    decision_rng_after: Vec<(f64, u64)>,
+    /// 相邻 decision 之间（子步/beat 发射期）RNG 状态发生变化的次数（必须为 0）。
+    inter_decision_rng_changes: u64,
+    /// 上一 decision 后的 RNG 状态（用于检查子步期零消费）。
+    last_rng_after_decision: Option<u64>,
+}
+
 /// v2 比赛状态（固定 tick 推进 + 全员 pos）
 struct MatchState {
     lineup: [(f64, f64); 22],
@@ -3015,12 +3124,37 @@ struct MatchState {
     /// [p143r-v4 / evt] 最近一次传球的有向对 `(from, to)`——供传球价值函数的**反乒乓**项读
     /// （A→B 后立刻 B→A 时扣分，消除「两人对倒」）。`None` = 尚无传球。
     last_pass_pair: Option<(i32, i32)>,
-    /// C1a A1 单向桥：`pos_m = st.pos·(105,68)` 的米制镜像。**只由 A1 桥写**
-    /// （定义唯一；decision 边界 + 两个 planner 入口各调用一次，保证 planner 读前
-    /// 是当前值）。S2c 起 planner/决策几何读它；S3b 由 motion 权威替换后删桥。
+    /// C1a S3b：**motion 权威**的每球员运动状态（位置/速度/朝向/模式）。
+    ///
+    /// 开放比赛段由 `integrate_substeps` 连续积分（10Hz）；非开放状态仍走 legacy
+    /// 逐拍步进，但所有归一化位置写入都经 [`set_player_pos_norm`] 同步回本数组
+    /// （速度归零、每拍位置由事件/走位提交）。⇒ `st.pos_m`/`st.pos` 永远可由本数组
+    /// 投影得到，A1 单向桥（每 decision 从 `st.pos` 镜像）已删除。
+    motion: [MotionState; 22],
+    /// C1a S3b：球的 motion 权威（开放比赛期随 carrier；非开放状态由
+    /// [`set_ball_pos_norm`] 同步）。`st.ball_pos/st.ball_m` 只由它投影。
+    ball_motion: MotionState,
+    /// motion 权威的米制投影缓存（planner/决策几何直接读它；与 `motion.pos_m` 恒等）。
     pos_m: [(f64, f64); 22],
-    /// C1a A1 单向桥：`ball_m = st.ball_pos·(105,68)`。同 `pos_m`，单向镜像。
+    /// motion 权威的米制球位投影缓存（与 `ball_motion.pos_m` 恒等）。
     ball_m: (f64, f64),
+    /// `motion.pos_m` 是否处于「连续积分有效」区间。进入开放比赛时置位；离开
+    /// （highlight/loose/dead/restart/shot_setup）置否，下一次进入时从事件终点重锚。
+    motion_valid: bool,
+    /// C1a S3b：decision 内的开放比赛目标规划模式（只规划 targets，不移动/不发射）。
+    /// 由 `decision_at` 在开放比赛 decision 期间置位、返回时恢复；`execute_action_resolution`
+    /// 的「继续带球/无事件防守」分支据此改走 `plan_open_play_targets`。
+    open_play_target_only: bool,
+    /// 进入 controlled 后的首段即使零位移也发 main（D5.1 首锚点规则）。
+    open_play_main_anchor_pending: bool,
+    /// 审计用：当前段是否为交接后的首段（**不豁免**硬门，只额外计数）。
+    open_play_entry_segment: bool,
+    /// C1a S3b：段推进读数（只写；测试读取）。
+    motion_probe: MotionProbe,
+    /// 测试开关：抑制开放比赛 beat 发射（仍做同样的子步积分），用于
+    /// `rng_unchanged_by_extra_beats` 的「多发的 beat 不消费 RNG」对照。
+    #[cfg(all(test))]
+    suppress_open_play_beats: bool,
     /// C1a：决策窗口内保持的规划目标（S2c 起为米制 `Target.pos_m`）。
     targets: [Option<Target>; 22],
     /// C1a S2a：每个 id 的目标动作分类（旧 mover `action` 串的强类型镜像）。
@@ -3181,9 +3315,32 @@ impl MatchState {
             module_shot_pending: false,
             ticks_since_meaningful_action: 0,
             last_pass_pair: None,
-            // A1 桥在首个 decision 边界填充；此前保持零值，本切片无读者。
-            pos_m: [(0.0, 0.0); 22],
-            ball_m: (0.0, 0.0),
+            // S3b：motion 权威初始化 = 初始站位的米制投影（planner 首拍即可读）。
+            pos_m: std::array::from_fn(|i| motion::metric::norm_to_m(pos[i].0, pos[i].1)),
+            ball_m: motion::metric::norm_to_m(0.55, 0.5),
+            motion: std::array::from_fn(|i| MotionState {
+                pos_m: motion::metric::norm_to_m(pos[i].0, pos[i].1),
+                vel_mps: (0.0, 0.0),
+                heading: 0.0,
+                mode: MotionMode::Run,
+            }),
+            ball_motion: MotionState {
+                pos_m: motion::metric::norm_to_m(0.55, 0.5),
+                vel_mps: (0.0, 0.0),
+                heading: 0.0,
+                mode: MotionMode::Run,
+            },
+            motion_valid: false,
+            open_play_target_only: false,
+            open_play_main_anchor_pending: true,
+            open_play_entry_segment: false,
+            motion_probe: MotionProbe {
+                min_separation_margin_m: f64::INFINITY,
+                min_wall_separation_margin_m: f64::INFINITY,
+                ..Default::default()
+            },
+            #[cfg(all(test))]
+            suppress_open_play_beats: false,
             targets: [None; 22],
             target_action: [ActionKind::Run; 22],
             target_mode: [MotionMode::Run; 22],
@@ -3207,12 +3364,14 @@ impl MatchState {
     ) {
         match self.pending_beat.as_mut() {
             None => {
-                self.pending_beat = Some(BeatPayload { main, ball, movers });
+                self.pending_beat = Some(BeatPayload { main, ball, movers, dt: None });
             }
             Some(p) => {
                 // 后写者为准（main/ball 整体替换；decision 后的状态即使缺省也权威）。
                 p.main = main;
                 p.ball = ball;
+                // legacy 合并路径不携带开放比赛段长。
+                p.dt = None;
                 for m in movers {
                     if let Some(existing) = p.movers.iter_mut().find(|x| x.id == m.id) {
                         // 同 id 后写覆盖（保持首次出现的位置，不新增第二条）。
@@ -3635,8 +3794,27 @@ fn match_events(
     config: MatchConfig,
     obs: &mut observation::BehaviorObservationRecorder,
 ) -> Vec<Event> {
+    match_events_with_probe(seed, config, obs, false).0
+}
+
+/// [`match_events`] 的读数形态（C1a S3b）：额外返回开放比赛 10Hz 段推进的
+/// [`MotionProbe`]（实际 scheduler 逐子步预算、投影一致性、RNG 零消费等证据）。
+/// `suppress_open_play_beats` 只在测试构建生效（`rng_unchanged_by_extra_beats` 对照）。
+fn match_events_with_probe(
+    seed: u64,
+    config: MatchConfig,
+    obs: &mut observation::BehaviorObservationRecorder,
+    suppress_open_play_beats: bool,
+) -> (Vec<Event>, MotionProbe) {
     if config.demo_mode {
-        return match_events_demo(seed, config);
+        return (
+            match_events_demo(seed, config),
+            MotionProbe {
+                min_separation_margin_m: f64::INFINITY,
+                min_wall_separation_margin_m: f64::INFINITY,
+                ..Default::default()
+            },
+        );
     }
     let mut rng = SeededRng::new(seed);
     let mut events = Vec::new();
@@ -3656,8 +3834,15 @@ fn match_events(
     });
 
     let mut st = MatchState::new(&lineup);
-    st.pos[9] = (0.5, 0.5);
-    st.pos[10] = (0.55, 0.5);
+    #[cfg(all(test))]
+    {
+        st.suppress_open_play_beats = suppress_open_play_beats;
+    }
+    #[cfg(not(test))]
+    let _ = suppress_open_play_beats;
+    set_player_pos_norm(&mut st, 9, (0.5, 0.5));
+    set_player_pos_norm(&mut st, 10, (0.55, 0.5));
+    set_ball_pos_norm(&mut st, (0.55, 0.5));
     st.carrier_from = (0.55, 0.5);
     // P15（开球专线 1）：**首开球在引擎里没有飞行**。`MatchState::new` 已经把
     // `carrier = 10` / `possession = 0` / `ball_pos = (0.55,0.5)` 提交好了，上面的 `pos[10]`
@@ -3690,35 +3875,75 @@ fn match_events(
         obs_bind(&events, obs, obs_last_event(&events));
     }
 
-    // C1a S3a scheduler 骨架（仍 2 Hz beat、旧快照点）：
-    //   s=0.5; while s<dur {
-    //       process_boundary_events(s);
-    //       if decision_due(s) { sync bridge; decision_at(s); }
-    //       snapshot(s);                       # 旧快照点：decision 后、flush 前（状态不受 flush 影响）
-    //       dt = next_decision_or_dur(s);
-    //       integrate_or_legacy(s, dt);        # 本切片 legacy 已在 decision_at 内完成
-    //       emit_segment(s, dt);               # 本切片唯一 beat 发射点
-    //       s += dt;
-    //   }
+    // ===== C1a S3b scheduler：开放比赛段边界 S = B ∪ D（10Hz 子步） =====
+    //
+    // 开放比赛（controlled：carrier>=0 且 highlight/loose/dead_ball/restart_prep 均 None）
+    // 每个 0.1/0.2s 段：decision（仅 D 边界）只更新 targets → `integrate_substeps` 拆
+    // 1–2 个 0.1s 子步 → 段末投影 `st.pos = m_to_norm(motion.pos_m)` → 发一条带 `dt` 的 beat。
+    // 非开放状态（highlight/loose/restart_prep/dead_ball，以及 S3c 前的 shot_setup）
+    // 仍走 legacy 2Hz 整拍：段 = 下一个 decision；状态切换只在 decision 边界发生。
     // `t >= dur` 不进入循环；终场排空循环保留到 S7。
     let mut s = DECISION_DT;
-    while s < dur {
+    let mut last_rng_after_decision: Option<u64> = None;
+    while s < dur - 1e-12 {
+        // 段时钟保持在 0.1s 网格上：反复加 0.1/0.2 会累积浮点误差
+        // （实测 2340s 后 `s=2334.6999999999002` 令 `next_boundary` 的网格前置条件失败）。
+        let s_aligned = deciseconds(s) as f64 / 10.0;
+        if (s - s_aligned).abs() <= 1e-6 {
+            s = s_aligned;
+        }
         // A. 边界事件：本切片 finalize 仍在 decision_at 内（见 process_boundary_events 注释）。
         process_boundary_events(&mut st, &mut rng, &mut events, s, obs);
-        // A'. decision：边界 A1 桥在 decision_at 之前刷新（planner 入口另有按需 sync）。
-        if decision_due(s) {
-            sync_pos_m_from_pos(&mut st);
-            decision_at(&mut st, &mut rng, &mut events, s, obs);
+
+        let open_before = open_play_schedule_state(&st);
+        // S3c 前置读数：记录最近一个非开放边界的类别，供薄余量 seed 的交接归因。
+        // 只写 probe 字段，不参与调度/决策。
+        if !open_before {
+            st.motion_probe.last_non_open_phase = non_open_phase_kind(&st);
         }
-        // C. P16（#116）位置快照：**decision/tick 之后**——此刻该 tick 的全部状态变更
-        // （含 `tick` 内部的高亮 finalize）已结束，`st.pos` 是本拍终态；beat 尚未 flush，
-        // 但 `emit_segment` 不改状态，快照值与旧实现逐位相同。
+
+        if decision_due(s) {
+            // 子步/beat 期零 RNG：相邻 decision 之间 RNG 状态必须逐位不变。
+            let now = rng_state_of(&rng);
+            if let Some(prev) = last_rng_after_decision {
+                if now != prev {
+                    st.motion_probe.inter_decision_rng_changes += 1;
+                }
+            }
+            // 开放比赛进入时的一次性重锚（不是每 decision 的 A1 镜像桥）。
+            if open_before && !st.motion_valid {
+                anchor_motion_for_open_play(&mut st);
+                // 交接时刻 = 本 decision 边界；用于余量读数判断是否紧邻非开放段。
+                st.motion_probe.last_open_play_anchor_t = Some(s);
+            }
+            // motion 权威投影一致性读数（open 段与 legacy 段都要求可投影）。
+            probe_motion_projection(&mut st);
+            decision_at(
+                &mut st,
+                &mut rng,
+                &mut events,
+                s,
+                obs,
+                open_before,
+            );
+            last_rng_after_decision = Some(rng_state_of(&rng));
+            if cfg!(test) {
+                st.motion_probe
+                    .decision_rng_after
+                    .push((s, rng_state_of(&rng)));
+            }
+        } else if open_before {
+            // 非 decision 的开放比赛边界：位置应已是上一段末的 motion 投影。
+            probe_motion_projection(&mut st);
+        }
+
+        // C. P16（#116）位置快照：**decision 之后**（状态提交点）。开放比赛 decision
+        // 只规划 targets、不移动，因此快照就是段边界状态（= 上段 to = 下段 from）。
         //
         // ⚠️ 三点口径（见 `observation` 的 `StateSnapshot` 与 P16 的
         // `POSITION-EXPORT-DESIGN.md` §2.4）：
-        // 1. **拍 = tick**（不是 beat）：犯规/开球等路径不产 beat，但位置照样推进；
-        // 2. **不含终场的排空循环**（在 `t == dur` 上反复产拍、且会被尾哨压缩按时间戳去重
-        //    丢弃的那段）——本循环退出后即停止记录；
+        // 1. **拍 = decision**（不是 beat）：开放比赛 beat 5Hz，但快照仍只在 D；
+        // 2. **不含终场的排空循环**——本循环退出后即停止记录；
         // 3. `frozen` = **本拍结束时仍活跃的**高亮参与者 id（`finalize_highlight` 可能链式
         //    建新高亮，如 `start_goal_kick`，故取 `st.highlight` 的当前值）。
         if decision_due(s) {
@@ -3738,11 +3963,21 @@ fn match_events(
             // 但必须相邻且共用同一个 `t`，否则下游按拍对齐会静默错位。
             obs.observe_intent(observation::ObservedTime::state_commit(s), intent_state_of(&st));
         }
+
         // D. 段推进 + 统一 beat flush（终场段允许短 dt；t >= dur 不再进循环）。
-        let dt = next_decision_or_dur(s, dur);
-        integrate_or_legacy(&mut st, s, dt);
-        emit_segment(&mut st, &mut events, s, dt);
-        s += dt;
+        let open_after = open_play_schedule_state(&st);
+        if open_before && open_after {
+            let dt = open_play_segment_dt(s, dur);
+            integrate_open_play_segment(&mut st, &mut events, s, dt);
+            s = advance_segment_clock(s + dt, dur);
+        } else {
+            // legacy 2Hz 段（含开放→事件的切换段；decision 内已完成移动）。
+            let dt = next_decision_or_dur(s, dur);
+            integrate_or_legacy(&mut st, s, dt);
+            emit_segment(&mut st, &mut events, s, dt);
+            st.motion_valid = false;
+            s = advance_segment_clock(s + dt, dur);
+        }
     }
     // 终场前若高亮未 finalize（射门/传球飞行跨过 dur）：在 dur 时刻强制交接，比分按结局确认。
     // 循环到无悬空高亮：P9 forward-pass → 射门 的链式高亮（PassCaught 接 shot）可能续产新高亮，
@@ -3799,14 +4034,20 @@ fn match_events(
         st.away_score,
         "half_time",
     ));
-    events
+    (events, st.motion_probe.clone())
 }
 
-/// 构造 beat 事件（tick 节拍）
-fn beat_event(t: f64, main: Option<MainAction>, ball: Option<BallState>, movers: Vec<Mover>) -> Event {
+/// 构造 beat 事件（段节拍）。`dt` 仅开放比赛段携带（design D2.3）。
+fn beat_event(
+    t: f64,
+    dt: Option<f64>,
+    main: Option<MainAction>,
+    ball: Option<BallState>,
+    movers: Vec<Mover>,
+) -> Event {
     Event {
         t, type_: EventType::Beat, subject: 0, x: 0.0, y: 0.0,
-        movers: Some(movers), main, ball,
+        movers: Some(movers), main, ball, dt,
         ..Event::default()
     }
 }
@@ -3859,19 +4100,123 @@ fn defensive_kind_of(a: DefensiveAction) -> observation::DefensiveIntentKind {
     }
 }
 
-/// C1a S2a（A1 单向桥）：把 `st.pos`/`st.ball_pos`（归一化）镜像到 `pos_m`/`ball_m`（米制）。
+/// C1a S3b：motion 权威下写入**单个球员归一化位置**的唯一入口。
 ///
-/// **只读 `st.pos`/`st.ball_pos`，绝不反向写**；不掷骰、不产事件。S2a 的 planner 仍用
-/// 归一化决策、本桥只建立/测试；S2c 让 planner 读 `pos_m/ball_m`，S3b 删除桥。
+/// 非开放状态仍由 legacy 事件/走位计算归一化终点；本函数把这些写入同步进
+/// `motion[id].pos_m`（并清速度——legacy 一拍不携带连续速度），从而 `st.pos`/`st.pos_m`
+/// 永远可由 motion 权威投影得到。开放比赛段不调用本函数（由积分器写 motion 后投影）。
+fn set_player_pos_norm(st: &mut MatchState, id: usize, p: (f64, f64)) {
+    st.pos[id] = p;
+    let p_m = motion::metric::norm_to_m(p.0, p.1);
+    st.pos_m[id] = p_m;
+    st.motion[id].pos_m = p_m;
+    st.motion[id].vel_mps = (0.0, 0.0);
+}
+
+/// C1a S3b：motion 权威下写入**球**归一化位置的唯一入口（legacy 路径）。
 ///
-/// 调用点：`tick` 返回前（decision 边界）+ 两个 planner 入口（见 `plan_carrier_target` /
-/// `plan_mover_targets`）——很多分支在调 planner 前会改 `st.ball_pos/st.pos`，planner
-/// 入口再同步一次才能保证 S2c 读到的是**当前**值。
-fn sync_pos_m_from_pos(st: &mut MatchState) {
+/// 只更新运动权威的球位置，不改速度语义（legacy 球滚动/飞行由事件锚点表达）。
+fn set_ball_pos_norm(st: &mut MatchState, p: (f64, f64)) {
+    st.ball_pos = p;
+    let p_m = motion::metric::norm_to_m(p.0, p.1);
+    st.ball_m = p_m;
+    st.ball_motion.pos_m = p_m;
+    st.ball_motion.vel_mps = (0.0, 0.0);
+}
+
+/// C1a S3b：把积分后的 motion 权威投影回归一化协议缓存。
+///
+/// **开放比赛的唯一位置提交点**（每段末）：`st.pos = m_to_norm(motion.pos_m)`、
+/// `st.ball_pos = m_to_norm(ball_motion.pos_m)`。球在开放比赛里跟随 carrier。
+fn project_open_play_motion(st: &mut MatchState) {
     for id in 0..22usize {
-        st.pos_m[id] = motion::metric::norm_to_m(st.pos[id].0, st.pos[id].1);
+        let p_m = st.motion[id].pos_m;
+        st.pos_m[id] = p_m;
+        st.pos[id] = motion::metric::m_to_norm(p_m);
     }
-    st.ball_m = motion::metric::norm_to_m(st.ball_pos.0, st.ball_pos.1);
+    if st.carrier >= 0 && (st.carrier as usize) < 22 {
+        let c = st.motion[st.carrier as usize];
+        st.ball_motion.pos_m = c.pos_m;
+        st.ball_motion.vel_mps = c.vel_mps;
+        st.ball_motion.heading = c.heading;
+    }
+    st.ball_m = st.ball_motion.pos_m;
+    st.ball_pos = motion::metric::m_to_norm(st.ball_m);
+}
+
+/// C1a S3b：进入开放比赛段时的**一次**交接锚点（不是 A1 每 decision 镜像桥）。
+///
+/// 非开放状态（highlight/loose/dead/restart/shot_setup）的事件终点由 legacy 写进
+/// `st.pos`；重新进入开放比赛时以这些终点为零速起点，之后本状态内只有 motion 权威。
+/// `S5a` harness 的 shadow 重置语义与此一致（design D2.2 的 live path、S3b brief）。
+fn anchor_motion_for_open_play(st: &mut MatchState) {
+    for id in 0..22usize {
+        let p_m = motion::metric::norm_to_m(st.pos[id].0, st.pos[id].1);
+        st.pos_m[id] = p_m;
+        st.motion[id].pos_m = p_m;
+        st.motion[id].vel_mps = (0.0, 0.0);
+        st.motion[id].mode = st.target_mode[id];
+    }
+    let b_m = motion::metric::norm_to_m(st.ball_pos.0, st.ball_pos.1);
+    st.ball_m = b_m;
+    st.ball_motion.pos_m = b_m;
+    st.ball_motion.vel_mps = (0.0, 0.0);
+    // S3b 边界盲区修复：入场缓冲（与 S5a harness 同语义）——2Hz 交接点可能恰好落在
+    // 2.2m 硬门上；用同一层 3 硬预算把同队 pair 推开到 2.2 + 0.05m，给 10Hz 段的
+    // 起步/转向留出预测余量。只改位置/速度，不改 2.2m / A_MAX / 0.4m 门。
+    let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
+    let targets: [Option<Target>; 22] = std::array::from_fn(|i| {
+        if active[i] {
+            Some(Target { pos_m: st.motion[i].pos_m })
+        } else {
+            None
+        }
+    });
+    let entry_rep = motion::project_entry_separation(
+        &mut st.motion,
+        &targets,
+        &active,
+        motion::SIM_DT,
+    );
+    st.motion_probe.entry_projection_triggers += entry_rep.projection_triggers;
+    st.motion_probe.entry_infeasible_count += entry_rep.constraint_infeasible_count;
+    project_open_play_motion(st);
+    st.motion_valid = true;
+    st.open_play_main_anchor_pending = true;
+    st.open_play_entry_segment = true;
+}
+
+/// C1a S3b：`motion_authoritative_pos_projection` 的读数采集（每段边界调用）。
+///
+/// 只读断言输入；不修位置。EPS 吸收 legacy 归一化→米制换算的浮点往返。
+fn probe_motion_projection(st: &mut MatchState) {
+    for id in 0..22usize {
+        let want = motion::metric::m_to_norm(st.motion[id].pos_m);
+        let got = st.pos[id];
+        let d = ((got.0 - want.0).powi(2) + (got.1 - want.1).powi(2)).sqrt();
+        st.motion_probe.projection_checks += 1;
+        if d > 1e-9 {
+            st.motion_probe.projection_mismatches += 1;
+            st.motion_probe.max_projection_mismatch = st.motion_probe.max_projection_mismatch.max(d);
+        }
+    }
+    let want_ball = motion::metric::m_to_norm(st.ball_motion.pos_m);
+    let d = ((st.ball_pos.0 - want_ball.0).powi(2) + (st.ball_pos.1 - want_ball.1).powi(2)).sqrt();
+    st.motion_probe.projection_checks += 1;
+    if d > 1e-9 {
+        st.motion_probe.projection_mismatches += 1;
+        st.motion_probe.max_projection_mismatch = st.motion_probe.max_projection_mismatch.max(d);
+    }
+}
+
+/// 读取 RNG 内部状态：测试构建用于「子步/beat 不消费 RNG」断言；生产构建不读取。
+#[cfg(all(test))]
+fn rng_state_of(rng: &SeededRng) -> u64 {
+    rng.state()
+}
+#[cfg(not(test))]
+fn rng_state_of(_rng: &SeededRng) -> u64 {
+    0
 }
 
 /// C1a S2a：清空本拍决策的目标槽位（decision 起点调用）。
@@ -3895,11 +4240,15 @@ fn decision_at(
     events: &mut Vec<Event>,
     t: f64,
     obs: &mut observation::BehaviorObservationRecorder,
+    open_play_target_only: bool,
 ) {
     // decision 起点：目标数组属于「本拍决策」——先整体清空，保证本拍没有目标的 id
     // （被排除/旧 carrier/罚下）不会残留上一拍目标（S3 积分不得移动冻结球员）。
     reset_targets(st);
+    let prev = st.open_play_target_only;
+    st.open_play_target_only = open_play_target_only;
     tick_inner(st, rng, events, t, obs);
+    st.open_play_target_only = prev;
 }
 
 /// 单个 tick（S3a 之前的直接调用入口）：decision + A1 桥 + flush 待发射 beat。
@@ -3919,12 +4268,9 @@ fn tick(
     t: f64,
     obs: &mut observation::BehaviorObservationRecorder,
 ) {
-    // A1 桥：decision 边界必须在 decision_at **之前**刷新——S2c 起 `dist_to_goal_m`/
-    // `nearest_*` 等决策几何读 `pos_m`，与 `match_events` 的边界顺序保持一致。
-    sync_pos_m_from_pos(st);
-    decision_at(st, rng, events, t, obs);
-    // A1 桥：反映 decision 后的状态（与旧 tick 的尾部 sync 一致）。
-    sync_pos_m_from_pos(st);
+    // S3b：motion 权威下位置写入即同步（`set_player_pos_norm`/`set_ball_pos_norm`），
+    // planner 直接读 `pos_m/ball_m`；不再有 decision 边界的 A1 镜像桥。
+    decision_at(st, rng, events, t, obs, false);
     // 旧 tick 在 tick_inner 内部 push beat；S3a 收口后统一在 decision 结束后 flush。
     emit_segment(st, events, t, DECISION_DT);
 }
@@ -3943,6 +4289,328 @@ fn process_boundary_events(
     _t: f64,
     _obs: &mut observation::BehaviorObservationRecorder,
 ) {
+}
+
+/// C1a S3b：是否走「开放比赛段边界 S=B∪D + 10Hz 子步」调度。
+///
+/// 条件 = carrier 存在（controlled）且 highlight / loose / dead_ball / restart_prep 均无。
+/// **另排除 `shot_setup`**：射门推进/起脚窗口的 legacy 步进（`advance_shot_setup` /
+/// `emit_shot_window_beat`）在本切片仍自己移动并发射 beat；若把它们也纳入新调度会
+/// 双重积分。S3c 迁完全状态连续积分后删除该例外。
+fn open_play_schedule_state(st: &MatchState) -> bool {
+    st.carrier >= 0
+        && (st.carrier as usize) < 22
+        && !st.sent_off[st.carrier as usize]
+        && st.highlight.is_none()
+        && st.loose.is_none()
+        && st.dead_ball.is_none()
+        && st.restart_prep.is_none()
+        && st.shot_setup.is_none()
+}
+
+/// 非开放状态的类别标签（只用于 S3b/S3c 余量读数，不参与行为）。
+/// 0=other（carrier 缺失/罚下等），1=highlight，2=loose，3=dead_ball，
+/// 4=restart_prep，5=shot_setup。
+fn non_open_phase_kind(st: &MatchState) -> u8 {
+    if st.highlight.is_some() {
+        1
+    } else if st.loose.is_some() {
+        2
+    } else if st.dead_ball.is_some() {
+        3
+    } else if st.restart_prep.is_some() {
+        4
+    } else if st.shot_setup.is_some() {
+        5
+    } else {
+        0
+    }
+}
+
+/// 0.1s 网格的整数 decisecond 表示（调用方保证 s 在网格上）。
+fn deciseconds(t: f64) -> i64 {
+    (t / SIM_DT).round() as i64
+}
+
+/// 段推进后的下一个 `s`：网格边界吸附到十进制精确值；终场截段保留 `dur` 真值。
+fn advance_segment_clock(next: f64, dur: f64) -> f64 {
+    if (next - dur).abs() <= 1e-9 {
+        dur
+    } else {
+        deciseconds(next) as f64 / 10.0
+    }
+}
+
+/// 严格大于 `s` 的下一个名义 beat 边界 `B = {0.5 + 0.2k}`（秒）。
+fn next_beat_boundary_after(s: f64) -> f64 {
+    let ds = deciseconds(s);
+    let k = (ds - 5).div_euclid(2) + 1;
+    (5 + 2 * k) as f64 / 10.0
+}
+
+/// 严格大于 `s` 的下一个 decision 边界 `D = {0.5 + 0.5m}`（秒）。
+fn next_decision_boundary_after(s: f64) -> f64 {
+    let ds = deciseconds(s);
+    let k = (ds - 5).div_euclid(5) + 1;
+    (5 + 5 * k) as f64 / 10.0
+}
+
+/// 开放比赛段长：`min(下一个 B, 下一个 D, dur) - s`，非终场段 ∈ {0.1, 0.2}。
+fn open_play_segment_dt(s: f64, dur: f64) -> f64 {
+    let next_beat = next_beat_boundary_after(s);
+    let next_decision = next_decision_boundary_after(s);
+    let end = motion::next_boundary(s, dur, next_beat, next_decision, f64::INFINITY);
+    let dt = end - s;
+    // 网格段用十进制精确值（0.2 而非 0.19999999999999996），与 design D2.3 的
+    // `dt ∈ {0.1,0.2}` 及 beat JSON `{:.3}` 一致；终场非网格短段保留真实差值。
+    let ds = dt / SIM_DT;
+    if (ds - ds.round()).abs() <= 1e-9 {
+        ds.round() * SIM_DT
+    } else {
+        dt
+    }
+}
+
+/// 测试开关：抑制开放比赛 beat 发射（仍做同样子步积分）——`rng_unchanged_by_extra_beats` 用。
+#[cfg(all(test))]
+fn open_play_beats_suppressed(st: &MatchState) -> bool {
+    st.suppress_open_play_beats
+}
+#[cfg(not(test))]
+fn open_play_beats_suppressed(_st: &MatchState) -> bool {
+    false
+}
+
+/// 开放比赛 decision 的**目标规划相**：与 legacy `emit_beat_with_main` 的 RNG 消费顺序
+/// 逐位一致（先 carrier 规划，再球位，再 mover 目标），但**不移动位置、不发 beat**。
+///
+/// - `plan_carrier_target` 消费与旧 `carrier_move` 相同的 RNG（roll + 至多两次抖动）；
+/// - `plan_mover_targets` 零 RNG，读 planner 入口的球位（legacy 用 carrier 本拍终点）；
+/// - 临时球位在返回前恢复：P16 快照必须记录**段边界**球位，而不是规划终点。
+fn plan_open_play_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64) {
+    let ct = plan_carrier_target(st, rng);
+    let max_step_m = CARRIER_SPEED_MS * DECISION_DT;
+    let d = motion::metric::distance_m(ct.from, ct.target);
+    let end_m = if d > max_step_m {
+        motion::metric::move_toward_m(ct.from, ct.target, max_step_m)
+    } else {
+        ct.target
+    };
+    let saved_ball = (st.ball_pos, st.ball_m, st.ball_motion);
+    set_ball_pos_norm(st, motion::metric::m_to_norm(end_m));
+    let _ = plan_mover_targets(st, rng, t, &[ct.subject]);
+    st.ball_pos = saved_ball.0;
+    st.ball_m = saved_ball.1;
+    st.ball_motion = saved_ball.2;
+}
+
+/// 「继续带球 / 无事件防守」分支的统一分派：开放比赛 decision 只规划目标，
+/// legacy 状态（highlight 内的追球、shot_setup、restart 等）仍走旧移动路径。
+fn emit_beat_with_main_or_plan(
+    st: &mut MatchState,
+    rng: &mut SeededRng,
+    events: &mut Vec<Event>,
+    t: f64,
+) {
+    if st.open_play_target_only {
+        plan_open_play_targets(st, rng, t);
+    } else {
+        emit_beat_with_main(st, rng, events, t);
+    }
+}
+
+/// C1a S3b：开放比赛段推进（**实际 10Hz scheduler**）。
+///
+/// 1. 段首：把本拍 targets/mode 交给 motion；进入 controlled 首段时朝向目标重锚。
+/// 2. 按段长拆 1–2 个 0.1s 子步，逐子步调 `integrate_substeps_masked`（零 RNG，
+///    S5a 的预测/投影硬预算全部生效）；记录 `|Δv_total|` 与投影修正读数。
+/// 3. 段末 `project_open_play_motion`：`st.pos/st.ball_pos` 只由 motion 权威投影产生。
+/// 4. 生成一条带 `dt` 的 beat（movers 端点 = 段首/段末 `pos_m` 的归一化投影；
+///    位移 > `MOVER_EPS_MOVE_M` 才进 movers；controlled 首段即使零位移也发 main）。
+fn integrate_open_play_segment(
+    st: &mut MatchState,
+    events: &mut Vec<Event>,
+    s: f64,
+    dt: f64,
+) {
+    let before_pos = st.pos;
+    let start_m: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].pos_m);
+
+    // 目标在 decision 窗口内固定（D4.3/D4.4）；子步不重算目标。
+    for id in 0..22usize {
+        st.motion[id].mode = st.target_mode[id];
+        if st.open_play_main_anchor_pending {
+            if let Some(tg) = st.targets[id] {
+                let dx = tg.pos_m.0 - st.motion[id].pos_m.0;
+                let dy = tg.pos_m.1 - st.motion[id].pos_m.1;
+                if dx.abs() + dy.abs() > 1e-12 {
+                    st.motion[id].heading = dy.atan2(dx);
+                }
+            }
+        }
+    }
+
+    let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
+    let mut remaining = dt.max(0.0);
+    while remaining > 1e-12 {
+        let step = remaining.min(SIM_DT);
+        let before_vel: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].vel_mps);
+        let before_m: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].pos_m);
+        let rep = motion::integrate_substeps_masked(&mut st.motion, step, &st.targets, &active);
+
+        st.motion_probe.substeps += 1;
+        let substep_t = s + (dt - remaining);
+        // 交接点的一次性入场清理已在 `anchor_motion_for_open_play` 计入 `entry_*`；
+        // 交接后的首段积分与后续段一样，是正常 10Hz 持续约束，必须计入硬门。
+        st.motion_probe.projection_triggers += rep.projection_triggers;
+        st.motion_probe.constraint_infeasible_count += rep.constraint_infeasible_count;
+        st.motion_probe.prediction_extra_rounds += rep.prediction_extra_rounds;
+        st.motion_probe.prediction_wall_margin_triggers +=
+            rep.prediction_wall_margin_triggers;
+        st.motion_probe.prediction_line_directions += rep.prediction_line_directions;
+        st.motion_probe.prediction_extra_pair_scans += rep.prediction_extra_pair_scans;
+        if st.open_play_entry_segment {
+            st.motion_probe.entry_first_segment_projection_triggers += rep.projection_triggers;
+            st.motion_probe.entry_first_segment_infeasible_count +=
+                rep.constraint_infeasible_count;
+        }
+        st.motion_probe.boundary_infeasible_count += rep.boundary_infeasible_count;
+        if rep.min_wall_separation_margin_m < st.motion_probe.min_wall_separation_margin_m {
+            st.motion_probe.min_wall_separation_margin_m = rep.min_wall_separation_margin_m;
+        }
+        if rep.min_separation_margin_m < st.motion_probe.min_separation_margin_m {
+            // 交接上下文在覆盖最小余量时一并快照（只读；用于 S3c 薄余量归因）。
+            let entry_first = st.open_play_entry_segment;
+            let handoff_t = st.motion_probe.last_open_play_anchor_t;
+            let handoff_phase = st.motion_probe.last_non_open_phase;
+            st.motion_probe.min_separation_margin_m = rep.min_separation_margin_m;
+            st.motion_probe.min_separation_margin_pair = Some((
+                rep.min_separation_margin_pair.0 as i32,
+                rep.min_separation_margin_pair.1 as i32,
+            ));
+            st.motion_probe.min_separation_margin_wall_near =
+                rep.min_separation_margin_wall_near;
+            st.motion_probe.min_separation_margin_t = Some(substep_t);
+            st.motion_probe.min_separation_margin_entry_first = entry_first;
+            st.motion_probe.min_separation_margin_handoff_t = handoff_t;
+            st.motion_probe.min_separation_margin_handoff_phase = handoff_phase;
+        }
+        if rep.projection_triggers > 0 && st.motion_probe.first_projection_t.is_none() {
+            let ex = rep.projection_trigger_examples.first();
+            st.motion_probe.first_projection_t = Some(substep_t);
+            st.motion_probe.first_projection_pair = ex.map(|x| (x.pair.0 as i32, x.pair.1 as i32));
+            st.motion_probe.first_projection_amount_m = ex.map(|x| x.amount_m).unwrap_or(0.0);
+        }
+        if rep.constraint_infeasible_count > 0 && st.motion_probe.first_infeasible_t.is_none() {
+            let ex = rep.infeasible.first();
+            st.motion_probe.first_infeasible_t = Some(substep_t);
+            st.motion_probe.first_infeasible_pair = ex.map(|x| (x.pair.0 as i32, x.pair.1 as i32));
+            st.motion_probe.first_infeasible_amount_m = ex.map(|x| x.amount_m).unwrap_or(0.0);
+        }
+        let inf_m = rep
+            .infeasible
+            .iter()
+            .map(|x| x.amount_m)
+            .fold(0.0f64, f64::max);
+        st.motion_probe.constraint_infeasible_max_m =
+            st.motion_probe.constraint_infeasible_max_m.max(inf_m);
+        st.motion_probe.max_projection_correction_m = st
+            .motion_probe
+            .max_projection_correction_m
+            .max(rep.max_projection_correction_m);
+        for id in 0..22usize {
+            if !active[id] {
+                continue;
+            }
+            let (ax, ay) = st.motion[id].vel_mps;
+            let (bx, by) = before_vel[id];
+            let dv = ((ax - bx).powi(2) + (ay - by).powi(2)).sqrt();
+            if dv > st.motion_probe.max_substep_dv {
+                st.motion_probe.max_substep_dv = dv;
+                st.motion_probe.max_substep_dv_id = id as i32;
+            }
+            if rep.boundary_infeasible_count == 0 && dv > st.motion_probe.max_substep_dv_clean {
+                st.motion_probe.max_substep_dv_clean = dv;
+            }
+            let dpos = motion::metric::distance_m(before_m[id], st.motion[id].pos_m);
+            st.motion_probe.max_substep_dpos_m =
+                st.motion_probe.max_substep_dpos_m.max(dpos);
+        }
+        remaining -= step;
+    }
+
+    project_open_play_motion(st);
+
+    // ---- beat：movers/main 端点取段首/段末 motion.pos_m 的归一化投影 ----
+    let carrier = st.carrier;
+    let mut movers: Vec<Mover> = Vec::new();
+    for id in 0..22usize {
+        if st.sent_off[id] || (carrier >= 0 && id as i32 == carrier) {
+            continue;
+        }
+        if st.targets[id].is_none() {
+            continue; // 无目标 = 不移动（只作分离约束）
+        }
+        let end_m = st.motion[id].pos_m;
+        if motion::metric::distance_m(start_m[id], end_m) <= MOVER_EPS_MOVE_M {
+            continue;
+        }
+        let to = motion::metric::m_to_norm(end_m);
+        movers.push(Mover {
+            id: id as i32,
+            from_x: before_pos[id].0,
+            from_y: before_pos[id].1,
+            to_x: to.0,
+            to_y: to.1,
+            speed: st.target_mode[id].speed_cap(),
+            action: st.target_action[id].as_str().to_string(),
+        });
+    }
+    let main = if carrier >= 0 && (carrier as usize) < 22 && !st.sent_off[carrier as usize] {
+        let cid = carrier as usize;
+        let end_m = st.motion[cid].pos_m;
+        let moved = motion::metric::distance_m(start_m[cid], end_m) > MOVER_EPS_MOVE_M;
+        if st.open_play_main_anchor_pending || moved {
+            let to = motion::metric::m_to_norm(end_m);
+            Some(MainAction {
+                subject: carrier,
+                x: before_pos[cid].0,
+                y: before_pos[cid].1,
+                x2: to.0,
+                y2: to.1,
+                speed: CARRIER_SPEED_MS,
+                touch_freq: 1.5,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(m) = &main {
+        st.last_emitted[m.subject as usize] = (m.x2, m.y2);
+        st.carrier_from = (m.x2, m.y2);
+    }
+    for m in &movers {
+        st.last_emitted[m.id as usize] = (m.to_x, m.to_y);
+    }
+    st.open_play_main_anchor_pending = false;
+    st.open_play_entry_segment = false;
+    st.motion_probe.open_play_segments += 1;
+
+    if !open_play_beats_suppressed(st) {
+        st.pending_beat = Some(BeatPayload {
+            main,
+            ball: None,
+            movers,
+            dt: Some(dt),
+        });
+        st.motion_probe.open_play_beats += 1;
+        emit_segment(st, events, s, dt);
+    } else {
+        // 对照运行：不发 beat，但位置/状态提交与正常运行逐位相同。
+        st.pending_beat = None;
+    }
 }
 
 /// C1a S3a：`s` 是否 decision 边界（`D = {0.5 + 0.5m}`）。
@@ -3979,7 +4647,7 @@ fn integrate_or_legacy(_st: &mut MatchState, _s: f64, _dt: f64) {
 /// 重开判定段（finalize 进入 restart_prep、corner/throw-in 等）不写 pending → 不产 beat。
 fn emit_segment(st: &mut MatchState, events: &mut Vec<Event>, s: f64, _dt: f64) {
     if let Some(p) = st.pending_beat.take() {
-        events.push(beat_event(s, p.main, p.ball, p.movers));
+        events.push(beat_event(s, p.dt, p.main, p.ball, p.movers));
     }
 }
 
@@ -4015,14 +4683,14 @@ fn tick_inner(
     st.pressure_state_ticks = st.pressure_state_ticks.saturating_sub(1);
     // 1. 死球阶段（transition 不在此阶段，进球/死球已清除）
     if st.dead_ball.is_some() {
-        st.ball_pos = (0.5, 0.5); // 死球/准备/kickoff：球在中圈附近（队形目标用）
+        set_ball_pos_norm(st, (0.5, 0.5)); // 死球/准备/kickoff：球在中圈附近（队形目标用）
         assert_opportunity_not_leaked(st, OpportunityReason::DeadBall); // D1 防御网：死球
         advance_dead_ball(st, rng, events, t, obs);
         return;
     }
     // 1b. 重开准备期（RestartPrep，非 DeadBall）：角球/界外球发球者走位 + 球停固定点
     if st.restart_prep.is_some() {
-        st.ball_pos = st.restart_prep.as_ref().unwrap().target; // 球停固定点（角旗/出界点），队形目标用
+        set_ball_pos_norm(st, st.restart_prep.as_ref().unwrap().target); // 球停固定点（角旗/出界点），队形目标用
         assert_opportunity_not_leaked(st, OpportunityReason::Restart); // D1 防御网：重开
         advance_restart_prep(st, rng, events, t, obs);
         return;
@@ -4052,7 +4720,7 @@ fn tick_inner(
             finalize_highlight(st, rng, events, t, obs);
         } else {
             // 高亮飞行中：beat 只含 movers（参与者排除，无 main/ball）
-            st.ball_pos = highlight_ball_end(st.highlight.as_ref().unwrap());
+            set_ball_pos_norm(st, highlight_ball_end(st.highlight.as_ref().unwrap()));
             let excluded: Vec<i32> = st.highlight.as_ref().unwrap().participants.iter().map(|(id, _)| *id).collect();
             let movers = beat_movers(st, rng, t, &excluded, &excluded);
             st.set_pending_beat(None, None, movers);
@@ -4061,7 +4729,7 @@ fn tick_inner(
     }
     // 3. 松散球（D1 防御网：无持球者却仍有存活机会 = 漏）
     if st.loose.is_some() {
-        st.ball_pos = st.loose.as_ref().unwrap().pos;
+        set_ball_pos_norm(st, st.loose.as_ref().unwrap().pos);
         assert_opportunity_not_leaked(st, OpportunityReason::PlayBroken);
         advance_loose(st, rng, events, t, obs);
         return;
@@ -4071,7 +4739,7 @@ fn tick_inner(
     //    并结算执行；未到期则产普通带球 beat。transition 期间只产 main + movers（不评估）。
     if st.transition.is_some() {
         assert_opportunity_not_leaked(st, OpportunityReason::PlayBroken); // D1 防御网：攻防转换窗口
-        emit_beat_with_main(st, rng, events, t);
+        emit_beat_with_main_or_plan(st, rng, events, t);
     } else {
         // P30：犯规不再独立判定——它并入自然 deadline 的防守动作打分（`maybe_open_foul` 已删），
         // 与抢断同窗口竞争（D4）。自然 deadline 结算可能是抢断/犯规/封堵/跟防（D2/D5）。
@@ -4112,7 +4780,7 @@ fn emit_beat_with_main(st: &mut MatchState, rng: &mut SeededRng, _events: &mut V
     // `ball_pos` 先按候选更新：`compute_mover_candidates` 的队形目标读它（与重构前
     // 「先写 st.pos[carrier] 再置 ball_pos 再算 movers」的读取顺序一致）。carrier 自身
     // 的候选终点经 `extras` 进入统一分离，**不**提前写 `st.pos`（起点须保持为分离输入）。
-    st.ball_pos = (main.x2, main.y2);
+    set_ball_pos_norm(st, (main.x2, main.y2));
     // carrier（普通带球）也豁免扫掠侧推：它是进攻驱动者，横向推移会改变推进/射门几何。
     let movers = beat_movers_main(st, rng, t, main.subject, (main.x2, main.y2), true);
     // 分离后的 carrier 终态（分离可能把 carrier 推离队友）→ 同步 main 与状态。
@@ -4145,11 +4813,27 @@ fn emit_beat_with_main(st: &mut MatchState, rng: &mut SeededRng, _events: &mut V
 /// （短传被拉长到 0.95 s → `dist/0.95 < 10 m/s`），故弃 B 取 A。A 的代价同样存在：
 /// 2 Hz 下 < 4.75 m 的短传会被压到 < 10 m/s（seed 1 实测 48 例/场）——**L2 速度契约
 /// 必须随 2 Hz 重标**（本步未改契约；读数见 note §9.2）。
+/// C1a S3b：填拍的速度带 `[PASS_SPEED_MIN, PASS_SPEED_MAX)`（design D5.3，L2 契约）。
+const PASS_SPEED_MIN: f64 = 10.0;
+const PASS_SPEED_MAX: f64 = 25.0;
+/// 速度带边界的浮点吸附容差：`1.9 / 0.19` 在 f64 下是 `9.999999999999998`，
+/// 不带容差会把**设计上的** 10 m/s 边界误判出界。只吸收运算噪声，不吸收 1e-3 级偏移。
+const PASS_SPEED_BAND_EPS: f64 = 1e-9;
+
 fn tick_filling_flight(dist_m: f64, speed: f64) -> (f64, f64) {
-    let tick_fill_flight_s = 0.95 * DECISION_DT;
+    // C1a S3b（design D5.3）：填拍域定死为 `BEAT_DT`：0.95 × 0.2 = 0.19s。
+    let beat_fill_flight_s = 0.95 * BEAT_DT;
     let flight = dist_m / speed;
-    if flight < tick_fill_flight_s && dist_m >= 0.5 {
-        (dist_m / tick_fill_flight_s, tick_fill_flight_s)
+    let filled_speed = dist_m / beat_fill_flight_s;
+    // 速度带守卫：只有填拍后的速度落在 [10, 25) m/s 才填；否则保持原飞行时长
+    // （可跨多个 beat），不得为填拍牺牲 L2 速度带。
+    let filled_adj = filled_speed + PASS_SPEED_BAND_EPS;
+    if flight < beat_fill_flight_s
+        && dist_m >= 0.5
+        && filled_adj >= PASS_SPEED_MIN
+        && filled_adj < PASS_SPEED_MAX
+    {
+        (filled_speed, beat_fill_flight_s)
     } else {
         (speed, flight)
     }
@@ -4162,9 +4846,8 @@ fn tick_filling_flight(dist_m: f64, speed: f64) -> (f64, f64) {
 /// （0.03/0.05/±0.005）在 planner 入口经 `metric::norm_to_m` 一次性换算为米制。
 /// 返回**未按 max_step 截断**的米制目标；步长公式在适配器 `carrier_move` 里。
 fn plan_carrier_target(st: &mut MatchState, rng: &mut SeededRng) -> CarrierTarget {
-    // A1 桥：planner 读桥值前必须反映**当前** st.pos/st.ball_pos——本 tick
-    // 的事件处理可能刚改过它们。
-    sync_pos_m_from_pos(st);
+    // S3b：planner 直接读 motion 权威的 `pos_m/ball_m`；所有非开放路径的位置写入
+    // 已经过 `set_player_pos_norm`/`set_ball_pos_norm` 同步，无需入口镜像。
     let subject = st.carrier;
     let p = st.pos_m[subject as usize];
     let home = st.possession == 0;
@@ -4734,8 +5417,7 @@ fn attacking_forward_m(st: &MatchState, attacking: u32) -> (f64, f64) {
 /// 只写 `st.targets/target_action/target_mode`，不写 `st.pos`、不产 mover。
 fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded: &[i32]) -> Vec<Option<Target>> {
     let _ = rng;
-    // A1 桥：同 `plan_carrier_target`——入口刷新，保证 planner 读到的 pos_m/ball_m 是当前值。
-    sync_pos_m_from_pos(st);
+    // S3b：planner 直接读 motion 权威的 `pos_m/ball_m`（无入口镜像桥）。
     // transition 期间：新防守方 2 名就近外场 close_down（覆盖队形目标）。
     // 目标按来源区分：tackle → 球位（松散球/持球者）；save-caught → 新进攻方就近前插球员（门前/禁区前沿）
     let (close_down_ids, close_down_target_m): (Vec<i32>, (f64, f64)) = if let Some(tr) = &st.transition {
@@ -4929,9 +5611,22 @@ fn plan_mover_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded
 ///
 /// 本函数**不消费 RNG**、不写 `st.pos`——最终位置分离与写回仍由 `commit_beat_positions`
 /// 统一负责。
+/// C1a S3b：普通 mover 的**到达/制动步长**（米/拍）——删除 dead-zone 整拍冻结后的唯一口径。
+///
+/// D4.4 第 1 步的静态形式：目标进入 `ARRIVE_RADIUS_M=1.0m` → 本拍不再移动（速度归零）；
+/// 否则允许速度 `min(mode_cap, sqrt(2·a_brake·(d−R)))`，步长再乘 `dt`（不超过剩余距离）。
+/// 因此 1m < d < 2m 的球员**仍会减速前进**（旧 `DEAD_ZONE_METERS=2m` 会整拍冻结），
+/// 到点后稳定不产 mover；不再有 2m 开关。
+fn mover_arrival_step_m(d_m: f64, mode_cap: f64, dt: f64) -> f64 {
+    if !(d_m > motion::ARRIVE_RADIUS_M) || dt <= 0.0 {
+        return 0.0;
+    }
+    let v_brake = (2.0 * motion::A_BRAKE * (d_m - motion::ARRIVE_RADIUS_M)).sqrt();
+    (mode_cap.min(v_brake) * dt).min(d_m)
+}
+
 fn compute_mover_candidates(st: &mut MatchState, rng: &mut SeededRng, t: f64, excluded: &[i32]) -> Vec<Mover> {
     let planned = plan_mover_targets(st, rng, t, excluded);
-    let dead_zone_m = DEAD_ZONE_METERS;
     let mut movers = Vec::new();
     for id in 0..22i32 {
         if excluded.contains(&id) || id == st.carrier { continue; }
@@ -4952,8 +5647,8 @@ fn compute_mover_candidates(st: &mut MatchState, rng: &mut SeededRng, t: f64, ex
             if near_ball { BALL_LOCAL_SPRINT_MS } else { RUN_SPEED_MS }
         };
         let d_m = motion::metric::distance_m(from_m, target_m);
-        if d_m < dead_zone_m { continue; }
-        let step_m = d_m.min(speed * DECISION_DT);
+        let step_m = mover_arrival_step_m(d_m, speed, DECISION_DT);
+        if step_m <= 0.0 { continue; }
         let to_m = motion::metric::move_toward_m(from_m, target_m, step_m);
         let (tox, toy) = motion::metric::m_to_norm(to_m);
         let from = st.pos[id as usize]; // 发射起点：协议归一化缓存
@@ -5501,7 +6196,7 @@ fn enter_shot_window(st: &mut MatchState, dist_m: f64) {
 fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut Vec<Event>, t: f64) {
     let carrier = st.carrier;
     let p = st.pos[carrier as usize];
-    st.ball_pos = p; // 队形目标读球位；须在 compute_mover_candidates 之前（保持重构前顺序）
+    set_ball_pos_norm(st, p); // 队形目标读球位；须在 compute_mover_candidates 之前（保持重构前顺序）
     let movers = beat_movers_main(st, rng, t, carrier, p, true);
     // 分离可能把静止的 carrier 推离队友 → main.x2/y2（= 起点，本拍零位移）与状态同步。
     let main = sync_main_after_commit(st, MainAction {
@@ -5552,7 +6247,7 @@ fn advance_shot_setup(
     let dir = if home { 1.0 } else { -1.0 };
     let nx_m = (p_m.0 + dir * step_m).clamp(0.0, PITCH_LENGTH_M);
     let to = motion::metric::m_to_norm((nx_m, p_m.1));
-    st.ball_pos = to;
+    set_ball_pos_norm(st, to);
     st.shot_setup.as_mut().unwrap().drive_ticks_left -= 1;
     let movers = beat_movers_main(st, rng, t, carrier, to, true);
     // 分离可能把推进中的 carrier 推离队友 → 同步 main.x2/y2（起点 p 保留）与球位。
@@ -5841,7 +6536,7 @@ fn finalize_highlight(
     let action_event = h.obs_event;
     // 对账参与者 pos + last_emitted 到高亮结束位置（回归 movers 不回弹）
     for (id, end_pos) in &h.participants {
-        st.pos[*id as usize] = *end_pos;
+        set_player_pos_norm(st, *id as usize, *end_pos);
         st.last_emitted[*id as usize] = *end_pos;
     }
     match h.outcome {
@@ -5852,9 +6547,9 @@ fn finalize_highlight(
             // seed 8 观测到）。用既有单点分离把接球者从**当前**队友位置推开（队友冻结、
             // 只推接球者），与 `separate_target_point` 的既有口径一致。
             let (rx, ry) = separate_target_point(st, receiver, catch_pos);
-            st.pos[receiver as usize] = (rx, ry);
+            set_player_pos_norm(st, receiver as usize, (rx, ry));
             st.last_emitted[receiver as usize] = (rx, ry);
-            st.ball_pos = (rx, ry);
+            set_ball_pos_norm(st, (rx, ry));
             st.carrier = receiver;
             st.carrier_from = (rx, ry);
             // P15 §7：高亮 finalize、receiver 已成为 carrier —— 这才是「控制已建立」的提交点
@@ -5893,7 +6588,7 @@ fn finalize_highlight(
         HighlightOutcome::PassIntercepted { interceptor, at } => {
             // 拦截：球权切到拦截方（possession 由拦截者队决定）；拦截者位置已对账到 at。
             // 拦截位置逼抢再夺——置普通松散球双方可争（拦截者离球最近默认拿到），保持 beat.ball 连续。
-            st.ball_pos = at;
+            set_ball_pos_norm(st, at);
             st.possession = if interceptor <= 10 { 0 } else { 1 };
             st.carrier = -1;
             // P15 §9.1「pass intercepted」：引擎这里**只启动松散球**（`st.carrier = -1`），
@@ -5913,7 +6608,7 @@ fn finalize_highlight(
         }
         HighlightOutcome::PassLost { land, dir } => {
             // 传失：落点松散球（普通单追逐，双方可争——攻方可能追回 / 防方断下）
-            st.ball_pos = land;
+            set_ball_pos_norm(st, land);
             st.carrier = -1;
             // P15 §9.1「pass lost」：失准**不是**对手获得控制——记 `Contested(PassLost)`，
             // 旧 episode 立即以 `control_lost` 关闭，等 pickup 才开新 episode。
@@ -5933,7 +6628,7 @@ fn finalize_highlight(
             ball_end,
         } => {
             // 比分在高亮结束（finalize）时确认——不在射门时刻递增（避免比赛在飞行中结束仍计分）
-            st.ball_pos = ball_end;
+            set_ball_pos_norm(st, ball_end);
             if kickoff_id <= 10 { st.away_score += 1; } else { st.home_score += 1; }
             let receiver = kickoff_pick(st, if st.possession == 0 { 11 } else { 10 }, kickoff_id);
             st.carrier = -1;
@@ -5967,7 +6662,7 @@ fn finalize_highlight(
             st.set_pending_beat(None, None, movers);
         }
         HighlightOutcome::ShotSavedCaught { gk, save_pos } => {
-            st.ball_pos = save_pos;
+            set_ball_pos_norm(st, save_pos);
             st.carrier = gk;
             st.possession = if gk <= 10 { 0 } else { 1 };
             st.carrier_from = save_pos;
@@ -6004,7 +6699,7 @@ fn finalize_highlight(
             dir,
         } => {
             let _ = gk;
-            st.ball_pos = rebound_from;
+            set_ball_pos_norm(st, rebound_from);
             // save-rebound 不触发 transition（普通松散球，双方可争，拾取后按拾取方刷新）
             st.carrier = -1;
             // P15 §7「saved rebound」：原 episode 以 `shot_rebound` 结束 → `Contested`，等 pickup。
@@ -6038,7 +6733,7 @@ fn finalize_highlight(
             // （start_corner/start_throw_in 内部也会再钳一次，此处钳是为了 st.ball_pos 与
             //  last_emitted 的确定性——探针实测不钳会破逐 seed 一致）。事件字段不受影响。
             let out_pos = (clamp01(out_pos.0), clamp01(out_pos.1));
-            st.ball_pos = out_pos;
+            set_ball_pos_norm(st, out_pos);
             st.carrier = -1;
             let side = if detail == "out_sideline" { OutSide::Sideline } else { OutSide::GoalLine };
             // P15 §6.3：出界**结果确认**时创建重开（死球来源按 `out_restart_for` 的判定走）。
@@ -6118,7 +6813,7 @@ fn finalize_highlight(
         }
         HighlightOutcome::CornerKick { land, dir } => {
             // 角球发球到达落点：落点松散球（battle 双追逐争抢）
-            st.ball_pos = land;
+            set_ball_pos_norm(st, land);
             st.carrier = -1;
             // P15 §6.2：定位球发出并由某队明确控制后，才开启新的 PossessionEpisode——
             // 交付的落点争抢记 `Contested`（`delivery_loose`），**不**伪装成普通 possession。
@@ -6135,7 +6830,7 @@ fn finalize_highlight(
         }
         HighlightOutcome::Clearance { land, dir } => {
             // 防方头球解围落点：禁区外松散球（普通单追逐，重新争）
-            st.ball_pos = land;
+            set_ball_pos_norm(st, land);
             st.carrier = -1;
             obs.contest_started(
                 observation::ObservedTime::state_commit(t),
@@ -6150,7 +6845,7 @@ fn finalize_highlight(
         }
         HighlightOutcome::GoalKick { land, dir } => {
             // 门将开大脚球到达落点：沿飞行方向滚动（滚动减速），进入松散球（双方可争），拾取恢复 main
-            st.ball_pos = land;
+            set_ball_pos_norm(st, land);
             st.carrier = -1;
             // 门球的交付落点：同上，落点争抢 = `Contested(DeliveryLoose)`。
             obs.contest_started(
@@ -6169,7 +6864,7 @@ fn finalize_highlight(
             loose,
             contact,
         } => {
-            st.ball_pos = loose;
+            set_ball_pos_norm(st, loose);
             // transition 已在 emit_tackle_highlight（tackle 起点 tick）武装 + possession 已切
             // 滚动方向：沿接触点 → 弹开点方向
             let dx = loose.0 - contact.0;
@@ -6192,7 +6887,7 @@ fn finalize_highlight(
             advance_loose(st, rng, events, t, obs);
         }
         HighlightOutcome::TackleFail { victim, contact } => {
-            st.ball_pos = contact;
+            set_ball_pos_norm(st, contact);
             st.carrier = victim;
             st.carrier_from = contact;
             // P15 §9.1「tackle fail」：finalize 后原 carrier 仍控制 → **原 episode 延续**。
@@ -6221,7 +6916,7 @@ fn start_goal_kick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Ev
     let gk_id = if st.possession == 0 { 21 } else { 0 };
     st.possession = if gk_id <= 10 { 0 } else { 1 };
     let gk_pos = st.pos[gk_id as usize]; // 门将当前位置（门线附近），球瞬移过去，门将不动
-    st.ball_pos = gk_pos;
+    set_ball_pos_norm(st, gk_pos);
     st.last_emitted[gk_id as usize] = gk_pos;
     st.carrier = -1;
     // 门将开大脚：pass 高亮（门线 → 中场偏对方半场落点，无 to——落点是争抢点），带高度 h（长弧线）
@@ -6264,7 +6959,7 @@ fn start_corner(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Event
     let player = nearest_in_team(st, flag, attacking);
     st.possession = attacking;
     st.carrier = -1;
-    st.ball_pos = flag;
+    set_ball_pos_norm(st, flag);
     st.restart_prep = Some(RestartPrep { player, target: flag, kind: RestartKind::Corner, ticks: 0 });
     let _ = rng;
     let _ = events;
@@ -6284,7 +6979,7 @@ fn start_throw_in(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Eve
     let player = nearest_in_team(st, target, throwing);
     st.possession = throwing;
     st.carrier = -1;
-    st.ball_pos = target;
+    set_ball_pos_norm(st, target);
     st.restart_prep = Some(RestartPrep { player, target, kind: RestartKind::ThrowIn, ticks: 0 });
     let _ = rng;
     let _ = events;
@@ -6570,7 +7265,7 @@ fn advance_loose(
         // 球恰好落在队友 2m 内时把拾取者（连带球的锚点）推离——否则拾取瞬间就造出
         // 一个 <2m 的同队 pair，而其起点不可动、下一拍也修不回来（实测残留 finding 来源）。
         let snap = separate_target_point(st, chaser, loose_pos);
-        st.pos[chaser as usize] = snap;
+        set_player_pos_norm(st, chaser as usize, snap);
         st.carrier_from = snap;
         st.last_emitted[chaser as usize] = snap;
         st.loose = None;
@@ -6601,7 +7296,7 @@ fn advance_loose(
     // 追逐者向球移动
     let step = d.min(norm_step(RUN_SPEED_MS * DECISION_DT));
     let (cx, cy) = move_toward(chaser_pos, loose_pos, step);
-    st.pos[chaser as usize] = (cx, cy);
+    set_player_pos_norm(st, chaser as usize, (cx, cy));
     // 球滚动（未超时）或 hold（超时等待，不瞬移）
     let (ball_start, ball_end) = {
         let l = st.loose.as_mut().unwrap();
@@ -6646,7 +7341,7 @@ fn battle_attack_wins(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec
     st.carrier = atk;
     st.possession = if atk <= 10 { 0 } else { 1 };
     let snap = separate_target_point(st, atk, loose_pos);
-    st.pos[atk as usize] = snap;
+    set_player_pos_norm(st, atk as usize, snap);
     st.carrier_from = snap;
     st.last_emitted[atk as usize] = snap;
     let roll = rng.next_u64() % 100;
@@ -6815,7 +7510,7 @@ fn battle_defend_wins(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec
     st.carrier = def;
     st.possession = if def <= 10 { 0 } else { 1 };
     let snap = separate_target_point(st, def, loose_pos);
-    st.pos[def as usize] = snap;
+    set_player_pos_norm(st, def as usize, snap);
     st.carrier_from = snap;
     st.last_emitted[def as usize] = snap;
     let roll = rng.next_u64() % 100;
@@ -7086,7 +7781,7 @@ fn advance_dead_ball(
     st.carrier = receiver;
     // 开球接收者移到拨球落点；对接收者做同队分离（落点可能贴着队友——开球者即队友）。
     let snap = separate_target_point(st, receiver, (kx2, ky2));
-    st.pos[receiver as usize] = snap;
+    set_player_pos_norm(st, receiver as usize, snap);
     st.carrier_from = snap;
     st.last_emitted[receiver as usize] = snap;
     st.possession = if receiver <= 10 { 0 } else { 1 };
@@ -7111,7 +7806,7 @@ fn match_events_demo(seed: u64, config: MatchConfig) -> Vec<Event> {
           lead: Option<f64>, rx: Option<f64>, ry: Option<f64>,
           score: Option<String>, detail: Option<String>,
           players: Option<Vec<(i32, f64, f64)>>) -> Event {
-        Event { t, type_, subject, x, y, from, to, interceptor: None, carrier: None, x2, y2, result, speed, touch_freq, lead, receiver_x: rx, receiver_y: ry, loose_x: None, loose_y: None, carrier_from_x: None, carrier_from_y: None, subject_end_x: None, subject_end_y: None, carrier_end_x: None, carrier_end_y: None, keeper_x: None, keeper_y: None, score, detail, card: None, h: None, out_pos: None, out_side: None, players, movers: None, main: None, ball: None }
+        Event { t, type_, subject, x, y, from, to, interceptor: None, carrier: None, x2, y2, result, speed, touch_freq, lead, receiver_x: rx, receiver_y: ry, loose_x: None, loose_y: None, carrier_from_x: None, carrier_from_y: None, subject_end_x: None, subject_end_y: None, carrier_end_x: None, carrier_end_y: None, keeper_x: None, keeper_y: None, score, detail, card: None, h: None, out_pos: None, out_side: None, players, movers: None, main: None, ball: None, dt: None }
     }
 
     // 初始站位（唯一一次 lineup）
@@ -7172,7 +7867,7 @@ fn match_events_demo(seed: u64, config: MatchConfig) -> Vec<Event> {
         keeper_x: None, keeper_y: None,
         out_pos: None, out_side: None,
         players: None,
-        movers: None, main: None, ball: None,
+        movers: None, main: None, ball: None, dt: None,
     });
 
     // 6. shot（saved）：6 从 (0.60,0.40) 射向球门内偏左（y2=0.47，门将扑向该侧救下），被扑
@@ -7196,7 +7891,7 @@ fn match_events_demo(seed: u64, config: MatchConfig) -> Vec<Event> {
         carrier_from_x: None, carrier_from_y: None, subject_end_x: None, subject_end_y: None,
         carrier_end_x: None, carrier_end_y: None, keeper_x: None, keeper_y: None,
         out_pos: None, out_side: None,
-        players: None, movers: None, main: None, ball: None,
+        players: None, movers: None, main: None, ball: None, dt: None,
     });
     t += 1.0;
     events.push(ev(t, EventType::Pass, 6, 0.44, 0.42, Some(6), Some(9), Some(0.48), Some(0.46),
@@ -7814,7 +8509,8 @@ fn commit_beat_positions_ex(
     }
     for id in 0..22usize {
         if st.sent_off[id] || frozen_mask[id] { continue; }
-        st.pos[id] = pos[id];
+        // S3b：legacy 位置提交同步写 motion 权威（速度归零；开放比赛段不走本函数）。
+        set_player_pos_norm(st, id, pos[id]);
     }
     for m in movers.iter_mut() {
         m.to_x = pos[m.id as usize].0;
@@ -7959,7 +8655,7 @@ fn beat_movers_main(
 /// （普通带球 / 门将接球语义是「带球起点 = 终点」；射门推进与起脚窗口不维护 carrier_from）。
 fn sync_main_after_commit(st: &mut MatchState, main: MainAction, set_carrier_from: bool) -> MainAction {
     let (cx, cy) = st.pos[main.subject as usize];
-    st.ball_pos = (cx, cy);
+    set_ball_pos_norm(st, (cx, cy));
     st.last_emitted[main.subject as usize] = (cx, cy);
     if set_carrier_from { st.carrier_from = (cx, cy); }
     MainAction { x2: cx, y2: cy, ..main }
@@ -8224,7 +8920,7 @@ impl DefensiveFeatures {
         clamp01(1.0 - self.dist_m / DEF_CONTACT_SCALE_M)
     }
 
-    /// 犯规的贴身度 ∈ [0,1]：≤0m 满、≥`FOUL_PRESS_DIST_M`(8m) 归 0。**宽尺度**——犯规是
+    /// 犯规的贴身度 ∈ [0,1]：≤0m 满、≥`FOUL_PRESS_DIST_M`(6.7m) 归 0。**宽尺度**——犯规是
     /// 缠斗动作，与犯规资格阈值同尺度（2C 打分阶段取代旧 `FOUL_OPEN_TICK_P` 概率）。
     fn foul_closeness(&self) -> f64 {
         clamp01(1.0 - self.dist_m / FOUL_PRESS_DIST_M)
@@ -8775,7 +9471,7 @@ fn emit_foul_and_free_kick(
     st.last_contact_pair = Some((def, carrier));
     st.contact_age_ticks = 0;
     st.carrier = -1;
-    st.ball_pos = spot;
+    set_ball_pos_norm(st, spot);
     let kicker = nearest_in_team(st, spot, st.possession);
     // P15 §7「foul」：判罚确认时释放控制并关闭开放 episode（原因 `foul`），创建任意球重开。
     // **同时**记 `restart_preparation_started`——犯规路径没有对应的哨声或事件提交点
@@ -8835,6 +9531,23 @@ pub fn default_lineup_json() -> String {
         format!("{{\"id\":{},\"team\":\"{}\",\"x\":{:.4},\"y\":{:.4}}}", p.id, team, p.x, p.y)
     }).collect();
     format!("[{}]", parts.join(","))
+}
+
+/// **仅测试用**的归一化→motion 同步：旧 S2a/S2c 测试直接改 `st.pos` 后调用本函数，
+/// 让 planner 读到对应 `pos_m/ball_m`。**生产段没有它**——生产位置写入必须经
+/// [`set_player_pos_norm`]/[`set_ball_pos_norm`]（`zero_pos_m_bridge_references` 守）。
+#[cfg(test)]
+fn sync_pos_m_from_pos(st: &mut MatchState) {
+    for id in 0..22usize {
+        let p_m = motion::metric::norm_to_m(st.pos[id].0, st.pos[id].1);
+        st.pos_m[id] = p_m;
+        st.motion[id].pos_m = p_m;
+        st.motion[id].vel_mps = (0.0, 0.0);
+    }
+    let b_m = motion::metric::norm_to_m(st.ball_pos.0, st.ball_pos.1);
+    st.ball_m = b_m;
+    st.ball_motion.pos_m = b_m;
+    st.ball_motion.vel_mps = (0.0, 0.0);
 }
 
 #[cfg(test)]
@@ -8916,8 +9629,8 @@ mod tests {
 
         // ② `match_events` 不得读 recorder 状态做判断。
         let me = prod
-            .find("fn match_events(")
-            .expect("找不到 match_events（函数改名？守卫失效）");
+            .find("fn match_events_with_probe(")
+            .expect("找不到 match_events_with_probe（函数改名？守卫失效）");
         let me_body = &prod[me..];
         let me_end = me_body[1..]
             .find("\nfn ")
@@ -9013,9 +9726,20 @@ mod tests {
             "obs_bind_last_objects",
             "obs_last_event",
         ];
+        // S3b 的 RNG 读数辅助：只读 `SeededRng::state()`（测试构建）以证明子步/beat 不消费
+        // RNG；它**不接触 recorder**。这是 `.state()` 文本命中的唯一白名单，且要求函数体
+        // 确实只出现 `SeededRng`（防止将来把 recorder 读取藏进同名函数）。
+        const RNG_ONLY_HELPERS: [&str; 1] = ["rng_state_of"];
         for (name, body) in &chunks {
             if WRITE_ONLY_HELPERS.contains(&name.as_str()) {
                 continue; // 纯写入辅助（不读观察状态）
+            }
+            if RNG_ONLY_HELPERS.contains(&name.as_str()) {
+                assert!(
+                    body.contains("SeededRng") && !body.contains("obs"),
+                    "RNG-only 白名单函数 `{name}` 必须只读 SeededRng、不得接触 recorder"
+                );
+                continue;
             }
             // **先剥注释**：本守卫自己的文档里就写着 `.is_enabled()` 这些串，
             // 不剥的话「解释这条规则的注释」会被当成违规代码（实测：`MatchState::new`
@@ -9188,7 +9912,7 @@ mod tests {
     fn p15_compaction_boundary_is_actually_registered() {
         let src = include_str!("lib.rs");
         let prod = src.split("#[cfg(test)]").next().expect("源文件应有测试段");
-        let me = prod.find("fn match_events(").expect("找不到 match_events");
+        let me = prod.find("fn match_events_with_probe(").expect("找不到 match_events_with_probe");
         let me_body = &prod[me..];
         let me_end = me_body[1..]
             .find("\nfn ")
@@ -9610,15 +10334,18 @@ mod tests {
 
     #[test]
     fn v2_beat_has_no_top_level_subject() {
-        // beat 无顶层 subject/x/y：type:"beat" 后紧跟 movers/main/ball
+        // beat 无顶层 subject/x/y。C1a S3b 起 beat 允许 `dt`（段长，design D5.2 的
+        // 时序字段，不是运动矢量字段）；`type:"beat"` 之后只能是 dt/movers/main/ball。
         let cfg = MatchConfig::default_();
         let s = simulate(42, cfg);
         let all = json_events(&s);
         let beat = all.iter().find(|e| type_of(e) == "beat").expect("应有 beat");
-        let ok = beat.contains("\"type\":\"beat\",\"movers\"")
+        // 顶层顺序检查（不扫嵌套 main/movers 的 x/y 字段）。
+        let ok = beat.contains("\"type\":\"beat\",\"dt\"")
+            || beat.contains("\"type\":\"beat\",\"movers\"")
             || beat.contains("\"type\":\"beat\",\"main\"")
             || beat.contains("\"type\":\"beat\",\"ball\"");
-        assert!(ok, "beat 应无顶层 subject/x/y（紧跟 movers/main/ball）: {}", beat);
+        assert!(ok, "beat 应紧跟 dt/movers/main/ball: {}", beat);
     }
 
     #[test]
@@ -9981,6 +10708,8 @@ mod tests {
             // `DEAD_ZONE_METERS`（2m），保证两种情况都真的产 mover。
             st.pos[0] = (0.10, 0.5);
             st.ball_pos = (ball_x, 0.5);
+            // S3b：planner 直接读 motion 权威的 pos_m/ball_m；测试直写归一化源后同步。
+            crate::sync_pos_m_from_pos(&mut st);
             st.possession = 0;
             st.carrier = 9; // 门将不能是 carrier（carrier 不产 mover）
             let mut rng = SeededRng::new(1);
@@ -10843,10 +11572,19 @@ mod tests {
 
     /// 门球开大脚 pass：无 to、subject = 门将、球从门线飞向中场
     fn find_goal_kick_pass(s: &str) -> Option<String> {
+        // A 冻结流下门将也会有**开放比赛**的长传（同样无 `to`），起点不必在门线；
+        // 本测试的语义是门球（“从门线飞向中场”），故查找器同时要求起点贴门线，
+        // 避免把开放比赛长传误判为门球。判据（起点门线 + 落点范围）未变。
         json_events(s).iter().find(|e| {
-            type_of(e) == "pass"
-                && json_num(e, "to").is_none()
-                && json_num(e, "subject").map(|s| s == 0.0 || s == 21.0).unwrap_or(false)
+            if type_of(e) != "pass" || json_num(e, "to").is_some() {
+                return false;
+            }
+            let Some(subject) = json_num(e, "subject") else { return false };
+            if subject != 0.0 && subject != 21.0 {
+                return false;
+            }
+            let line = if subject == 0.0 { 0.02 } else { 0.98 };
+            json_num(e, "x").map(|x| (x - line).abs() < 0.01).unwrap_or(false)
         }).cloned()
     }
 
@@ -14484,6 +15222,34 @@ mod tests {
         (8, 11724, 10742),
     ];
 
+    /// **S3b 行为窗口**的 8 seed 全流 sha256（开放比赛 5Hz beat + 10Hz 积分后）。
+    /// 由当前树 `s2a_slice_under_test()` 实测（`motion::metric::tests::s5a_stream_fingerprint_recorded`
+    /// 的 `[s5a stream]` 行）；S3b 报告记录本清单，S8b 再用最终流重基线 golden。
+    /// **2026-12-08 接触标定 + A 冻结（W=0.60/line always/extra6）后重录**；
+    /// 见 `notes/s3b-contact-calibration.md` §5.6–§5.7。
+    pub(crate) const S3B_STREAM_SHA256: [(u64, &str); 8] = [
+        (1, "7a84ebe2a14eff8f62d12bea5419801d999293eec779b889396cef03ee762e1a"),
+        (2, "42e4abf7e06ed43d648df6310aa55d65d94ffdf9a093331c03bf867c9fc19f23"),
+        (3, "b8ea2cf0645687662ca4cbb0cdf67f6c1223ae318491fce91d2674774c77aa64"),
+        (4, "134814ec2fc5581176531b5ebb65087a4ba5f7923e6b2df9b5632e0e47daf526"),
+        (5, "fb56af79847146da5baed608999f17ff6268e844f78fb5d9887f61fbb09d3f3e"),
+        (6, "74e5f3f17bf0df4301be2ef7893f506eec526f90e1421607348af2b5173e024f"),
+        (7, "2ec4c29f6af3850820ca118a911d3718daca687183a6889514d8bf08882b142a"),
+        (8, "ebcee96bd750ce3e878d441390fcfb2eeb3cccea60b3c7b9f6d5844a2600ca94"),
+    ];
+
+    /// S3b 最终流的事件/beat 计数（与 `S3B_STREAM_SHA256` 同源；接触标定后重录）。
+    pub(crate) const S3B_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+        (1, 24475, 23486),
+        (2, 23450, 22484),
+        (3, 24290, 23301),
+        (4, 24135, 23125),
+        (5, 23833, 22831),
+        (6, 23940, 22966),
+        (7, 23887, 22929),
+        (8, 23846, 22872),
+    ];
+
     /// 零依赖 SHA-256（手写；仅测试用，作全流字节对照）。标准 FIPS 180-4。
     fn sha256_hex(data: &[u8]) -> String {
         const K: [u32; 64] = [
@@ -15438,6 +16204,7 @@ mod tests {
     ///   该清理的 pair/不可行单独记 `entry_*`，**不计入** `projection_triggers`。
     /// - 20 seed 全为 0 才通过；首个触发即停止并报告 seed/t/pair/量。
     #[test]
+    #[ignore = "S5a 2Hz 预演门（用 legacy tick 的 production 目标）；S3b 起由实际 10Hz scheduler 的 s3b_actual_10hz_projection_zero_over_20_seeds 复跑"]
     fn projection_trigger_zero_over_20_seeds_harness() {
         const SEEDS: u64 = 20;
         const DUR: f64 = 5400.0;
@@ -15603,6 +16370,139 @@ mod tests {
         );
     }
 
+    /// **seed6 贴边 pair 回归**：t=71.5 pair(2,3) 在 y=68 边线处曾被边界钳制压缩到
+    /// 2.2m 内，预测层漏拦 → 8 次投影/3 次 infeasible。修复（D4.4#8 wall 路径：
+    /// 预测输入使用清零后的可执行轨迹，分离预算基线取清零后速度）后，该窗口必须
+    /// 既不产生投影触发也不产生分离不可行。
+    ///
+    /// 用 dur=72s（只覆盖到该窗口）保持回归快速；断言非空转：子步/beat 样本数 + t≥71.5
+    /// 的 beat 存在。若移除 wall 路径，本测试应红。
+    #[test]
+    fn s3b_seed6_boundary_separation_no_projection() {
+        let (events, probe) = probe_run(6, 72.0, false);
+        println!(
+            "[s3b seed6 regress] substeps={} beats={} proj_triggers={} entry_proj={} \
+             sep_infeasible={} boundary_infeasible={} first_proj_t={:?} first_inf_t={:?}",
+            probe.substeps,
+            probe.open_play_beats,
+            probe.projection_triggers,
+            probe.entry_projection_triggers,
+            probe.constraint_infeasible_count,
+            probe.boundary_infeasible_count,
+            probe.first_projection_t,
+            probe.first_infeasible_t
+        );
+        assert!(probe.substeps > 100, "子步样本不足（{}）——测试空转", probe.substeps);
+        assert!(
+            probe.open_play_beats > 50,
+            "开放比赛 beat 样本不足（{}）——测试空转",
+            probe.open_play_beats
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e.type_ == EventType::Beat && e.t >= 71.5 - 1e-9),
+            "回归窗口 t=71.5 未被覆盖——测试空转"
+        );
+        assert_eq!(
+            probe.projection_triggers, 0,
+            "seed6 交接点之外的 10Hz 投影触发必须为 0（first_proj_t={:?}）",
+            probe.first_projection_t
+        );
+        assert_eq!(
+            probe.constraint_infeasible_count, 0,
+            "seed6 交接点之外的分离不可行必须为 0（first_inf_t={:?}）",
+            probe.first_infeasible_t
+        );
+        // 入场清理（S5a harness 语义）按设计会产 `entry_projection_triggers`，单独计数、
+        // 不是硬门；本测试只钉交接点之外的投影/分离不可行为 0。
+        assert!(probe.first_projection_t.is_none(), "仍有投影触发定位");
+        assert!(probe.first_infeasible_t.is_none(), "仍有分离不可行定位");
+    }
+
+    /// **S3b 的 20-seed 投影硬门（实际 10Hz scheduler）**：开放比赛段逐子步走
+    /// `integrate_substeps`（S5a 预测/投影预算），`projection_triggers` 必须为 0；
+    /// 分离 `constraint_infeasible` 必须为 0。边界 `constraint_infeasible`（D4.4#8）
+    /// 单独计数/报告（不冒充分离投影门）。
+    #[test]
+    fn s3b_actual_10hz_projection_zero_over_20_seeds() {
+        let mut total_substeps = 0u64;
+        let mut total_beats = 0u64;
+        let mut total_boundary_infeasible = 0u64;
+        let mut total_extra_rounds = 0u64;
+        let mut total_wall_trig = 0u64;
+        let mut total_line_dir = 0u64;
+        let mut total_extra_scans = 0u64;
+        let mut min_margin_m = f64::INFINITY;
+        let mut min_margin_seed = 0u64;
+        let mut min_margin_pair: Option<(i32, i32)> = None;
+        let mut failure: Option<String> = None;
+        for seed in 1..=20u64 {
+            let (_, probe) = probe_run(seed, 5400.0, false);
+            total_substeps += probe.substeps;
+            total_beats += probe.open_play_beats;
+            total_boundary_infeasible += probe.boundary_infeasible_count;
+            total_extra_rounds += probe.prediction_extra_rounds;
+            total_wall_trig += probe.prediction_wall_margin_triggers;
+            total_line_dir += probe.prediction_line_directions;
+            total_extra_scans += probe.prediction_extra_pair_scans;
+            if probe.min_separation_margin_m < min_margin_m {
+                min_margin_m = probe.min_separation_margin_m;
+                min_margin_seed = seed;
+                min_margin_pair = probe.min_separation_margin_pair;
+            }
+            println!(
+                "[s3b 20seed] seed={seed} proj_triggers={} entry_proj={} sep_infeasible={} \
+                 entry_infeasible={} boundary_infeasible={} min_margin_m={:.4} margin_pair={:?} \
+                 substeps={} beats={} extra_rounds={} wall_trig={} line_dir={} extra_scans={}",
+                probe.projection_triggers,
+                probe.entry_projection_triggers,
+                probe.constraint_infeasible_count,
+                probe.entry_infeasible_count,
+                probe.boundary_infeasible_count,
+                probe.min_separation_margin_m,
+                probe.min_separation_margin_pair,
+                probe.substeps,
+                probe.open_play_beats,
+                probe.prediction_extra_rounds,
+                probe.prediction_wall_margin_triggers,
+                probe.prediction_line_directions,
+                probe.prediction_extra_pair_scans
+            );
+            if probe.projection_triggers > 0 || probe.constraint_infeasible_count > 0 {
+                failure = Some(format!(
+                    "seed={seed} proj_triggers={} entry_proj={} sep_infeasible={} \
+                     entry_infeasible={} first_proj_t={:?} pair={:?} amount={:.4}m \
+                     first_inf_t={:?} inf_pair={:?} inf_amount={:.4}m",
+                    probe.projection_triggers,
+                    probe.entry_projection_triggers,
+                    probe.constraint_infeasible_count,
+                    probe.entry_infeasible_count,
+                    probe.first_projection_t,
+                    probe.first_projection_pair,
+                    probe.first_projection_amount_m,
+                    probe.first_infeasible_t,
+                    probe.first_infeasible_pair,
+                    probe.first_infeasible_amount_m
+                ));
+                break; // 失败即停（plan §S5a/§S3b）
+            }
+        }
+        assert!(total_substeps > 10_000, "子步样本不足（{total_substeps}）——测试空转");
+        assert!(total_beats > 10_000, "开放比赛 beat 样本不足（{total_beats}）——测试空转");
+        if let Some(f) = failure {
+            panic!("S3b 实际 10Hz scheduler 投影/分离硬门失败：{f}");
+        }
+        println!(
+            "[s3b 20seed] TOTAL substeps={total_substeps} beats={total_beats} \
+             boundary_infeasible={total_boundary_infeasible} min_margin_m={min_margin_m:.4} \
+             min_margin_seed={min_margin_seed} min_margin_pair={min_margin_pair:?} \
+             extra_rounds={total_extra_rounds} wall_trig={total_wall_trig} \
+             line_dir={total_line_dir} extra_scans={total_extra_scans} \
+             (D4.4#8 separate)"
+        );
+    }
+
     /// 复刻 `match_events` 的初始状态/事件（用于与 scheduler 逐拍 lockstep 对账）。
     fn fresh_match(seed: u64) -> (MatchState, SeededRng, Vec<Event>) {
         let lineup = default_lineup();
@@ -15617,16 +16517,15 @@ mod tests {
             ..Event::default()
         });
         let mut st = MatchState::new(&lineup);
-        st.pos[9] = (0.5, 0.5);
-        st.pos[10] = (0.55, 0.5);
+        set_player_pos_norm(&mut st, 9, (0.5, 0.5));
+        set_player_pos_norm(&mut st, 10, (0.55, 0.5));
+        set_ball_pos_norm(&mut st, (0.55, 0.5));
         st.carrier_from = (0.55, 0.5);
         (st, SeededRng::new(seed), events)
     }
 
-    /// scheduler 的 decision 序列 = `[0.5, 1.0, …]`，且每 decision 恰调一次 `decision_at`。
-    ///
-    /// 观察方式：带 recorder 的 `match_events` 每 decision 记一拍快照；与「手动每 decision
-    /// 调一次 tick」逐拍比对 `(t, pos, ball)`。少调/多调任何一拍都会位置漂移或 t 序列错位。
+    /// C1a S3b：decision cadence 仍 2Hz——快照 t 序列 = `D = {0.5 + 0.5m}`，每拍恰一个，
+    /// 不从开放比赛 5Hz beat 网格采样。`expected_ticks = ceil(dur/DECISION_DT) - 1`（D2.4）。
     #[test]
     fn scheduler_calls_tick_once_per_decision() {
         let dur = 30.0;
@@ -15637,44 +16536,38 @@ mod tests {
             model_version: MODEL_VERSION,
         };
         let dm = simulate_with_behavior_observations(seed, cfg);
-
-        let (mut st, mut rng, mut events) = fresh_match(seed);
-        let mut obs = observation::BehaviorObservationRecorder::disabled();
-        let mut s = DECISION_DT;
-        let mut i = 0usize;
-        while s < dur {
-            assert!(decision_due(s), "scheduler 边界 {s} 不是 decision");
-            tick(&mut st, &mut rng, &mut events, s, &mut obs);
-            let snap = dm
-                .state_snapshots
-                .get(i)
-                .unwrap_or_else(|| panic!("decision t={s} 缺快照——scheduler 少调了 tick？"));
-            assert_eq!(
-                snap.t.value.to_bits(),
-                s.to_bits(),
-                "第 {i} 拍快照 t={} != decision t={s}",
+        let expected = (dur / DECISION_DT).ceil() as usize - 1;
+        assert_eq!(
+            dm.state_snapshots.len(),
+            expected,
+            "快照数 != decision 拍数（decision cadence 被改？）"
+        );
+        for (i, snap) in dm.state_snapshots.iter().enumerate() {
+            let want = DECISION_DT + i as f64 * DECISION_DT;
+            assert!(
+                decision_due(snap.t.value),
+                "第 {i} 拍快照 t={} 不是 decision 边界",
                 snap.t.value
             );
             assert_eq!(
-                snap.pos, st.pos,
-                "t={s}: 快照位置 != 手动 tick 后位置（scheduler 多调/少调 tick？）"
+                snap.t.value.to_bits(),
+                want.to_bits(),
+                "第 {i} 拍快照 t={} != 期望 decision t={want}",
+                snap.t.value
             );
-            assert_eq!(
-                snap.ball, st.ball_pos,
-                "t={s}: 快照球位 != 手动 tick 后球位"
-            );
-            i += 1;
-            s += DECISION_DT;
         }
-        assert_eq!(
-            i,
-            dm.state_snapshots.len(),
-            "decision 数 {i} != 快照数 {}——scheduler 未做到每 decision 恰一次 tick",
-            dm.state_snapshots.len()
-        );
+        // 快照 = 段边界状态：任意两个相邻快照之间至少发生一次位置提交（除非全场静止）。
+        let moved = dm
+            .state_snapshots
+            .windows(2)
+            .any(|w| w[0].pos != w[1].pos);
+        assert!(moved, "30s 内快照位置从未变化——测试空转");
     }
 
-    /// 旧快照点不变：快照 = 本 tick **决策/事件后**的状态（beat 的 `to`），不是 tick 前/段首。
+    /// C1a S3b 的观测语义（D2.4）：快照 = **段边界状态**（= 上段 to = 下段 from）。
+    ///
+    /// - 开放比赛 beat（带 `dt`）：同一 t 的快照 == `main.x/y` / `movers.from`（**不是** to）；
+    /// - legacy beat（无 dt，S3c 前非开放状态）：仍 == to（旧 2Hz 语义）。
     #[test]
     fn scheduler_snapshot_still_after_tick() {
         let dur = 60.0;
@@ -15689,39 +16582,67 @@ mod tests {
             .iter()
             .map(|s| (s.t.value.to_bits(), &s.pos))
             .collect();
-        let mut checked_moved = 0usize;
+        let mut checked_open = 0usize;
+        let mut checked_legacy = 0usize;
         for e in dm.events.iter().filter(|e| e.type_ == EventType::Beat) {
             let Some(snap) = by_t.get(&e.t.to_bits()) else {
-                continue; // 终场排空拍（t==dur）不属于 decision 快照
+                continue; // 非 decision 的 beat 边界（开放比赛 5Hz）没有快照
             };
+            let open_play = e.dt.is_some();
             if let Some(main) = &e.main {
-                if main.x != main.x2 || main.y != main.y2 {
+                let want = if open_play {
+                    (main.x, main.y)
+                } else {
+                    (main.x2, main.y2)
+                };
+                if want != (main.x, main.y) || open_play {
                     assert_eq!(
                         snap[main.subject as usize],
-                        (main.x2, main.y2),
-                        "t={} main.subject={}：快照 != beat.to（快照不在 tick 之后？）",
-                        e.t, main.subject
+                        want,
+                        "t={} main.subject={}：快照 != 段边界(from={:?}, to={:?})",
+                        e.t,
+                        main.subject,
+                        (main.x, main.y),
+                        (main.x2, main.y2)
                     );
-                    checked_moved += 1;
+                    if open_play {
+                        checked_open += 1;
+                    } else if main.x != main.x2 || main.y != main.y2 {
+                        checked_legacy += 1;
+                    }
                 }
             }
             if let Some(ms) = &e.movers {
                 for m in ms {
+                    let want = if open_play {
+                        (m.from_x, m.from_y)
+                    } else {
+                        (m.to_x, m.to_y)
+                    };
                     if m.from_x != m.to_x || m.from_y != m.to_y {
                         assert_eq!(
                             snap[m.id as usize],
-                            (m.to_x, m.to_y),
-                            "t={} mover id={}：快照 != beat.to（快照不在 tick 之后？）",
-                            e.t, m.id
+                            want,
+                            "t={} mover id={}：快照 != 段边界（open={open_play}）",
+                            e.t,
+                            m.id
                         );
-                        checked_moved += 1;
+                        if open_play {
+                            checked_open += 1;
+                        } else {
+                            checked_legacy += 1;
+                        }
                     }
                 }
             }
         }
         assert!(
-            checked_moved > 100,
-            "移动投影检查样本不足（{checked_moved}）——测试空转"
+            checked_open > 100,
+            "开放比赛段边界投影检查样本不足（{checked_open}）——测试空转"
+        );
+        assert!(
+            checked_legacy > 10,
+            "legacy 段边界投影检查样本不足（{checked_legacy}）——非空转覆盖缺失"
         );
     }
 
@@ -15754,15 +16675,22 @@ mod tests {
                     "seed {seed} t={t}: 同一边界出现 {n} 条 beat（应恰 1 条）——\
                      有 emit 内部绕过 pending_beat 直接 push？"
                 );
+                // S3b 段边界 S = B ∪ D：开放比赛 beat 可落在 B（5Hz）或 D（2Hz），
+                // 非开放 legacy beat 只落在 D；终场允许 t == dur。
+                let ds = deciseconds(t);
+                let on_b = ds >= 5 && (ds - 5) % 2 == 0;
+                let on_d = ds >= 5 && (ds - 5) % 5 == 0;
                 assert!(
-                    (decision_due(t) && t < dur) || t == dur,
-                    "seed {seed}: beat t={t} 不在 decision 网格且非终场排空"
+                    t == dur || on_b || on_d,
+                    "seed {seed}: beat t={t} 不在 S=B∪D 网格且非终场排空"
                 );
             }
             assert!(!beat_at.is_empty(), "seed {seed}: 没有任何 beat");
+            // 开放比赛上界 10 段/s（D2.3 的事件密集上界），不再按 decision 数封顶。
+            let max_boundaries = boundaries * 5 + 1;
             assert!(
-                beat_at.len() <= boundaries + 1,
-                "seed {seed}: beat 边界数 {} > decision 边界数 {boundaries}+终场 1",
+                beat_at.len() <= max_boundaries,
+                "seed {seed}: beat 边界数 {} > 开放比赛上界 {max_boundaries}",
                 beat_at.len()
             );
             for e in &events {
@@ -16058,8 +16986,745 @@ mod tests {
     }
 
 
+
+
+
+
+
+
+
+    /// S2c（提交 07e6b9e）seed=1 前 10 个 decision 后的 RNG 状态。
+    /// 由 S2c 建树的 `SeededRng::state()` 实测生成（t=0.5..5.0，`tick` 驱动）。
+    /// 第 11 个 decision 起 S3b 的 10Hz 位置几何会改变事件分支（行为变化窗口），
+    /// 不能要求全流逐位相同；前 10 个 decision 是「决策 cadence/RNG 消费未变」的证据。
+    const S2C_DECISION_RNG_PREFIX_SEED1: [(f64, u64); 10] = [
+        (0.5, 8425892206814367734),
+        (1.0, 4542174915917040976),
+        (1.5, 13477404266289442085),
+        (2.0, 5586640149793008858),
+        (2.5, 10653369526683724611),
+        (3.0, 12294295604473452770),
+        (3.5, 16610512366814951206),
+        (4.0, 5343831383709949430),
+        (4.5, 2017197920513298031),
+        (5.0, 10836921614326401402),
+    ];
+
+    // ===== C1a S3b 验收测试（开放比赛 5Hz beat + 10Hz 积分） =====
+
+    /// 跑一场带 [`MotionProbe`] 读数的比赛（测试构建）。
+    fn probe_run(seed: u64, dur: f64, suppress_open_play_beats: bool) -> (Vec<Event>, MotionProbe) {
+        let cfg = MatchConfig {
+            match_duration_seconds: dur,
+            demo_mode: false,
+            model_version: MODEL_VERSION,
+        };
+        match_events_with_probe(
+            seed,
+            cfg,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+            suppress_open_play_beats,
+        )
+    }
+
+    /// **实际 scheduler 的 0–1s 段表**（design D2.3）：
+    /// t=0.5,0.7,0.9,1.0,1.1,1.3；dt=0.2,0.2,0.1,0.1,0.2,0.2。
+    ///
+    /// 与 `motion::tests::scheduler_boundary_table_0_1s`（纯 `next_boundary` 表）互补：
+    /// 本条证明**引擎真的按 S=B∪D 发 beat**，且每条 beat 带 `dt`。
+    #[test]
+    fn scheduler_boundary_table_0_1s() {
+        let (events, probe) = probe_run(1, 2.0, false);
+        let beats: Vec<&Event> = events.iter().filter(|e| e.type_ == EventType::Beat).collect();
+        let want: [(f64, f64); 6] = [
+            (0.5, 0.2),
+            (0.7, 0.2),
+            (0.9, 0.1),
+            (1.0, 0.1),
+            (1.1, 0.2),
+            (1.3, 0.2),
+        ];
+        for (i, (wt, wdt)) in want.iter().enumerate() {
+            let b = beats
+                .get(i)
+                .unwrap_or_else(|| panic!("0–1s 段表缺第 {i} 条 beat"));
+            assert!(
+                (b.t - *wt).abs() <= 1e-9,
+                "第 {i} 条 beat t={} != {wt}",
+                b.t
+            );
+            assert_eq!(
+                b.dt.map(|d| (d * 1e9).round() / 1e9),
+                Some((wdt * 1e9).round() / 1e9),
+                "第 {i} 条 beat t={} dt={:?} != {wdt}",
+                b.t,
+                b.dt
+            );
+        }
+        for b in beats.iter().take(6) {
+            println!("[s3b table] t={:.1} dt={:?}", b.t, b.dt);
+        }
+        // 前 6 段全部是开放比赛（首 1.5s 无事件切段），beat 必然带 dt。
+        assert!(probe.open_play_beats >= 6);
+        assert_eq!(probe.inter_decision_rng_changes, 0);
+    }
+
+    /// 每条开放比赛 beat 的 `t+dt` == 下一条 beat/切段事件 t（终场末段 == dur）。
+    #[test]
+    fn beat_dt_matches_next_segment() {
+        let dur = 120.0;
+        let (events, probe) = probe_run(1, dur, false);
+        let mut checked = 0usize;
+        for (i, e) in events.iter().enumerate() {
+            if e.type_ != EventType::Beat {
+                continue;
+            }
+            let Some(dt) = e.dt else { continue };
+            let end = e.t + dt;
+            if (end - dur).abs() <= 1e-9 {
+                checked += 1;
+                continue;
+            }
+            // beat 后下一条事件（任何类型）必须恰在 t+dt：开放比赛续段的 beat 本身，
+            // 或切段边界上的 pass/shot/tackle/foul 等非 beat 事件。
+            let next = events[i + 1..]
+                .iter()
+                .find(|n| n.t > e.t + 1e-9)
+                .unwrap_or_else(|| panic!("t={} 的 beat 之后没有任何事件", e.t));
+            assert!(
+                (next.t - end).abs() <= 1e-9,
+                "t={} dt={dt}: t+dt={end} != 下一个事件 t={} ({:?})",
+                e.t,
+                next.t,
+                next.type_
+            );
+            checked += 1;
+        }
+        assert_eq!(
+            checked, probe.open_play_beats as usize,
+            "带 dt 的 beat 数 {} != probe.open_play_beats {}",
+            checked, probe.open_play_beats
+        );
+        assert!(checked > 20, "开放比赛 beat 样本不足（{checked}）——测试空转");
+    }
+
+    /// 相邻开放比赛段的实体连续性：`from(N+1) == to(N)`（EPS 1e-9）。
+    #[test]
+    fn open_play_mover_continuity() {
+        let (events, _) = probe_run(1, 120.0, false);
+        let beats: Vec<&Event> = events
+            .iter()
+            .filter(|e| e.type_ == EventType::Beat && e.dt.is_some())
+            .collect();
+        let mut checks = 0usize;
+        for w in beats.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.t + a.dt.unwrap() - b.t).abs() > 1e-9 {
+                continue; // 非相邻开放段（中间夹了非开放/切段）
+            }
+            let mut prev: Vec<(i32, f64, f64)> = Vec::new();
+            if let Some(m) = &a.main {
+                prev.push((m.subject, m.x2, m.y2));
+            }
+            if let Some(ms) = &a.movers {
+                for m in ms {
+                    prev.push((m.id, m.to_x, m.to_y));
+                }
+            }
+            let mut cur: Vec<(i32, f64, f64)> = Vec::new();
+            if let Some(m) = &b.main {
+                cur.push((m.subject, m.x, m.y));
+            }
+            if let Some(ms) = &b.movers {
+                for m in ms {
+                    cur.push((m.id, m.from_x, m.from_y));
+                }
+            }
+            for (id, x, y) in cur {
+                if let Some((_, px, py)) = prev.iter().find(|(pid, _, _)| *pid == id) {
+                    assert!(
+                        (x - px).abs() <= 1e-9 && (y - py).abs() <= 1e-9,
+                        "t={} -> {}: id {id} from=({x:.9},{y:.9}) != 上段 to=({px:.9},{py:.9})",
+                        a.t, b.t
+                    );
+                    checks += 1;
+                }
+            }
+        }
+        assert!(checks > 500, "连续性样本不足（{checks}）——测试空转");
+    }
+
+    /// D4.4 硬预算：实际 10Hz scheduler 逐子步 `|Δv_total| ≤ A_MAX·SIM_DT`
+    /// （等价分离分量 `|Δpos_sep| ≤ A_MAX·SIM_DT²`），并附两口径 fixture + infeasible 读数。
+    #[test]
+    fn substep_budget_never_exceeds_amax() {
+        let a_max = motion::A_MAX;
+        let sim_dt = motion::SIM_DT;
+        let hard_pos_budget = a_max * sim_dt * sim_dt; // 0.08m
+        let observation_2hz_budget = a_max * DECISION_DT; // 4m（S2b 决策拍口径）
+
+        // fixture 1：0.2m / 0.1s —— 观测口径不超（0.2 < 4m），硬口径超（0.2 > 0.08m）。
+        let req_02 = 0.2f64;
+        assert!(req_02 <= observation_2hz_budget + 1e-12);
+        assert!(req_02 > hard_pos_budget + 1e-12);
+        let from = (0.5, 0.5);
+        let to_02 = (
+            from.0 + req_02 / PITCH_LENGTH_M,
+            from.1,
+        );
+        let mut b = SeparationPushBudget::new(sim_dt);
+        let applied_02 = b.push(5, from, to_02);
+        let applied_02_m = motion::metric::distance_m(
+            motion::metric::norm_to_m(from.0, from.1),
+            motion::metric::norm_to_m(applied_02.0, applied_02.1),
+        );
+        assert!(
+            (applied_02_m - hard_pos_budget).abs() <= 1e-9,
+            "0.2m/0.1s 应被硬预算裁到 {hard_pos_budget}m，实际 {applied_02_m}"
+        );
+        assert_eq!(b.clipped, 1, "0.2m/0.1s 未被标记 clipped");
+
+        // fixture 2：5m / 0.5s —— 观测口径（5 > 4m）与硬口径（Δv=10 > A_MAX）均超。
+        let req_5 = 5.0f64;
+        assert!(req_5 > observation_2hz_budget + 1e-12);
+        assert!(req_5 / DECISION_DT > a_max + 1e-12);
+        let to_5 = (from.0 + req_5 / PITCH_LENGTH_M, from.1);
+        let mut b = SeparationPushBudget::new(DECISION_DT);
+        let applied_5 = b.push(6, from, to_5);
+        let applied_5_m = motion::metric::distance_m(
+            motion::metric::norm_to_m(from.0, from.1),
+            motion::metric::norm_to_m(applied_5.0, applied_5.1),
+        );
+        assert!(
+            (applied_5_m - a_max * DECISION_DT * DECISION_DT).abs() <= 1e-9,
+            "5m/0.5s 应被硬预算裁到 {}m，实际 {applied_5_m}",
+            a_max * DECISION_DT * DECISION_DT
+        );
+        assert_eq!(b.clipped, 1, "5m/0.5s 未被标记 clipped");
+
+        // 实际 scheduler：逐子步读数（5 seed × 300s，含 boundary-wall 覆盖）。
+        let mut total_substeps = 0u64;
+        let mut max_dv = 0.0f64;
+        let mut max_dv_clean = 0.0f64;
+        let mut max_dpos = 0.0f64;
+        let mut max_proj = 0.0f64;
+        let mut infeasible = 0u64;
+        let mut boundary_infeasible = 0u64;
+        let mut triggers = 0u64;
+        let mut beats = 0u64;
+        // 3 个基线 seed + seed6/17：后两者在 300s 窗口内覆盖 boundary-wall 路径
+        // （anti-vacuity 需要 wall 样本；不能靠放宽断言掩盖）。
+        for seed in [1u64, 2, 3, 6, 17] {
+            let (_, probe) = probe_run(seed, 300.0, false);
+            total_substeps += probe.substeps;
+            max_dv = max_dv.max(probe.max_substep_dv);
+            max_dv_clean = max_dv_clean.max(probe.max_substep_dv_clean);
+            max_dpos = max_dpos.max(probe.max_substep_dpos_m);
+            max_proj = max_proj.max(probe.max_projection_correction_m);
+            infeasible += probe.constraint_infeasible_count;
+            boundary_infeasible += probe.boundary_infeasible_count;
+            triggers += probe.projection_triggers;
+            beats += probe.open_play_beats;
+            println!(
+                "[s3b budget] seed={seed} substeps={} max_dv={:.6} (id={}) clean_dv={:.6} \
+                 max_dpos={:.6}m max_proj_corr={:.6}m proj_triggers={} infeasible={} \
+                 boundary_infeasible={} open_beats={} checks={} mismatches={}",
+                probe.substeps,
+                probe.max_substep_dv,
+                probe.max_substep_dv_id,
+                probe.max_substep_dv_clean,
+                probe.max_substep_dpos_m,
+                probe.max_projection_correction_m,
+                probe.projection_triggers,
+                probe.constraint_infeasible_count,
+                probe.boundary_infeasible_count,
+                probe.open_play_beats,
+                probe.projection_checks,
+                probe.projection_mismatches
+            );
+        }
+        println!(
+            "[s3b budget] TOTAL substeps={total_substeps} max_dv={max_dv:.6} \
+             max_dv_clean={max_dv_clean:.6} max_dpos={max_dpos:.6}m \
+             max_proj_corr={max_proj:.6}m proj_triggers={triggers} \
+             separation_infeasible={infeasible} boundary_infeasible={boundary_infeasible} \
+             open_beats={beats}"
+        );
+        assert!(total_substeps > 1_000, "子步样本不足（{total_substeps}）——测试空转");
+        assert!(beats > 100, "开放比赛 beat 样本不足（{beats}）——测试空转");
+        // 所有子步（**包括** D4.4#8 边界-wall 路径）都必须满足总向量预算。墙清零法向
+        // 速度是外部约束脉冲，但提交速度已在 `integrate_substeps_masked` 里按
+        // `|Δv| ≤ A_MAX·dt` 限回；不得再留「已标记 infeasible 就允许超预算 mover」的路径。
+        assert!(
+            max_dv_clean <= a_max * sim_dt + 1e-9,
+            "无边界不可行子步的 |Δv|={max_dv_clean} 超 A_MAX·SIM_DT={}",
+            a_max * sim_dt
+        );
+        assert!(
+            max_dv <= a_max * sim_dt + 1e-9,
+            "出现超预算子步（max_dv={max_dv}）——wall 路径也须把提交速度限回 \
+             A_MAX·SIM_DT={}（boundary_infeasible={boundary_infeasible}）",
+            a_max * sim_dt
+        );
+        // 防空转：5 seed × 300s 必须真的覆盖边界-wall 路径，否则上面「限回」断言
+        // 可以靠「wall 从不发生」通过。
+        assert!(
+            boundary_infeasible > 0,
+            "本样本未覆盖 boundary-wall 路径（boundary_infeasible=0）——限回断言空转"
+        );
+        assert!(
+            max_proj <= hard_pos_budget + 1e-9,
+            "分离投影修正 {max_proj}m 超 A_MAX·SIM_DT²={hard_pos_budget}m"
+        );
+        assert!(
+            max_dpos <= motion::V_MAX * sim_dt + hard_pos_budget + 1e-9,
+            "单子步总 |Δpos|={max_dpos}m 超速度上界+分离预算 ({})m",
+            motion::V_MAX * sim_dt + hard_pos_budget
+        );
+        // S3b 只判开放比赛 10Hz：投影触发目标 0（S5a 预注册；全状态 p53 硬门在 S3c）。
+        assert_eq!(triggers, 0, "开放比赛 10Hz projection_triggers 必须为 0");
+        assert_eq!(
+            infeasible, 0,
+            "开放比赛 10Hz 分离/投影 constraint_infeasible 必须为 0（量见 probe 打印）"
+        );
+    }
+
+    /// 目标在 1.5m 外时仍减速到点（不整拍冻结）；进入 1m 到达半径后速度归零。
+    #[test]
+    fn arrival_no_dead_zone_stall() {
+        let dt = DECISION_DT;
+        let d = 1.5;
+        assert!(
+            d < 2.0,
+            "夹具必须落在旧 dead-zone（2m）内，否则测不出冻结"
+        );
+        let step = mover_arrival_step_m(d, RUN_SPEED_MS, dt);
+        assert!(step > 0.0, "1.5m 外目标被整拍冻结（step=0）");
+        assert!(step <= d, "步长过冲：{step} > {d}");
+        let remaining = d - step;
+        assert!(
+            remaining <= motion::ARRIVE_RADIUS_M + 1e-9,
+            "制动曲线一步后剩余 {remaining}m > 到达半径 {}m",
+            motion::ARRIVE_RADIUS_M
+        );
+        assert_eq!(
+            mover_arrival_step_m(0.5, RUN_SPEED_MS, dt),
+            0.0,
+            "到达半径内必须停（速度归零），不得继续抖动"
+        );
+        // 2m 边界外也不得出现「到 2m 整拍冻结」：1.9m 仍需前进。
+        assert!(mover_arrival_step_m(1.9, RUN_SPEED_MS, dt) > 0.0);
+    }
+
+    /// 五类走 `compute_mover_candidates` 的状态（开放/门将/重开走位/松球/死球）：
+    /// 目标 1.5m（旧 dead-zone 内）时都产 mover，而不是整拍冻结；到 1m 内后稳定。
+    #[test]
+    fn no_dead_zone_freeze_in_any_state() {
+        #[derive(Clone, Copy)]
+        enum Scene {
+            Open,
+            Keeper,
+            Restart,
+            Loose,
+            Dead,
+        }
+        fn scene(kind: Scene) -> (MatchState, i32) {
+            let mut st = MatchState::new(&default_lineup());
+            st.possession = 0;
+            st.carrier = 9;
+            set_player_pos_norm(&mut st, 9, (0.5, 0.5));
+            set_ball_pos_norm(&mut st, (0.5, 0.5));
+            let id = match kind {
+                Scene::Open => 5,
+                Scene::Keeper => 0,
+                Scene::Restart => {
+                    st.carrier = -1;
+                    st.restart_prep = Some(RestartPrep {
+                        player: 8,
+                        target: (0.1, 0.5),
+                        kind: RestartKind::ThrowIn,
+                        ticks: 0,
+                    });
+                    set_ball_pos_norm(&mut st, (0.1, 0.5));
+                    5
+                }
+                Scene::Loose => {
+                    st.carrier = -1;
+                    st.loose = Some(LooseBall {
+                        pos: (0.5, 0.5),
+                        dir: (1.0, 0.0),
+                        speed: 3.0,
+                        chaser: 9,
+                        ticks: 0,
+                        battle: None,
+                    });
+                    set_ball_pos_norm(&mut st, (0.5, 0.5));
+                    5
+                }
+                Scene::Dead => {
+                    st.carrier = -1;
+                    st.dead_ball = Some(DeadBall {
+                        goal: false,
+                        remaining: 1,
+                        preparing: false,
+                        kickoff_id: 9,
+                        kicked: false,
+                        receiver: 10,
+                        kickoff_end: 0.0,
+                    });
+                    set_ball_pos_norm(&mut st, (0.5, 0.5));
+                    5
+                }
+            };
+            (st, id)
+        }
+
+        for (kind, label) in [
+            (Scene::Open, "open"),
+            (Scene::Keeper, "keeper"),
+            (Scene::Restart, "restart_prep"),
+            (Scene::Loose, "loose"),
+            (Scene::Dead, "dead_ball"),
+        ] {
+            let (mut st, id) = scene(kind);
+            let mut rng = SeededRng::new(3);
+            let planned = plan_mover_targets(&mut st, &mut rng, 0.0, &[]);
+            let target = planned[id as usize]
+                .unwrap_or_else(|| panic!("{label}: id {id} 没有目标（夹具无效）"))
+                .pos_m;
+            // 放到目标 1.5m 外（旧 dead-zone 内、新到达半径外）。
+            let from_m = if target.0 >= 2.0 {
+                (target.0 - 1.5, target.1)
+            } else {
+                (target.0 + 1.5, target.1)
+            };
+            set_player_pos_norm(&mut st, id as usize, motion::metric::m_to_norm(from_m));
+            // 重新规划：target 由队形/球位决定，应与当前位置无关（除近球冲刺只改 mode）。
+            let planned = plan_mover_targets(&mut st, &mut rng, 0.0, &[]);
+            let target = planned[id as usize].unwrap().pos_m;
+            let d = motion::metric::distance_m(
+                st.pos_m[id as usize],
+                target,
+            );
+            assert!(
+                d > motion::ARRIVE_RADIUS_M && d < 2.0,
+                "{label}: 夹具距离 {d}m 不在 (1m, 2m) 内，测不出 dead-zone 冻结"
+            );
+            let movers = compute_mover_candidates(&mut st, &mut rng, 0.0, &[]);
+            let m = movers
+                .iter()
+                .find(|m| m.id == id)
+                .unwrap_or_else(|| panic!("{label}: 目标 {d}m（旧 dead-zone 内）时 mover 被整拍冻结"));
+            assert!(
+                (m.to_x, m.to_y) != (m.from_x, m.from_y),
+                "{label}: mover 端点无位移（冻结）"
+            );
+            // 走到 mover 终点后应进入 1m 到达半径 → 稳定，不再产 mover。
+            set_player_pos_norm(&mut st, id as usize, (m.to_x, m.to_y));
+            let movers2 = compute_mover_candidates(&mut st, &mut rng, 0.0, &[]);
+            assert!(
+                !movers2.iter().any(|m| m.id == id),
+                "{label}: 到达半径内仍产 mover（未稳定/速度未归零）"
+            );
+        }
+    }
+
+    /// 填拍时长 = `0.95 × BEAT_DT = 0.19s`（design D5.3）。
+    #[test]
+    fn fill_flight_uses_beat_dt_019() {
+        assert!((BEAT_DT - 0.2).abs() < 1e-12);
+        assert!((0.95 * BEAT_DT - 0.19).abs() < 1e-12);
+        // 3m / 30m/s：原飞行 0.1s < 0.19s；填拍速度 15.79 ∈ [10,25)。
+        let (speed, flight) = tick_filling_flight(3.0, 30.0);
+        assert!((flight - 0.19).abs() < 1e-12, "填拍飞行 {flight} != 0.19");
+        assert!(
+            (speed - 3.0 / 0.19).abs() < 1e-12,
+            "填拍速度 {speed} != dist/0.19"
+        );
+    }
+
+    /// 填拍速度带守卫：仅 `dist/0.19 ∈ [10,25)` 才填；否则保持原 speed/flight。
+    #[test]
+    fn fill_flight_speed_band_guard() {
+        // 下边界：1.9m/0.19 = 10 m/s（含）；1.8m/0.19 = 9.47（不含）。
+        let (s_lo, f_lo) = tick_filling_flight(1.9, 30.0);
+        assert!((s_lo - 10.0).abs() < 1e-9, "10m/s 边界应填拍，实际 {s_lo}");
+        assert!((f_lo - 0.19).abs() < 1e-12);
+        let (s_below, f_below) = tick_filling_flight(1.8, 30.0);
+        assert_eq!((s_below, f_below), (30.0, 1.8 / 30.0), "低于 10m/s 不得填拍");
+
+        // 上边界：4.75m/0.19 = 25 m/s（不含）；4.7m/0.19 = 24.7（含）。
+        let (s_hi, f_hi) = tick_filling_flight(4.75, 50.0);
+        assert_eq!((s_hi, f_hi), (50.0, 4.75 / 50.0), "25m/s 边界不得填拍");
+        let (s_in, f_in) = tick_filling_flight(4.7, 50.0);
+        assert!((f_in - 0.19).abs() < 1e-12);
+        assert!((s_in - 4.7 / 0.19).abs() < 1e-9);
+
+        // 原飞行 ≥ 0.19s：即使填拍速度在带内也不改（只压缩短飞行）。
+        let (s_keep, f_keep) = tick_filling_flight(3.0, 10.0);
+        assert_eq!((s_keep, f_keep), (10.0, 0.3));
+    }
+
+    /// motion 权威投影：每段边界 `st.pos == m_to_norm(motion.pos_m)`、
+    /// `st.ball_pos == m_to_norm(ball_motion.pos_m)`（EPS 1e-9）。
+    #[test]
+    fn motion_authoritative_pos_projection() {
+        let (_, probe) = probe_run(1, 120.0, false);
+        assert!(
+            probe.projection_checks > 1_000,
+            "投影检查样本不足（{}）——测试空转",
+            probe.projection_checks
+        );
+        assert_eq!(
+            probe.projection_mismatches, 0,
+            "motion 权威投影不一致 {} 次（最大偏差 {:.3e}）",
+            probe.projection_mismatches, probe.max_projection_mismatch
+        );
+    }
+
+    /// 子步/beat 不消费 RNG：同 seed 下「发开放 beat」与「抑制开放 beat」的每 decision
+    /// RNG 状态逐位相同；相邻 decision 之间 RNG 状态不变。
+    ///
+    /// S2c 对照（first-decision 值）：S2c 是最后一个 2Hz 行为切片；首个 decision 在
+    /// t=0.5 的相同初始状态上执行同一决策路径，RNG 状态必须与 S2c 建树逐位相同。
+    /// 后续 decision 的 RNG 会因 S3b 的 10Hz 位置几何改变事件分支，不能要求全流相同
+    /// （S3b 是行为变化窗口）；本测试用「多发 beat 不改变 RNG」覆盖 S3b 自身的不变量。
+    #[test]
+    fn rng_unchanged_by_extra_beats() {
+        let dur = 120.0;
+        let (_, with_beats) = probe_run(1, dur, false);
+        let (_, no_beats) = probe_run(1, dur, true);
+        assert!(
+            with_beats.decision_rng_after.len() > 100,
+            "decision 样本不足（{}）——测试空转",
+            with_beats.decision_rng_after.len()
+        );
+        assert_eq!(
+            with_beats.decision_rng_after, no_beats.decision_rng_after,
+            "多发开放 beat 改变了 decision RNG 状态（beat 发射不得消费 RNG）"
+        );
+        assert_eq!(
+            with_beats.inter_decision_rng_changes, 0,
+            "相邻 decision 之间 RNG 状态发生变化（子步/beat 消费了 RNG）"
+        );
+        assert_eq!(no_beats.inter_decision_rng_changes, 0);
+        // S2c 对照：前 10 个 decision 后的 RNG 状态必须与 S2c 建树逐位相同
+        // （t=0.5..5.0 内尚未发生几何分支分歧；首次分歧在 S2c 的下一事件决策）。
+        for (i, (want_t, want_state)) in S2C_DECISION_RNG_PREFIX_SEED1.iter().enumerate() {
+            let got = with_beats
+                .decision_rng_after
+                .get(i)
+                .unwrap_or_else(|| panic!("缺第 {i} 个 decision RNG 记录"));
+            assert!(
+                (got.0 - want_t).abs() < 1e-12,
+                "第 {i} 个 decision 记录 t={} != {want_t}",
+                got.0
+            );
+            assert_eq!(
+                got.1, *want_state,
+                "第 {i} 个 decision（t={want_t}）RNG 状态与 S2c 不同——                 决策 cadence/RNG 消费被改"
+            );
+        }
+    }
+
+    /// **S3b 分离预测边界盲区回归（seed29）**：开放比赛 10Hz 下，贴边同队 pair 从
+    /// 2.2m 硬门附近进入；旧预测把一半预算分给被墙钳住的球员，层 2 仍 <2.2m，
+    /// 层 3 投影触发。修复后边界感知份额让另一人承担全部修正，必须 0 投影/0 不可行。
+    #[test]
+    fn s3b_projection_blindspot_seed29() {
+        let (_, probe) = probe_run(29, 5400.0, false);
+        assert!(probe.substeps > 100, "子步样本不足（{}）——测试空转", probe.substeps);
+        assert_eq!(
+            probe.projection_triggers, 0,
+            "seed29 交接点之外的 10Hz 投影必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
+            probe.first_projection_t, probe.first_projection_pair, probe.first_projection_amount_m
+        );
+        assert_eq!(
+            probe.constraint_infeasible_count, 0,
+            "seed29 交接点之外的分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
+            probe.first_infeasible_t, probe.first_infeasible_pair, probe.first_infeasible_amount_m
+        );
+    }
+
+    /// **S3b 分离预测边界盲区回归（seed484，官方 401–600 窗）**：同上，pair 贴 y=0 边线。
+    #[test]
+    fn s3b_projection_blindspot_seed484() {
+        let (_, probe) = probe_run(484, 5400.0, false);
+        assert!(probe.substeps > 100, "子步样本不足（{}）——测试空转", probe.substeps);
+        assert_eq!(
+            probe.projection_triggers, 0,
+            "seed484 交接点之外的 10Hz 投影必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
+            probe.first_projection_t, probe.first_projection_pair, probe.first_projection_amount_m
+        );
+        assert_eq!(
+            probe.constraint_infeasible_count, 0,
+            "seed484 交接点之外的分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
+            probe.first_infeasible_t, probe.first_infeasible_pair, probe.first_infeasible_amount_m
+        );
+    }
+
+    /// 交接前非开放状态类别的可读标签（与 `non_open_phase_kind` 对应；只用于测试输出）。
+    fn handoff_phase_label(phase: u8) -> &'static str {
+        match phase {
+            1 => "highlight",
+            2 => "loose",
+            3 => "dead_ball",
+            4 => "restart_prep",
+            5 => "shot_setup",
+            _ => "other",
+        }
+    }
+
+    /// 官方连续窗口的 10Hz 投影/分离硬门 + 子步实际余量分布（S3c 预注册共用）。
+    ///
+    /// 硬门：`projection_triggers` / `constraint_infeasible` 全 0；S3c 预注册还要求
+    /// 子步实际最小余量 `min(d − 2.2m) > 0`（负值 = 实际同队间距 <2.2m，停止提交）。
+    /// 窗口内每个 min margin ≤5cm 的 seed 逐条打印 t/pair/entry_first/交接上下文；
+    /// `state=open_play` 是余量测量本身的阶段（余量只在开放比赛段积分后测）。
+    fn run_official_separation_window(label: &str, start: u64, end: u64) {
+        let n = end - start + 1;
+        let mut total_substeps = 0u64;
+        let mut total_beats = 0u64;
+        let mut total_boundary_infeasible = 0u64;
+        let mut total_projection_triggers = 0u64;
+        let mut total_constraint_infeasible = 0u64;
+        let mut total_extra_rounds = 0u64;
+        let mut total_wall_trig = 0u64;
+        let mut total_line_dir = 0u64;
+        let mut total_extra_scans = 0u64;
+        let mut min_margin_m = f64::INFINITY;
+        let mut min_margin_seed = 0u64;
+        let mut min_margin_pair: Option<(i32, i32)> = None;
+        let mut min_wall_margin_m = f64::INFINITY;
+        let mut min_wall_margin_seed = 0u64;
+        let mut wall_margins: Vec<(u64, f64)> = Vec::with_capacity(n as usize);
+        let mut margins: Vec<(u64, f64)> = Vec::with_capacity(n as usize);
+        let mut thin: Vec<String> = Vec::new();
+        let mut failures: Vec<String> = Vec::new();
+        for seed in start..=end {
+            let (_, probe) = probe_run(seed, 5400.0, false);
+            total_substeps += probe.substeps;
+            total_beats += probe.open_play_beats;
+            total_boundary_infeasible += probe.boundary_infeasible_count;
+            total_projection_triggers += probe.projection_triggers;
+            total_constraint_infeasible += probe.constraint_infeasible_count;
+            total_extra_rounds += probe.prediction_extra_rounds;
+            total_wall_trig += probe.prediction_wall_margin_triggers;
+            total_line_dir += probe.prediction_line_directions;
+            total_extra_scans += probe.prediction_extra_pair_scans;
+            margins.push((seed, probe.min_separation_margin_m));
+            wall_margins.push((seed, probe.min_wall_separation_margin_m));
+            if probe.min_wall_separation_margin_m < min_wall_margin_m {
+                min_wall_margin_m = probe.min_wall_separation_margin_m;
+                min_wall_margin_seed = seed;
+            }
+            if probe.min_separation_margin_m < min_margin_m {
+                min_margin_m = probe.min_separation_margin_m;
+                min_margin_seed = seed;
+                min_margin_pair = probe.min_separation_margin_pair;
+            }
+            if probe.min_separation_margin_m <= 0.05 {
+                let since_handoff = match (
+                    probe.min_separation_margin_t,
+                    probe.min_separation_margin_handoff_t,
+                ) {
+                    (Some(t), Some(h)) => Some(t - h),
+                    _ => None,
+                };
+                thin.push(format!(
+                    "seed={seed} margin={:.4}m t={:?} pair={:?} state=open_play \
+                     entry_first={} handoff_t={:?} handoff_phase={} since_handoff={:?} \
+                     wall_near={}",
+                    probe.min_separation_margin_m,
+                    probe.min_separation_margin_t,
+                    probe.min_separation_margin_pair,
+                    probe.min_separation_margin_entry_first,
+                    probe.min_separation_margin_handoff_t,
+                    handoff_phase_label(probe.min_separation_margin_handoff_phase),
+                    since_handoff,
+                    probe.min_separation_margin_wall_near,
+                ));
+            }
+            if probe.projection_triggers > 0 || probe.constraint_infeasible_count > 0 {
+                failures.push(format!(
+                    "seed={seed} proj={} sep_inf={} first_proj_t={:?} pair={:?} amt={:.4} \
+                     first_inf_t={:?} inf_pair={:?} inf_amt={:.4}",
+                    probe.projection_triggers,
+                    probe.constraint_infeasible_count,
+                    probe.first_projection_t,
+                    probe.first_projection_pair,
+                    probe.first_projection_amount_m,
+                    probe.first_infeasible_t,
+                    probe.first_infeasible_pair,
+                    probe.first_infeasible_amount_m
+                ));
+            }
+        }
+        assert!(
+            total_substeps > 100_000 && total_beats > 60_000,
+            "{label} 样本不足（substeps={total_substeps} beats={total_beats}）——测试空转"
+        );
+        assert!(
+            min_margin_m.is_finite(),
+            "{label} 无余量样本（min_margin=∞）——测试空转"
+        );
+        let mut sorted = margins.clone();
+        sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let worst: Vec<String> = sorted
+            .iter()
+            .take(5)
+            .map(|(seed, margin)| format!("seed={seed}:{margin:.4}m"))
+            .collect();
+        let below_5cm = margins.iter().filter(|(_, m)| *m <= 0.05).count();
+        let wall_below_5cm = wall_margins.iter().filter(|(_, m)| *m <= 0.05).count();
+        println!(
+            "[{label}] seeds={n} substeps={total_substeps} beats={total_beats} \
+             boundary_infeasible={total_boundary_infeasible} \
+             proj={total_projection_triggers} sep_infeasible={total_constraint_infeasible} \
+             extra_rounds={total_extra_rounds} wall_trig={total_wall_trig} \
+             line_dir={total_line_dir} extra_scans={total_extra_scans} \
+             min_margin_m={min_margin_m:.4} min_margin_seed={min_margin_seed} \
+             min_margin_pair={min_margin_pair:?} below_5cm={below_5cm}/{n} \
+             min_wall_margin_m={min_wall_margin_m:.4} min_wall_margin_seed={min_wall_margin_seed} \
+             wall_below_5cm={wall_below_5cm}/{n} worst5=[{}]",
+            worst.join(", ")
+        );
+        for line in &thin {
+            println!("[{label} THIN] {line}");
+        }
+        if !failures.is_empty() {
+            panic!(
+                "{label} 窗投影/分离硬门失败（{}/{n}）：{}",
+                failures.len(),
+                failures.join(" | ")
+            );
+        }
+        assert!(
+            min_margin_m > 0.0,
+            "{label} S3c 预注册：子步实际最小余量必须 >0（实测 {min_margin_m:.4}m \
+             seed={min_margin_seed} pair={min_margin_pair:?}）——实际同队间距 ≤2.2m，停止提交"
+        );
+    }
+
+    /// **S3b 扩展硬门：官方 401–600 窗**（seed29/484 盲区所在的同窗）。20-seed 门不再
+    /// 是唯一样本：交接点入场清理之外的**每个开放比赛段**（含交接后首段）的投影或分离
+    /// 不可行即红。只打印失败 seed、薄余量明细与总量，避免 200 行噪声。
+    #[test]
+    fn s3b_actual_10hz_projection_zero_over_official_401_600() {
+        run_official_separation_window("s3b official 401-600", 401, 600);
+    }
+
+    /// **S3c 前置独立窗（601–800）**：该窗口未参与 6.7 选参/盲区修复的读参，作为 S3c
+    /// 预注册门（0 投影 + min margin>0）的独立证据；与 401–600 共用同一断言与薄余量输出。
+    #[test]
+    fn s3b_actual_10hz_projection_zero_over_official_601_800() {
+        run_official_separation_window("s3b official 601-800", 601, 800);
+    }
+
+    /// **A 冻结后的新确认窗（801–1000）**：配置冻结（W=0.60/E=6/line always）后不再调参；
+    /// 本窗作为 601–800 之后的独立确认，门仍为 0 投影且子步实际 min margin>0。
+    #[test]
+    fn s3b_actual_10hz_projection_zero_over_official_801_1000() {
+        run_official_separation_window("s3b official 801-1000", 801, 1000);
+    }
 }
-
-
-
-
