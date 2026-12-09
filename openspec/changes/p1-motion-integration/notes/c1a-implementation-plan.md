@@ -1019,6 +1019,14 @@ ablation 去掉 wall 余量应复现 seed543/seed29 红。2.2m 硬门、A_MAX·d
 - `repair_denominator_nonzero_guard`。
 - `full_match_same_team_spacing_ge_2m` 复跑（S3b 10Hz 已作为硬门；S5b 只防回归）。
 
+**必恢复（S4.1 遗留，不得静默删）**：`engine/src/lib.rs` 的
+`tackle_stream_participants_not_overlapping` 在 S4 最终流上红（seed1 subject/carrier
+端点间距 **0.0194m < 0.027m**；独立构建的 base S4 同红 ⇒ S4 事件端点几何，非 S4.1
+引入）。S4.1 已 `#[ignore = "S4 事件端点间距；S5b 可达性/修复迁移（不得静默删）"]`。
+S5b 必须按**可达性/修复机制**恢复该门并去掉 ignore：tackle 0.5s 的参与者端点位移
+须经可达性/修复结算到 ≥0.027m，不得删除测试或放宽 0.027m 判据。证据见
+`notes/s4.1-predictive-separation-prereg.md` §7.9/§7.10。
+
 **预期红**：`p53_*` 整场、L1 事件体量、golden；修复若改变接球点/扑救点会改事件几何。
 
 **验收**

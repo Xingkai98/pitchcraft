@@ -1164,9 +1164,16 @@ fn event_indexes_are_non_empty_monotonic_and_in_range() {
     // 扫描日志 `/tmp/s3c_forms_wide.log` / `/tmp/s3c_forms_wide2.log`（本仓内不可自证）。
     // Stage-2 最终流重采（2026-12-08，D2.2 计数边界 + W=0.85）：旧表本流全不命中；
     // 按同一判据重扫 seed 1..=400：形态① 394、形态② 56/62/119/311、形态③ 85/374。
-    // 取 [394,56,85]（计数 1/1/1），旧候选保留作跨环境 fallback。**换样本，不换判据。**
-    const FORM_SEED_CANDIDATES: &[u64] =
-        &[394, 56, 85, 62, 119, 311, 374, 77, 33, 60, 110, 618, 149, 79, 28, 16, 17, 26];
+    // 取 [394,56,85]（计数 1/1/1）。**换样本，不换判据。**
+    // S4 流变化（2026-12-09，高亮锚点/参与者 movers + pass 速度带）使 Stage-2 表全部失效：
+    // 按同一三形态判据重扫 release seed 1..=600：形态① 406（401..=600）、形态② 3/102/238
+    // （1..=300）、形态③ 4（1..=100）。取 [406,3,4]（计数 1/1/1），102/238 与全部旧候选
+    // 保留作跨环境 fallback。**换样本，不换判据。**
+    // 扫描日志 `/tmp/s41_p15form_{1_100,101_200,201_300,301_400,401_600}.log`（本仓内不可自证）。
+    const FORM_SEED_CANDIDATES: &[u64] = &[
+        406, 3, 4, 102, 238, 394, 56, 85, 62, 119, 311, 374, 77, 33, 60, 110, 618, 149, 79, 28,
+        16, 17, 26,
+    ];
     let mut form_seeds: Vec<u64> = Vec::new();
     let mut have = (false, false, false);
     for &seed in FORM_SEED_CANDIDATES {
@@ -1358,7 +1365,26 @@ fn gap_is_a_classified_outcome_not_a_failure() {
     // seed 1..=60，命中 3@2448.28 / 6@296.52 / 7@1450.77 / 2@1903.18（各 gap=1 且
     // 全为 full_time_during_ball_in_flight）。旧候选保留作跨环境 fallback。
     // **换样本，不换判据。** 日志 `/tmp/s3c_stage2b_scan_wide.log`（本仓内不可自证）。
+    // S4 流变化（2026-12-09，高亮锚点/参与者 movers + pass 速度带）使 S3c 候选失效：
+    // 按同一判据（`open_play_resumed_t` − 0.05s）重扫 seed 1..=60，命中
+    // 1@1819.16/2324.54/2628.14/4109.75、2@48.52/166.66、3@2187.77、4@398.63、
+    // 5@4774.16、6@3979.11、7@1109.17/1478.61/3510.26（各 gap=1 且全为
+    // full_time_during_ball_in_flight）。旧候选保留作跨环境 fallback。
+    // **换样本，不换判据。** 日志 `/tmp/s41_p15_trunc_scan.log`（本仓内不可自证）。
     for (seed, dur) in [
+        (1u64, 1819.16),
+        (1u64, 2324.54),
+        (1u64, 2628.14),
+        (1u64, 4109.75),
+        (2u64, 48.52),
+        (2u64, 166.66),
+        (3u64, 2187.77),
+        (4u64, 398.63),
+        (5u64, 4774.16),
+        (6u64, 3979.11),
+        (7u64, 1109.17),
+        (7u64, 1478.61),
+        (7u64, 3510.26),
         (3u64, 2448.28),
         (6u64, 296.52),
         (7u64, 1450.77),
@@ -1474,7 +1500,24 @@ fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
     // （1@2634.26 / 3@1052.26 / 4@2373.65 / 5@650.59，各 1 条 full_time gap）。
     // Stage-2 最终流重采：见 `gap_is_a_classified_outcome_not_a_failure` 的同一判据扫描
     // （3@2448.28 / 6@296.52 / 7@1450.77 / 2@1903.18，各 1 条 full_time gap）。
-    let truncated: [(u64, f64); 8] = [
+    // S4 流变化（2026-12-09）：见 `gap_is_a_classified_outcome_not_a_failure` 的同一判据扫描
+    // （1@1819.16/2324.54/2628.14/4109.75、2@48.52/166.66、3@2187.77、4@398.63、
+    // 5@4774.16、6@3979.11、7@1109.17/1478.61/3510.26，各 1 条 full_time gap）；
+    // 旧候选保留作跨环境 fallback。**换样本，不换判据。**
+    let truncated: [(u64, f64); 21] = [
+        (1, 1819.16),
+        (1, 2324.54),
+        (1, 2628.14),
+        (1, 4109.75),
+        (2, 48.52),
+        (2, 166.66),
+        (3, 2187.77),
+        (4, 398.63),
+        (5, 4774.16),
+        (6, 3979.11),
+        (7, 1109.17),
+        (7, 1478.61),
+        (7, 3510.26),
         (3, 2448.28),
         (6, 296.52),
         (7, 1450.77),
@@ -1812,7 +1855,16 @@ fn l3_300_seed_90min_calibration_lands_evidence_on_disk() {
 #[ignore = "S3c fixture reselection scan（手动，结果写回 FORM_SEED_CANDIDATES / gap 候选表）"]
 fn s3c_scan_truncation_and_gap_candidates() {
     use fm_engine::observation::{ControlFactKind, ObservationGapReason};
-    for seed in 1..=400u64 {
+    // S4.1：支持分段并行扫描（`SCAN_START`/`SCAN_END`，默认 1..=400），判据不变。
+    let scan_start: u64 = std::env::var("SCAN_START")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let scan_end: u64 = std::env::var("SCAN_END")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(400);
+    for seed in scan_start..=scan_end {
         let dm = observed(seed);
         let forms = truncation_forms(&dm);
         if forms.0 > 0 || forms.1 > 0 || forms.2 > 0 {
@@ -1852,6 +1904,12 @@ fn s3c_scan_truncation_and_gap_candidates() {
                     gaps.len(),
                     tail_whistle_t(&d2)
                 );
+                let forms = truncation_forms(&d2);
+                if forms.0 > 0 || forms.1 > 0 || forms.2 > 0 {
+                    eprintln!(
+                        "[scan gap form] seed={seed} dur={dur:.2} forms={forms:?}"
+                    );
+                }
             }
         }
     }

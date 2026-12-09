@@ -108,7 +108,7 @@ const SEPARATION_PREDICT_ITERS: usize = 8;
 const SEPARATION_WALL_TARGET_MARGIN_M: f64 = 0.85;
 /// A：通用自适应额外收敛轮上限。只对 `d_min < 2.2 + 0.1m` 的 pair 再迭代，用于把
 /// 贴边/低余量 pair 推离硬门；E=6 已冻结，不再调参。
-const SEPARATION_PREDICT_EXTRA_ITERS: usize = 6;
+pub(crate) const SEPARATION_PREDICT_EXTRA_ITERS: usize = 6;
 /// A：额外轮的目标窗口（米）——只处理 `d_min < 2.2 + 0.1m` 的 pair。
 const SEPARATION_PREDICT_EXTRA_WINDOW_M: f64 = 0.1;
 /// S5a harness / S3b 开放比赛交接入场时的分离缓冲（米）。2Hz 切片的发射位置恰在 2.2m；
@@ -3495,10 +3495,26 @@ mod target {
             !code.contains("sync_pos_m_from_pos"),
             "生产段仍出现 A1 桥 `sync_pos_m_from_pos`（S3b 必须删除）"
         );
-        for forbidden in ["pos_m = st.pos", "ball_m = st.ball_pos"] {
+        // 反向镜像检测：`pos_m = st.pos` / `ball_m = st.ball_pos` 的直接赋值。
+        // ⚠ 不能用裸 `st.pos` 子串（S4 的合法 `shadow.pos_m = st.pos_m;` 会被误判）：
+        // 命中后看紧随的字符，`_` 开头（`st.pos_m` / `st.ball_pos_motion`）不算镜像。
+        let contains_mirror = |lhs: &str, rhs: &str| -> bool {
+            let needle = format!("{lhs} = {rhs}");
+            let mut from = 0usize;
+            while let Some(i) = code[from..].find(&needle) {
+                let j = from + i + needle.len();
+                let next = code[j..].chars().next().unwrap_or(' ');
+                if next != '_' {
+                    return true;
+                }
+                from = j;
+            }
+            false
+        };
+        for (lhs, rhs) in [("pos_m", "st.pos"), ("ball_m", "st.ball_pos")] {
             assert!(
-                !code.contains(forbidden),
-                "生产段仍出现反向镜像 `{forbidden}`（motion 权威下不允许）"
+                !contains_mirror(lhs, rhs),
+                "生产段仍出现反向镜像 `{lhs} = {rhs}`（motion 权威下不允许；`{rhs}_*` 不算）"
             );
         }
         for name in [

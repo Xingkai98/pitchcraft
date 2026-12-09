@@ -184,12 +184,14 @@ pub fn counter_proof_final_third(p: &Pooled) -> RateAuc {
 /// 随引擎版本失效**。判别力不变：任何把读数摊平到 ≈0.5 的 join bug 仍判红
 /// （0.729−0.03 = 0.699 ≫ 0.5）。
 ///
-/// **C1a S3c（2026-12-08）再重锚为 0.645**：全状态 10 Hz 连续积分改变了 `forward_m/s`
+/// **C1a S3c（2026-12-08）重锚为 0.645**：全状态 10 Hz 连续积分改变了 `forward_m/s`
 /// 的形态，同一 30-seed 管线的读数由 R6 的 0.729 移到 0.645（仍显著 ≫0.5；±0.03 钉住）。
-/// 读数出处：本仓 `engine/tests/p124_intent_observations.rs` 的
-/// `counter_proof_confirms_the_probe_is_intact` 实跑；扫描日志 `/tmp/s3c_p124_actuals2.log`
-/// （本仓内不可自证）。
-pub const COUNTER_PROOF_EXPECTED: f64 = 0.645;
+/// **C1a S4 最终流（2026-12-09）再重锚为 0.689**：S4 的高亮锚点/参与者 movers + pass
+/// 速度带再次改变流，同一 30-seed / 5818 episode 管线实测 0.689（仍显著 ≫0.5；±0.03
+/// 钉住；0.689−0.03 = 0.659 ≫ 0.5，join bug 仍会红）。读数出处：本仓
+/// `engine/tests/p124_intent_observations.rs` 的 `counter_proof_confirms_the_probe_is_intact`
+/// 实跑；日志 `/tmp/s41_full_release4.log`（本仓内不可自证）。
+pub const COUNTER_PROOF_EXPECTED: f64 = 0.689;
 /// 反证条的容差。R6 起与 p16 同用 **±0.03**（同管线同钉值，两个数必须一起漂）：
 /// 够松以容纳池化顺序/浮点的极小扰动，够紧以让**任何把它摊平到 0.5 的 join bug** 判红
 /// （0.729−0.03 = 0.699 ≫ 0.5）。

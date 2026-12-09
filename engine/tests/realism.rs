@@ -1652,8 +1652,18 @@ fn s3c_scan_sent_off_kickoff_seeds() {
         demo_mode: false,
         model_version: MODEL_VERSION,
     };
+    // S4.1：支持分段并行扫描（`SCAN_START`/`SCAN_END`，默认 1..=300），
+    // 仅用于测试期的定向 seed 重采；判据不变。
+    let scan_start: u64 = std::env::var("SCAN_START")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let scan_end: u64 = std::env::var("SCAN_END")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(300);
     let mut hits: Vec<u64> = Vec::new();
-    for seed in 1..=300u64 {
+    for seed in scan_start..=scan_end {
         let json = simulate(seed, cfg);
         let mut first_red: Option<f64> = None;
         let mut first_goal: Option<f64> = None;
@@ -1666,6 +1676,11 @@ fn s3c_scan_sent_off_kickoff_seeds() {
             if ty == "shot" && field_str(&e, "result").as_deref() == Some("goal") {
                 first_goal.get_or_insert(t);
             }
+        }
+        if std::env::var("SCAN_VERBOSE").is_ok() {
+            eprintln!(
+                "[sent-off scan verbose] seed={seed} first_red={first_red:?} first_goal={first_goal:?}"
+            );
         }
         let Some(red_t) = first_red else { continue };
         let red_before_goal = match first_goal {
@@ -1842,7 +1857,15 @@ fn l2_sent_off_kickoff_seeds() {
     // **33（红牌先于进球，2614.50 < 4534.0）/ 43（两红、无进球）/ 60（无进球）/
     // 102（红牌先于进球，856.00 < 5030.5）**——扫描在 4 个合格样本后停止。
     // **换样本，不换判据。** 扫描日志 `/tmp/s3c_sentoff_scan2.log`（本仓内不可自证）。
-    for seed in [33u64, 43, 60, 102] {
+    //
+    // S4 流变化（2026-12-09，高亮锚点/参与者 movers + pass 速度带）使 S3c 定向表
+    // 33/43/60/102 失效：base S4（`/tmp/lib.s4.base.rs` + 同 `tests/realism.rs`）实测
+    // `seed 33 应含红牌` 即红；S4.1 预测分离对这四个 seed **零触发/零改流**
+    // （`triggers=0, accepted=0`），故这是 S4 既有的采样漂移，不是 S4.1 回归。
+    // 按**同一判据**在最终树并行重扫 seed 1..=300（`SCAN_START`/`SCAN_END`），命中
+    // **82（1817.00 < 3179.5）/ 84（319.50 < 1167.0）/ 164（1658.50，无进球）/
+    // 237（268.50 < 4574.5）**。**换样本，不换判据。**
+    for seed in [82u64, 84, 164, 237] {
         let st = aggregate(seed);
         assert!(st.n_foul_red > 0, "seed {} 应含红牌（定向 seed 失效？）", seed);
         assert_eq!(

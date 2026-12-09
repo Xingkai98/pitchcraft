@@ -5371,7 +5371,21 @@ mod tests {
         // full_time_during_ball_in_flight）。旧候选保留作跨环境 fallback。
         // **换样本，不换判据。** 扫描代码同上（ignored）；日志
         // `/tmp/s3c_stage2b_scan_wide.log`（本仓内不可自证）。
+        // S4 流变化（2026-12-09，高亮锚点/参与者 movers + pass 速度带）使 S3c 候选失效：
+        // base S4 的 S3c 候选在本流全部 0 gap。按同一判据用 p15 ignored 扫描
+        // （`s3c_scan_truncation_and_gap_candidates`，`open_play_resumed_t` − 0.05s）
+        // 重扫 seed 1..=60，命中 1@1819.16/2324.54/2628.14/4109.75、2@48.52/166.66、
+        // 3@2187.77、4@398.63（各 gaps=1 且 all_full_time=true）。旧候选保留作
+        // 跨环境 fallback。**换样本，不换判据。**
         const GAP_SAMPLE_CANDIDATES: &[(u64, f64)] = &[
+            (1, 1819.16),
+            (1, 2324.54),
+            (1, 2628.14),
+            (1, 4109.75),
+            (2, 48.52),
+            (2, 166.66),
+            (3, 2187.77),
+            (4, 398.63),
             (3, 2448.28),
             (6, 296.52),
             (7, 1450.77),
@@ -5666,7 +5680,12 @@ mod tests {
         // **换样本，不换判据。** 扫描代码见 `engine/tests/p15_behavior_observation.rs`
         // `s3c_scan_truncation_and_gap_candidates`（ignored）；日志
         // `/tmp/s3c_stage2b_scan_wide.log`（本仓内不可自证）。
-        const FORM_SEED_CANDIDATES: &[u64] = &[394, 56, 85];
+        // S4 流变化（2026-12-09，高亮锚点/参与者 movers + pass 速度带）使 S3c 候选
+        // [394,56,85] 失效：base S4 实测本测试红（防空转断言，形态①/②/③ 覆盖不足）。
+        // 按同一三形态判据在最终树并行重扫 seed 1..=600（`SCAN_START`/`SCAN_END`），
+        // 形态① seed 406、形态② seed 3（另有 102/238）、形态③ seed 4。
+        // 取 [406, 3, 4]（计数 1/1/1）。**换样本，不换判据。**
+        const FORM_SEED_CANDIDATES: &[u64] = &[406, 3, 4];
         let mut truncated_episode = 0usize;
         let mut truncated_restart_untaken = 0usize;
         let mut truncated_restart_taken = 0usize;

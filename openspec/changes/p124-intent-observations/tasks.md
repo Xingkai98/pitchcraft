@@ -313,12 +313,46 @@ C1a S3c 改变全流后，p124 默认门 30-seed 读数变化，按同一 owner 
   变得可分」的推翻结论与方向不变，仍按「裁决待定」记录 + 钉值，不自行改判。
 - **P16 基线重锚**：`final_third` 的 `forward_m/s` 0.729 → **0.645**；
   `build_up vs progression` 0.316 → **0.260**（与 p16 测试 `S3C_RECORDED_*` 同管线同读数，
-  两处一起漂才不红）。
+  两处一起漂才不红——**此为 S3c 时点**；S4 起两个 pool 的读数分叉，见下方 S4 小节）。
 - 读数出处：`engine/tests/p124_intent_observations.rs` 的 S3c 钉值实跑；日志
   `/tmp/s3c_p124_actuals2.log`（本仓内不可自证）。`target/p124-intent/` 的 Markdown
   **生成文本**已同步（裁决段与两条新发现/回落记录）；产物门本身仍需干净树 + 提交后显式跑。
 - **S8b 任务**：用 C1a 最终流重跑确认上述五项（含 `p124_baseline` 300-seed 口径），
   确认前不把 `def_jockey` / `first_window_frac` 用于 15B 解冻。
+
+### S4 复跑裁决改写（2026-12-09，C1a S4 最终流：高亮锚点/参与者 movers + pass 速度带）
+
+C1a S4 再次改变全流后，p124 默认门 30-seed / 5818 episode 读数按同一 owner 规则
+（**0.15 判据不放宽**、当前值钉 ±0.03、断言仍越/未越 0.15；样本不足的行不作证据）
+改写。全部读数出处：本仓 `engine/tests/p124_intent_observations.rs` 与
+`engine/tests/p124/purify.rs` 的 S4 钉值实跑；日志 `/tmp/s41_full_release4.log`
+（本仓内不可自证）。
+
+- **P16 基线再重锚**：`final_third` 的 `forward_m/s` 0.645 → **0.689**；
+  `build_up vs progression` 0.260 → **0.311**（反证条 `COUNTER_PROOF_EXPECTED = 0.689`，
+  ±0.03 不变）。⚠️ **p16 自己的门与本处不是同一读数**：S4 下 p16
+  `S3C_RECORDED_AUC_FINAL/AUC_BP` 仍钉 0.645/0.260 并通过（其 pool 与本 change 的
+  30-seed intent pool 不同）；两处各自独立钉值守护，**不得**互相当作同步漂移证据。
+- **`current/def_jockey` 回落、S3c 新发现撤回**：S3c 0.674（\|Δ\|=0.174，越线）→
+  **S4 0.602（\|Δ\|=0.102 ≤ 0.15）**。按同一规则钉值 0.602 ±0.03，断言**不再越线**；
+  `gate_rerun_and_p16_baseline_side_by_side` 与
+  `purification_over_intent_features_reproduces_the_verdict` 两处同步。S3c 的
+  `def_jockey` 新发现**撤回**（不再作为 15B 候选证据）。
+- **S3c `current/first_window_frac` 新发现撤回（样本不足）**：S4 该行 pos=49 / neg=65，
+  低于每侧 ≥50 的样本门槛（AUC 0.461 只作报告）⇒ **不作证据**；钉值与越线断言删除，
+  留 S8b 用更大样本复核。`max_window_ticks` 同样样本不足（0.530，报告）。
+- **`drop_passcount/pressure_share` 继续不越线**：S3c 0.427（\|Δ\|=0.073）→ **S4 0.364
+  （\|Δ\|=0.136）**。钉值 0.364 ±0.03，断言**不再越线**（若再越线，裁决须重写）。
+- **净化四臂**：`[0.311, 0.436, 0.392, 0.500]`（current / drop_restart / drop_passcount /
+  empty_control）——current 由 S3c 0.261 右移到 0.311；「净化下 build_up/progression
+  变得可分」的推翻结论与方向不变（0.311 仍明显 < 0.5），仍按「裁决待定」记录 + 钉值，
+  不自行改判（待用户拍板）。
+- **产物 Markdown/notes**：`target/p124-intent/` 的**生成文本**与本节同步
+  （裁决段、两条撤回/回落记录、S4 列）；产物门 `p124_canary` / `p124_baseline` 仍需
+  干净树 + 提交后显式跑，本次未跑。
+- **S8b 任务**：用 C1a 完整流重跑确认上述读数（含 `p124_baseline` 300-seed 口径与
+  `first_window_frac` 的更大样本），确认前不把 `def_jockey` / `first_window_frac` 用于
+  15B 解冻。
 
 ### 产物（`target/p124-intent/`，`#[ignore]` 门产出；gitignored）
 
