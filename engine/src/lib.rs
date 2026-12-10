@@ -3072,6 +3072,40 @@ struct MotionProbe {
     first_highlight_infeasible_t: Option<f64>,
     first_highlight_infeasible_id: Option<i32>,
     first_highlight_infeasible_amount_m: f64,
+    #[allow(dead_code)] // S5b.1 使用
+    /// C1a S5b：高亮候选数（分母），索引 = `HighlightKind`（0=pass,1=tackle,2=shot,3=restart）。
+    highlight_candidates: [u64; 4],
+    /// S5b：**尝试过**可达性修复的候选数（分子；一个候选只计一次）。
+    #[allow(dead_code)] // S5b.1 使用
+    highlight_repair_attempts: [u64; 4],
+    /// S5b：修复档 ① 延长时限生效的候选数（与 moved 可同时计入同一候选）。
+    #[allow(dead_code)] // S5b.1 使用
+    highlight_repair_extended_t: [u64; 4],
+    /// S5b：修复档 ② 移动落点/扑救点/接触点生效的候选数。
+    #[allow(dead_code)] // S5b.1 使用
+    highlight_repair_moved_end: [u64; 4],
+    /// S5b（只报告，不计入可达性修复率）：impact 末速上限触发的 **finalize 网格对齐**
+    /// （t_end 延到下一个 0.1s 网格，`dt_rem=0`；位置可达性未变）。
+    #[allow(dead_code)] // S5b.1 使用
+    highlight_grid_extends: [u64; 4],
+    /// S5b（只报告，不计入可达性修复率）：tackle 结算端点间距修复（D5.4「接触点=双方
+    /// 可达集交点」的必然结果——连续运动下 0.5s 计划几乎总要外移/延长才能达到 ≥0.03
+    /// 归一化间距；该判断见
+    /// `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3 的
+    /// S5b.1 计划/待验证条目）。与「可达性修复」区分：它不是某个候选的不可达，而是
+    /// 每一条 tackle 的端点几何修正。
+    ///
+    /// 拒绝仍计入 `highlight_rejections`；比率门与分母口径见
+    /// `notes/c1a-implementation-plan.md` §6.12（S5b.1 计划）。
+    #[allow(dead_code)] // S5b.1 使用
+    highlight_settle_repairs: [u64; 4],
+    /// S5b：修复失败被拒绝（未发射）的候选数。逐原因码明细属 S5b.1 计划（本切片未实现），
+    /// 见 `notes/c1a-implementation-plan.md` §6.12。
+    #[allow(dead_code)] // S5b.1 使用
+    highlight_rejections: [u64; 4],
+    /// 首次拒绝明细（t / kind / 原因码）。
+    #[allow(dead_code)] // S5b.1 使用
+    first_highlight_reject: Option<(f64, u8, u8)>,
     /// S4.1：RestartPrep decision 边界 1.0s 真实积分预演（只报告，不参与门）。
     predictive_previews: u64,
     /// 预演出现投影触发/`constraint_infeasible` 的 decision 次数（= 调整门槛打开）。
@@ -4831,6 +4865,461 @@ fn plan_open_play_targets(st: &mut MatchState, rng: &mut SeededRng, t: f64) {
 
 /// H3 settle 锚点—网格差上限（D5.4 的 0.05m 界只对 settle 成立）。
 const HIGHLIGHT_SETTLE_TOL_M: f64 = 0.05;
+
+/// C1a S5b：高亮事件类别（修复/拒绝计数的逐事件分母索引）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // S5b.1 行为切片使用
+enum HighlightKind {
+    Pass = 0,
+    Tackle = 1,
+    Shot = 2,
+    /// S5b-a：restart 计划排除（不在本切片；发球不做 S5b 可达性修复/拒绝），该索引仅保留
+    /// 供 probe 数组布局/报告占位；restart 不纳入 S5b-a 的 repair/reject 比率分母
+    /// （report-only waiver；比率守卫属 S5b.1 计划，本切片未实现，见
+    /// `notes/c1a-implementation-plan.md` §6.12）。
+    Restart = 3,
+}
+
+#[allow(dead_code)] // S5b.1 行为切片使用
+impl HighlightKind {
+    fn code(self) -> usize {
+        self as usize
+    }
+}
+
+/// S5b：修复档位（确定性顺序：延长 T → 移动落点 → 失败）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // S5b.1 行为切片使用
+enum HighlightRepair {
+    /// 原计划已可达，无需修复。
+    None,
+    /// 档 ①：延长时限后可达（落点未动）。
+    ExtendT,
+    /// 档 ②：延长仍不可行后，沿原方向把落点/扑救点/接触点移入可达集。
+    MoveEnd,
+    /// 两档都失败：`highlight_infeasible`，不得发射。
+    Infeasible,
+}
+
+/// S5b：记一次高亮候选（分母）。每个 emit 入口恰调一次。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn note_highlight_candidate(st: &mut MatchState, kind: HighlightKind) {
+    st.motion_probe.highlight_candidates[kind.code()] += 1;
+}
+
+/// S5b：`first_highlight_reject` 的原因码：0 = infeasible（S5b.1 再扩展逐原因码）。
+const HIGHLIGHT_REJECT_REASON_INFEASIBLE: u8 = 0;
+
+/// S5b：记修复结果（分子/明细）。
+///
+/// **调用方契约**：每个候选只调用本函数一次（attempt 只计一次）；本函数不做去重。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn note_highlight_repair(
+    st: &mut MatchState,
+    kind: HighlightKind,
+    repair: HighlightRepair,
+    t: f64,
+    extended: bool,
+    moved: bool,
+) {
+    let k = kind.code();
+    match repair {
+        HighlightRepair::None => {}
+        HighlightRepair::ExtendT | HighlightRepair::MoveEnd => {
+            st.motion_probe.highlight_repair_attempts[k] += 1;
+            if extended {
+                st.motion_probe.highlight_repair_extended_t[k] += 1;
+            }
+            if moved {
+                st.motion_probe.highlight_repair_moved_end[k] += 1;
+            }
+        }
+        HighlightRepair::Infeasible => {
+            st.motion_probe.highlight_repair_attempts[k] += 1;
+            if extended {
+                st.motion_probe.highlight_repair_extended_t[k] += 1;
+            }
+            if moved {
+                st.motion_probe.highlight_repair_moved_end[k] += 1;
+            }
+            st.motion_probe.highlight_rejections[k] += 1;
+            if st.motion_probe.first_highlight_reject.is_none() {
+                st.motion_probe.first_highlight_reject =
+                    Some((t, kind.code() as u8, HIGHLIGHT_REJECT_REASON_INFEASIBLE));
+            }
+        }
+    }
+}
+
+/// S5b：`reachable()` 的参与者入口（D5.4：真实 T、精确到达半径、settle/impact 两分）。
+///
+/// 高亮入口是 D2.3 的合法状态交接：scheduler 在 `state_changed` 时把全体速度清零再做一次
+/// 入场分离（≤`A_MAX·SIM_DT²`）。故可达性检查从 `st.pos_m` 零速起步，与实跑同起点。
+///
+/// **heading 是 best-case relaxation**：`motion::reachable` 在零速时把朝向设为面向终点
+/// （没有历史 heading 的输入）。对照 `predict_participant_end`：后者保留
+/// `st.motion[id].heading`（实际朝向），故同一目标在两者下可能得到不同预测。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn participant_end_reachable(
+    st: &MatchState,
+    id: i32,
+    end_norm: (f64, f64),
+    dur: f64,
+    mode: MotionMode,
+    arrive: ArriveMode,
+) -> bool {
+    if id < 0 || id as usize >= 22 || st.sent_off[id as usize] {
+        return true;
+    }
+    let start = st.pos_m[id as usize];
+    let end = motion::metric::norm_to_m(end_norm.0, end_norm.1);
+    let dur = dur.max(0.0);
+    let out = motion::reachable(start, (0.0, 0.0), end, dur, mode, arrive);
+    if out.reachable {
+        return true;
+    }
+    // Impact 的写出端点是**穿过的落点/锚点**，不是「刹停点」：`reachable(end)` 的到达
+    // 制动律（v_des = sqrt(2·a·(d−R))）会在远点 + 短 T 时低估可达性。S5b-a probe 的
+    // 到达律/追远点对照读数见
+    // `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3
+    // （本仓内不可自证，probe 未落盘）。故 impact 另接受「同一积分器朝该方向追远目标、
+    // T 内可推进到 ≥ 端点距离 − REACH_TOL_M」的穿行判据。
+    if arrive == ArriveMode::Settle {
+        return false;
+    }
+    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+    let dist = dx.hypot(dy);
+    if dist <= motion::REACH_TOL_M {
+        return true;
+    }
+    let dir = (dx / dist, dy / dist);
+    let far = (start.0 + dir.0 * (dist + 10.0), start.1 + dir.1 * (dist + 10.0));
+    let far_out = motion::reachable(start, (0.0, 0.0), far, dur, mode, ArriveMode::Impact);
+    let progressed = (far_out.end_state.pos_m.0 - start.0) * dir.0
+        + (far_out.end_state.pos_m.1 - start.1) * dir.1;
+    progressed + motion::REACH_TOL_M >= dist
+        && far_out.end_speed <= mode.speed_cap() + 1e-9
+}
+
+/// S5b：impact 末速上限 `v_end ≤ REACH_TOL_M / dt_rem`（`dt_rem=P_end−t_end>0`；
+/// `dt_rem=0` 无额外限制）。`P_end` 用与 finalize 相同的 decisecond 网格。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn impact_end_speed_cap_ok(t_end: f64, v_end: f64) -> bool {
+    let dt_rem = (motion::grid_ceil(t_end) - t_end).max(0.0);
+    if dt_rem <= 1e-9 {
+        return true;
+    }
+    v_end <= motion::REACH_TOL_M / dt_rem + 1e-9
+}
+
+/// S5b：写出端点的**失败分类**（发射前对账）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // S5b.1 行为切片使用
+enum EndpointFail {
+    /// 写出端点全部合规。
+    None,
+    /// 只有 impact 末速超过 `REACH_TOL_M/dt_rem`（位置可达、settle 合规）。这是
+    /// **finalize 网格对齐**问题（延长到 0.1s 网格即消失），不改变参与者可达性。
+    ImpactCapOnly,
+    /// 位置不可达 / settle 末速超限：真正的可达性修复。
+    Reachability,
+}
+
+/// S5b：发射前的「写出的端点」对账（真实 T + 到达语义）。
+///
+/// 端点 = 前视锚点（事件字段写的就是它；D5.4「最终计划点」）。任一参与者按真实 `T`
+/// 不可达 / settle 末速超限 / impact 末速超 `REACH_TOL_M/dt_rem` ⇒ 需要修复。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn written_endpoints_fail(
+    st: &MatchState,
+    intent: &HighlightIntent,
+    ends: &ParticipantEnds,
+    t_end: f64,
+) -> EndpointFail {
+    let dur = (t_end - intent.t_start).max(0.0);
+    let mut cap_only = true;
+    let mut failed = false;
+    for (idx, plan) in intent.plans.iter().enumerate() {
+        let anchor = ends.anchor(plan.id).unwrap_or(plan.target);
+        // 位置可达（真实 T，不用 ceil；参与者 PRECISION 半径）。
+        if !participant_end_reachable(st, plan.id, anchor, dur, plan.mode, plan.arrive) {
+            failed = true;
+            cap_only = false;
+            continue;
+        }
+        let v_end = ends.v_end.get(idx).copied().unwrap_or(0.0);
+        match plan.arrive {
+            ArriveMode::Settle => {
+                if v_end > motion::REACH_SPEED_TOL + 1e-9 {
+                    failed = true;
+                    cap_only = false;
+                }
+            }
+            ArriveMode::Impact => {
+                // `mode_cap` 只约束期望速度 `v_des`；分离修正可在 `A_MAX·dt` 预算内把
+                // 提交速度推过 cap（S5b-a probe 读数见
+                // `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3；
+                // 本仓内不可自证，probe 未落盘）。S4 finalize 也只对
+                // `REACH_TOL_M/dt_rem` 设界，不设 mode_cap 硬界——这里与 finalize 同口径。
+                if !impact_end_speed_cap_ok(t_end, v_end) {
+                    failed = true;
+                }
+            }
+        }
+    }
+    if !failed {
+        EndpointFail::None
+    } else if cap_only {
+        EndpointFail::ImpactCapOnly
+    } else {
+        EndpointFail::Reachability
+    }
+}
+
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn written_endpoints_ok(
+    st: &MatchState,
+    intent: &HighlightIntent,
+    ends: &ParticipantEnds,
+    t_end: f64,
+) -> bool {
+    written_endpoints_fail(st, intent, ends, t_end) == EndpointFail::None
+}
+
+/// S5b：从米制点沿方向外推并钳到场地 `[0,105]×[0,68]`；主方向越界时退回指向场心。
+///
+/// **best-effort**：先朝场心 offset，场地钳制可能缩短实际外移距离。调用方必须用最终
+/// gap（`tackle_anchor_gap`）验证，不能把 `dist` 当成间距保证。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn offset_in_pitch_m(from_m: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f64) {
+    let in_pitch = |p: (f64, f64)| {
+        p.0 >= 0.0 && p.0 <= PITCH_LENGTH_M && p.1 >= 0.0 && p.1 <= PITCH_WIDTH_M
+    };
+    let cand = (from_m.0 + dir.0 * dist, from_m.1 + dir.1 * dist);
+    if in_pitch(cand) {
+        return cand;
+    }
+    let center = (PITCH_LENGTH_M * 0.5, PITCH_WIDTH_M * 0.5);
+    let (dx, dy) = (center.0 - from_m.0, center.1 - from_m.1);
+    let len = dx.hypot(dy);
+    let (cdx, cdy) = if len < 1e-9 { (0.0, 1.0) } else { (dx / len, dy / len) };
+    let cand2 = (from_m.0 + cdx * dist, from_m.1 + cdy * dist);
+    let out = (
+        cand2.0.clamp(0.0, PITCH_LENGTH_M),
+        cand2.1.clamp(0.0, PITCH_WIDTH_M),
+    );
+    // 仅 debug 校验：钳制后的落点必须仍在场内（release 行为不变）。
+    debug_assert!(
+        in_pitch(out),
+        "offset_in_pitch_m 返回点必须落在场内（best-effort 钳制失败）"
+    );
+    out
+}
+
+/// S5b：tackle 修复的双方计划目标（归一化）。
+///
+/// 修复档 ② 沿**双方各自的原运动方向**外移（它们迎面而来 ⇒ 天然反向）：防守者沿
+/// 「起点→接触点」方向继续，被抢者沿相反方向继续。这样不需要 U 形掉头（高亮入口零速
+/// 且保留 heading；掉头/回撤的 probe 读数见
+/// `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3——本仓内不可自证，
+/// probe 未落盘）。返回 `(subject_target=防守者, carrier_target=被抢者)`；
+/// 米制外移距离 `dist_m` 是每侧从接触点外移的候选距离（见
+/// `TACKLE_SETTLE_REPAIR_OFFSET_M`），最终端点间距由 `tackle_anchor_gap` 验证。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn tackle_repair_targets(
+    contact_norm: (f64, f64),
+    def_start_norm: (f64, f64),
+    dist_m: f64,
+) -> ((f64, f64), (f64, f64)) {
+    let contact_m = motion::metric::norm_to_m(contact_norm.0, contact_norm.1);
+    let def_start_m = motion::metric::norm_to_m(def_start_norm.0, def_start_norm.1);
+    let (dx, dy) = (contact_m.0 - def_start_m.0, contact_m.1 - def_start_m.1);
+    let len = dx.hypot(dy);
+    let dir = if len < 1e-9 {
+        // 退化（同点）：沿 x 轴（确定性）。
+        (1.0, 0.0)
+    } else {
+        (dx / len, dy / len)
+    };
+    let subject_m = offset_in_pitch_m(contact_m, dir, dist_m);
+    let carrier_m = offset_in_pitch_m(contact_m, (-dir.0, -dir.1), dist_m);
+    (
+        motion::metric::m_to_norm(subject_m),
+        motion::metric::m_to_norm(carrier_m),
+    )
+}
+
+/// S5b：tackle 修复候选方案（按顺序尝试；确定性、零 RNG）。
+///
+/// - 0 = 沿接触轴反向（双方各自朝对方原方向继续 → 对穿后分开）；
+/// - 1 = 沿**各自当前朝向**前推（零速入场后无需掉头，覆盖最大）；
+/// - 2 = 仅防守者沿自身朝向前推、被抢者目标=接触点（追身抢断的常见几何）；
+/// - 3 = 仅被抢者沿自身朝向前推、防守者目标=起点。
+///
+/// 高亮入口会清速度但保留 heading；方案 1–3 正是利用这一点避免 180° 掉头（掉头/净位移
+/// 的 probe 读数见 `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3；
+/// 本仓内不可自证，probe 未落盘）。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn tackle_scheme_targets(
+    st: &MatchState,
+    subject_id: i32,
+    carrier_id: i32,
+    contact_norm: (f64, f64),
+    def_start_norm: (f64, f64),
+    dist_m: f64,
+    scheme: u8,
+) -> ((f64, f64), (f64, f64)) {
+    let heading_target = |id: i32, dist: f64| -> (f64, f64) {
+        if id < 0 || id as usize >= 22 {
+            return contact_norm;
+        }
+        let p = st.motion[id as usize].pos_m;
+        let h = st.motion[id as usize].heading;
+        let t = offset_in_pitch_m(p, (h.cos(), h.sin()), dist);
+        motion::metric::m_to_norm(t)
+    };
+    match scheme {
+        0 => tackle_repair_targets(contact_norm, def_start_norm, dist_m),
+        1 => (
+            heading_target(subject_id, dist_m),
+            heading_target(carrier_id, dist_m),
+        ),
+        2 => (heading_target(subject_id, dist_m), contact_norm),
+        3 => (def_start_norm, heading_target(carrier_id, dist_m)),
+        _ => unreachable!("tackle_scheme_targets 只定义 scheme 0–3"),
+    }
+}
+
+/// S5b：单参与者端点预测（零速入场、同一 `step_motion`、无分离/刷新；用于廉价筛选
+/// 修复候选方案，最终仍由完整 `live_lookahead` 验证）。
+///
+/// **heading 保留实际值**：从 `st.motion[id].heading` 起步。对照
+/// `participant_end_reachable`：`motion::reachable` 在零速时把朝向设为面向终点
+/// （best-case relaxation）。两者都零 RNG、确定性。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn predict_participant_end(
+    st: &MatchState,
+    id: i32,
+    target_norm: (f64, f64),
+    dur: f64,
+    mode: MotionMode,
+) -> (f64, f64) {
+    if id < 0 || id as usize >= 22 {
+        return target_norm;
+    }
+    let mut state = st.motion[id as usize];
+    state.vel_mps = (0.0, 0.0);
+    state.mode = mode;
+    let target = motion::metric::norm_to_m(target_norm.0, target_norm.1);
+    let full = (dur / motion::SIM_DT).floor() as usize;
+    let rem = dur - full as f64 * motion::SIM_DT;
+    for _ in 0..full {
+        state = motion::step_motion(&state, target, motion::SIM_DT, true).state;
+    }
+    if rem > 1e-9 {
+        state = motion::step_motion(&state, target, rem, true).state;
+    }
+    motion::metric::m_to_norm(state.pos_m)
+}
+
+/// S5b：tackle 端点间距（归一化，与守护测试同源）。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn tackle_anchor_gap(plans: &[ParticipantPlan], ends: &ParticipantEnds) -> Option<f64> {
+    if plans.len() < 2 {
+        return None;
+    }
+    let a = ends.anchor(plans[0].id)?;
+    let b = ends.anchor(plans[1].id)?;
+    Some(dist_norm(a, b))
+}
+
+
+/// S5b-a：事件已 push 的 pass 直调分支（出界 pass）的对账：**不改事件/比赛状态，
+/// 只写 `motion_probe`**（只计数，不回滚事件）。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn check_only_highlight(
+    st: &mut MatchState,
+    intent: &HighlightIntent,
+    ends: &ParticipantEnds,
+    t_end: f64,
+    kind: HighlightKind,
+) {
+    note_highlight_candidate(st, kind);
+    if !written_endpoints_ok(st, intent, ends, t_end) {
+        note_highlight_repair(
+            st,
+            kind,
+            HighlightRepair::Infeasible,
+            intent.t_start,
+            false,
+            false,
+        );
+    }
+}
+
+
+/// S5b：shot 门将计划目标 = 球路径上与门将**按时间**可达集的最早交点（D5.4 表）。
+///
+/// 固定 64 段扫描 + 20 次二分（零 RNG、确定性；S6 写 `save_t` 时用 1ms 网格 + 20 次二分，
+/// 见 `notes/c1a-implementation-plan.md` §6.13；本切片的计划目标不需要微秒级精度，
+/// 只用于高亮/movers）。返回 `(point_at(u), u)`：交点（归一化）在前，球路径参数在后。
+#[allow(dead_code)] // S5b.1 行为切片使用
+fn shot_keeper_reachable_point(
+    st: &MatchState,
+    gk_id: i32,
+    shooter_norm: (f64, f64),
+    aim_norm: (f64, f64),
+    flight: f64,
+) -> Option<((f64, f64), f64)> {
+    if flight <= 1e-9 || gk_id < 0 || gk_id as usize >= 22 {
+        return None;
+    }
+    let point_at = |u: f64| {
+        (
+            shooter_norm.0 + (aim_norm.0 - shooter_norm.0) * u,
+            shooter_norm.1 + (aim_norm.1 - shooter_norm.1) * u,
+        )
+    };
+    let ok_at = |u: f64| {
+        let d = flight * u;
+        if d <= 1e-6 {
+            return false;
+        }
+        participant_end_reachable(
+            st,
+            gk_id,
+            point_at(u),
+            d,
+            MotionMode::Keeper,
+            ArriveMode::Impact,
+        )
+    };
+    const SCAN: usize = 64;
+    let mut prev_u = 0.0;
+    let mut found: Option<f64> = None;
+    for i in 1..=SCAN {
+        let u = i as f64 / SCAN as f64;
+        if ok_at(u) {
+            // 二分 [prev_u, u]：找最早可达点。
+            let mut lo = prev_u;
+            let mut hi = u;
+            for _ in 0..20 {
+                let mid = 0.5 * (lo + hi);
+                if ok_at(mid) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            found = Some(hi);
+            break;
+        }
+        prev_u = u;
+    }
+    found.map(|u| (point_at(u), u))
+}
+
+
 
 /// S4：高亮参与者的**规划目标**（归一化协议点）+ 模式 + 到达语义。
 ///
@@ -21416,6 +21905,84 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
         // 参与者由 movers 表达（不是第二个合成直线源）。
         assert!(prod.contains("\"highlight\".to_string()"), "缺少参与者 highlight mover");
+    }
+
+    /// S5b：`shot_keeper_reachable_point` 的返回顺序是 `(point_at(u), u)`（点在前、参数在后）。
+    ///
+    /// 顺序在代码里容易写反（注释曾写成 `(u, 交点)`）；本条只钉接口顺序，
+    /// 不测扫描/二分精度（长飞行时间下首段即可达）。
+    #[test]
+    fn s5b_shot_keeper_reachable_point_returns_point_then_u() {
+        let lineup = default_lineup();
+        let mut st = MatchState::new(&lineup);
+        let shooter = (0.2, 0.5);
+        let aim = (0.9, 0.5);
+        st.pos_m[0] = motion::metric::norm_to_m(shooter.0, shooter.1);
+        let flight = 100.0;
+        let (point, u) = shot_keeper_reachable_point(&st, 0, shooter, aim, flight)
+            .expect("长飞行时间下门将必可达");
+        let expected = (
+            shooter.0 + (aim.0 - shooter.0) * u,
+            shooter.1 + (aim.1 - shooter.1) * u,
+        );
+        assert_eq!(point, expected, "返回顺序必须是 (point_at(u), u)");
+        assert!(u > 0.0 && u < 1.0, "u 应在 (0,1)：{u}");
+    }
+
+    /// S5b：`tackle_scheme_targets` 的 scheme 0–3 必须逐项符合函数注释表。
+    ///
+    /// 用受控几何（subject 朝 +x、carrier 朝 −x、def→contact 沿 +x）逐 scheme 断言
+    /// `(subject_target, carrier_target)`；不测完整前视/修复循环。
+    #[test]
+    fn s5b_tackle_scheme_targets_match_documented_table() {
+        let lineup = default_lineup();
+        let mut st = MatchState::new(&lineup);
+        let subject_id = 1;
+        let carrier_id = 2;
+        let subject_pos_m = (21.0, 34.0);
+        let carrier_pos_m = (84.0, 34.0);
+        st.motion[subject_id as usize].pos_m = subject_pos_m;
+        st.motion[subject_id as usize].heading = 0.0;
+        st.motion[carrier_id as usize].pos_m = carrier_pos_m;
+        st.motion[carrier_id as usize].heading = std::f64::consts::PI;
+
+        let contact_norm = (0.35, 0.5);
+        let def_start_norm = (0.30, 0.5);
+        let dist_m = 3.4;
+        let to_norm = motion::metric::m_to_norm;
+        let heading_target = |pos_m: (f64, f64), heading: f64| {
+            to_norm(offset_in_pitch_m(pos_m, (heading.cos(), heading.sin()), dist_m))
+        };
+        let subject_heading = heading_target(subject_pos_m, 0.0);
+        let carrier_heading = heading_target(carrier_pos_m, std::f64::consts::PI);
+
+        let contact_m = motion::metric::norm_to_m(contact_norm.0, contact_norm.1);
+        let def_start_m = motion::metric::norm_to_m(def_start_norm.0, def_start_norm.1);
+        let (dx, dy) = (contact_m.0 - def_start_m.0, contact_m.1 - def_start_m.1);
+        let len = dx.hypot(dy);
+        let dir = if len < 1e-9 { (1.0, 0.0) } else { (dx / len, dy / len) };
+        let scheme0_subject = to_norm(offset_in_pitch_m(contact_m, dir, dist_m));
+        let scheme0_carrier = to_norm(offset_in_pitch_m(contact_m, (-dir.0, -dir.1), dist_m));
+
+        let cases = [
+            (0u8, scheme0_subject, scheme0_carrier, "0 = 沿接触轴反向"),
+            (1, subject_heading, carrier_heading, "1 = 双方各自朝向前推"),
+            (2, subject_heading, contact_norm, "2 = 仅防守者前推、被抢者=接触点"),
+            (3, def_start_norm, carrier_heading, "3 = 仅被抢者前推、防守者=起点"),
+        ];
+        for (scheme, want_subject, want_carrier, label) in cases {
+            let got = tackle_scheme_targets(
+                &st,
+                subject_id,
+                carrier_id,
+                contact_norm,
+                def_start_norm,
+                dist_m,
+                scheme,
+            );
+            assert_eq!(got.0, want_subject, "scheme {scheme}（{label}）subject 目标不符");
+            assert_eq!(got.1, want_carrier, "scheme {scheme}（{label}）carrier 目标不符");
+        }
     }
 
     // ===== C1a S3b 验收测试（开放比赛 5Hz beat + 10Hz 积分） =====

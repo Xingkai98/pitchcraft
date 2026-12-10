@@ -55,6 +55,21 @@ pub const REACH_SPEED_TOL: f64 = 0.5;
 pub const RESIDUAL_SPEED_MAX: f64 = 0.2;
 /// 目标在身后时的反向门槛（m/s）：高于此值只制动、不转向。
 pub const V_REVERSE: f64 = 0.5;
+/// C1a S5b：可达性修复档 ①「延长时限」的**绝对上限**（秒，从高亮 `t_start` 起算）。
+///
+/// `design.md` D5.4 只写 `T_MAX` 未给数值；本切片取 **1.2s** 的工程值。推导与仓内复算
+/// （零速起步、`MotionMode::Chase` 上限 `BALL_LOCAL_SPRINT_MS`=6.8 m/s，以及 `A0`/`S0`/
+/// 10Hz 操作数）见 `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §2；
+/// probe 的掉头/回撤读数见同 note §3（本仓内不可自证，probe 未落盘）。**不是标定值**，
+/// 只作修复上限；超过即 `highlight_infeasible`。不得用它放宽 `REACH_TOL_M` / 2.2m / A_MAX。
+pub const HIGHLIGHT_T_MAX_S: f64 = 1.2;
+/// C1a S5b：tackle 结算端点修复中**每侧从接触点外移的候选距离**（米）。
+///
+/// 取值依据见 `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §2.1。
+/// 最终端点间距由 `lib.rs::tackle_anchor_gap` 验证（既有测试硬门 = 0.9×
+/// `TACKLE_SETTLE_GAP_NORM`）；本常量**不是间距保证**：`offset_in_pitch_m` 的场地钳制
+/// 可能缩短实际外移距离。
+pub const TACKLE_SETTLE_REPAIR_OFFSET_M: f64 = 3.4;
 
 /// 预算比较的浮点容差（m/s）；硬门仍是 `|Δv| ≤ A_MAX·dt`。
 const BUDGET_EPS: f64 = 1e-12;
