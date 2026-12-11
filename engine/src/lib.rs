@@ -3176,6 +3176,10 @@ struct MotionProbe {
     highlight_primary_endpoint_offset: [u64; 4],
     /// S5b.2：tackle 主计划/fallback 三态计数（索引 0=fail, 1=success）。
     tackle_plan: [TacklePlanTally; 2],
+    /// S5b.2b（report-only）：全部 Infeasible tackle 的（防守者, 被抢者）与 decision 时刻，
+    /// 按时间顺序追加。供 seed439 定向测试**按 pair** 计算连续间隔、冷却窗口内重试数与
+    /// 严格 60s 滑窗计数；不参与准入/计数/RNG（空 Vec 时零分配）。
+    tackle_infeasible_log: Vec<((i32, i32), f64)>,
     /// 首次拒绝明细（t / kind / 原因码）。
     first_highlight_reject: Option<(f64, u8, u8)>,
     /// S4.1：RestartPrep decision 边界 1.0s 真实积分预演（只报告，不参与门）。
@@ -5403,13 +5407,15 @@ enum TackleEvalFail {
     Cap = 4,
 }
 
-/// tackle 入口提交前的快照：Infeasible 必须逐项恢复（入口 success roll 已消费，不回滚）。
+/// tackle 入口提交前的快照：Infeasible 只回滚 `possession/transition`。
+///
+/// S5b.2b：`tackle_cooldown` / `last_contact_pair` / `contact_age_ticks` **不回滚**——
+/// 一次 Infeasible 是一次真实尝试，失败尝试按真实尝试计冷却。否则同一防守者/同一对
+/// 在下一 decision 立即重试（seed439 5.9 标定：同一对每 2s 重复 Infeasible；外部日志
+/// `/tmp/f2cal_rate_401_600.log`，本仓内不可自证）。入口 success roll 已消费，仍不回滚。
 struct TackleEntrySnapshot {
     possession: u32,
     transition: Option<Transition>,
-    tackle_cooldown: [u32; 22],
-    last_contact_pair: Option<(i32, i32)>,
-    contact_age_ticks: u32,
 }
 
 /// 真实 `dur` 的整步/余数拆分：0.1s 网格值先吸附到整数步，避免 `1.2/0.1`
@@ -6022,6 +6028,14 @@ fn plan_tackle_highlight(
             entry.motion[def_id as usize].heading,
             entry.motion[victim as usize].heading,
         );
+        // S5b.2b（report-only，零行为影响）：按时间顺序记录本次 Infeasible 的 pair/t，
+        // 供 seed439 定向测试按 pair 计算重试明细（不参与准入/计数/RNG）。
+        // 仅测试构建保留日志，生产路径零额外分配/常驻（`MotionProbe` 文档口径）。
+        if cfg!(test) {
+            st.motion_probe
+                .tackle_infeasible_log
+                .push(((def_id, victim), t));
+        }
         note_highlight_repair(
             st,
             HighlightKind::Tackle,
@@ -10334,14 +10348,13 @@ fn emit_tackle_highlight_impl(
     // （同一对不立即重复接触）。全局 foul 冷却由犯规路径设置。cooldown 只改变后续打分。
     //
     // S4：possession/transition 属于前视纯输入闭包，必须在 lookahead 之前提交。
-    // S5b.2 的 Infeasible 不发射事件 ⇒ 先存快照、失败时逐项回滚（入口 success roll
-    // 已消费，按预注册不回滚、不重抽）。
+    // S5b.2b 的 Infeasible 不发射事件 ⇒ 只存 possession/transition 快照并在失败时回滚
+    // （入口 success roll 已消费，按预注册不回滚、不重抽）。冷却/接触对/年龄**不回滚**：
+    // 失败尝试按真实尝试计冷却，否则同一对在下一 decision 立即重试（seed439 5.9 标定；
+    // 外部日志 `/tmp/f2cal_rate_401_600.log`，本仓内不可自证）。
     let rollback = TackleEntrySnapshot {
         possession: st.possession,
         transition: st.transition,
-        tackle_cooldown: st.tackle_cooldown,
-        last_contact_pair: st.last_contact_pair,
-        contact_age_ticks: st.contact_age_ticks,
     };
     st.tackle_cooldown[def_id as usize] = TACKLE_COOLDOWN_TICKS;
     st.last_contact_pair = Some((def_id, victim));
@@ -10356,12 +10369,11 @@ fn emit_tackle_highlight_impl(
     let choice = match plan_tackle_highlight(st, t, def_id, victim, def_pos, victim_pos, success) {
         TacklePlanResult::Primary(choice) | TacklePlanResult::MoveEnd(choice) => choice,
         TacklePlanResult::Infeasible => {
-            // 回滚入口快照：不发射事件/高亮/movers，不改变控球/转换/冷却。
+            // 只回滚 possession/transition：不发射事件/高亮/movers，不改变控球/转换。
+            // **不回滚** cooldown/last_contact_pair/contact_age_ticks（S5b.2b）：失败尝试
+            // 按真实尝试计冷却。入口已提交的冷却/接触对保持，阻止同一对每 decision 重试。
             st.possession = rollback.possession;
             st.transition = rollback.transition;
-            st.tackle_cooldown = rollback.tackle_cooldown;
-            st.last_contact_pair = rollback.last_contact_pair;
-            st.contact_age_ticks = rollback.contact_age_ticks;
             let _ = obs;
             return;
         }
@@ -17089,6 +17101,10 @@ mod tests {
     #[test]
     fn tackle_no_intersection_infeasible_rolls_back() {
         // 100m 相距：0.5–1.2s 内双方可达集不相交 ⇒ Infeasible。
+        // 注：fail 通道入口不写 possession/transition（仅 success 写），故本测试的
+        // possession/transition 断言只证明「未被改成别的值」；**真正的回滚覆盖**在
+        // success 通道 `tackle_infeasible_success_rolls_back_possession_and_transition`。
+        // 本测试的关键判据是 cooldown/pair/age 的**提交**（旧实现会回滚成预置值）。
         let mut st = tackle_fixture((0.02, 0.50), (0.98, 0.50));
         st.possession = 1;
         st.transition = Some(Transition {
@@ -17096,14 +17112,13 @@ mod tests {
             attacking: 1,
             source: TransitionSource::Tackle,
         });
+        // S5b.2b：入口预置「别的 pair + 非零冷却/年龄」，证明 Infeasible 后这些字段
+        // 被**提交为本对本次尝试**（不是恰好相同的回滚）。
         st.tackle_cooldown[11] = 3;
         st.last_contact_pair = Some((5, 6));
         st.contact_age_ticks = 7;
         let before_possession = st.possession;
         let before_transition = st.transition;
-        let before_cooldown = st.tackle_cooldown;
-        let before_pair = st.last_contact_pair;
-        let before_age = st.contact_age_ticks;
         let mut rng = SeededRng::new(11);
         let mut expected = SeededRng::new(11);
         let _ = expected.next_u64(); // 入口 success roll 已消费，不回滚
@@ -17121,9 +17136,17 @@ mod tests {
         assert!(st.highlight.is_none(), "Infeasible 不得建立高亮");
         assert_eq!(st.possession, before_possession, "possession 未回滚");
         assert_eq!(st.transition, before_transition, "transition 未回滚");
-        assert_eq!(st.tackle_cooldown, before_cooldown, "cooldown 未回滚");
-        assert_eq!(st.last_contact_pair, before_pair, "last_contact_pair 未回滚");
-        assert_eq!(st.contact_age_ticks, before_age, "contact_age_ticks 未回滚");
+        // S5b.2b：失败尝试按真实尝试计冷却——cooldown/pair/age 提交而非回滚。
+        assert_eq!(
+            st.tackle_cooldown[11], TACKLE_COOLDOWN_TICKS,
+            "Infeasible 后 defender 冷却应被提交为满值"
+        );
+        assert_eq!(
+            st.last_contact_pair,
+            Some((11, 9)),
+            "Infeasible 后应记接触对 `(defender, victim)`"
+        );
+        assert_eq!(st.contact_age_ticks, 0, "Infeasible 后接触年龄应重置为 0");
         assert_eq!(rng.state(), expected.state(), "回滚不得重抽/补偿 RNG");
         // 三态计数：C=1、P=0、F=1、M=0、R=1、E=0（按 result 索引之一）。
         let total_c: u64 = st.motion_probe.tackle_plan.iter().map(|t| t.candidates).sum();
@@ -17147,14 +17170,15 @@ mod tests {
         }
     }
 
-    /// **S5b.2 / L4**：`success=true` 的 Infeasible 几何也必须逐项回滚 possession /
-    /// transition / cooldown / contact pair / age（入口 success roll 已消费、不回滚）。
+    /// **S5b.2 / L4 + S5b.2b**：`success=true` 的 Infeasible 几何也必须回滚 possession /
+    /// transition（入口 success roll 已消费、不回滚），但 **cooldown / contact pair / age
+    /// 按失败尝试提交**（`TackleEntrySnapshot` 只含前两项）。
     ///
     /// 几何：双方相距 ~100m，任何 `T'` 都不可能有双方可达交点 ⇒ 必 Infeasible；
     /// success 由几何 sigmoid + 入口 roll 决定，故遍历 RNG seed 找到
     /// `tackle_plan[1].candidates == 1`（success 通道）。找到后直接断言：不发射
-    /// 事件/高亮；快照逐项恢复；RNG 只消费入口一次 roll；success 三态计数
-    /// `C=1,F=1,M=0,R=1`。
+    /// 事件/高亮；possession/transition 恢复；cooldown/pair/age 被本对本次尝试覆盖；
+    /// RNG 只消费入口一次 roll；success 三态计数 `C=1,F=1,M=0,R=1`。
     #[test]
     fn tackle_infeasible_success_rolls_back_possession_and_transition() {
         let mut found = false;
@@ -17168,6 +17192,7 @@ mod tests {
                 attacking: 0,
                 source: TransitionSource::Tackle,
             });
+            // 入口预置「别的 pair + 非零冷却/年龄」；Infeasible 后应被本对本次尝试覆盖。
             st.tackle_cooldown[11] = 3;
             st.last_contact_pair = Some((5, 6));
             st.contact_age_ticks = 7;
@@ -17198,15 +17223,18 @@ mod tests {
                     }),
                     "success 通道 transition 未回滚（seed {seed}）"
                 );
-                assert_eq!(st.tackle_cooldown[11], 3, "cooldown 未回滚（seed {seed}）");
                 assert_eq!(
-                    st.last_contact_pair,
-                    Some((5, 6)),
-                    "last_contact_pair 未回滚（seed {seed}）"
+                    st.tackle_cooldown[11], TACKLE_COOLDOWN_TICKS,
+                    "Infeasible 后 defender 冷却应提交为满值（seed {seed}）"
                 );
                 assert_eq!(
-                    st.contact_age_ticks, 7,
-                    "contact_age_ticks 未回滚（seed {seed}）"
+                    st.last_contact_pair,
+                    Some((11, 9)),
+                    "Infeasible 后应记接触对（seed {seed}）"
+                );
+                assert_eq!(
+                    st.contact_age_ticks, 0,
+                    "Infeasible 后接触年龄应重置为 0（seed {seed}）"
                 );
                 let mut expected = SeededRng::new(seed);
                 let _ = expected.next_u64();
@@ -17229,6 +17257,114 @@ mod tests {
             found,
             "500 个 RNG seed 内未找到 success=true 的 Infeasible 样本——success 通道回滚未被直接覆盖"
         );
+    }
+
+    /// **S5b.2b**：seed439 Infeasible 重试循环定向回归（6.7 主树与 5.9 测量树共用读数）。
+    ///
+    /// 修复前（`FOUL_PRESS_DIST_M=5.9` 标定，外部日志 `/tmp/f2cal_rate_401_600.log`，
+    /// **本仓内不可自证**）：同一对 `def=4/victim=12` 每 2s 重复 Infeasible，合计
+    /// `C=736 / F=705`。S5b.2b 在 Infeasible 时提交 cooldown/pair/age（只回滚
+    /// possession/transition），使同一对在 pair 冷却窗口（6.0s）内不再重试。
+    ///
+    /// 判据（预注册 `notes/s5b2b-infeasible-retry-prereg.md` §3.1）：
+    /// `C ≤ 368`、`F ≤ 352`、同对 Infeasible 最小间隔 ≥ 6.0s、
+    /// 「冷却窗口内同对重试」= 0、每 60s 窗口同对 Infeasible < 10；
+    /// 三态恒等式逐结果成立。主树 6.7 的 seed439 本无循环（`F=0`），同时钉住
+    /// `C=32` 基线不漂移。
+    #[test]
+    fn tackle_infeasible_retry_loop_seed439() {
+        let (_, p) = probe_run(439, 5400.0, false);
+        let mut c = 0u64;
+        let mut f = 0u64;
+        for t in &p.tackle_plan {
+            assert_eq!(
+                t.candidates,
+                t.primary + t.fallback_attempts,
+                "seed439: C != P + F（{t:?}）"
+            );
+            assert_eq!(
+                t.fallback_attempts,
+                t.move_end + t.infeasible,
+                "seed439: F != MoveEnd + Infeasible（E≠0；{t:?}）"
+            );
+            c += t.candidates;
+            f += t.fallback_attempts;
+        }
+        // 非退化守卫：无候选时所有有界/间隔断言会空转。
+        assert!(c > 0, "seed439 无 tackle 候选（测试空转）");
+        if (FOUL_PRESS_DIST_M - 5.9).abs() < 1e-12 {
+            assert!(
+                !p.tackle_infeasible_log.is_empty(),
+                "5.9 测量树 seed439 无 Infeasible 事件（测试空转）"
+            );
+        }
+        // 按 pair 从 report-only 日志计算（严格同对：中间夹其他 pair 不影响判定）。
+        let pair_cooldown_s = CONTACT_PAIR_COOLDOWN_TICKS as f64 * DECISION_DT;
+        let mut by_pair: std::collections::BTreeMap<(i32, i32), Vec<f64>> =
+            std::collections::BTreeMap::new();
+        for &(pair, t) in &p.tackle_infeasible_log {
+            by_pair.entry(pair).or_default().push(t);
+        }
+        let mut min_gap = f64::INFINITY;
+        let mut within_cooldown = 0u64;
+        let mut window60_max = 0usize;
+        for times in by_pair.values() {
+            for w in times.windows(2) {
+                let gap = w[1] - w[0];
+                min_gap = min_gap.min(gap);
+                if gap < pair_cooldown_s {
+                    within_cooldown += 1;
+                }
+            }
+            // 严格 60s 滑窗：对每个起点 i，统计 [times[i], times[i]+60) 内的次数。
+            let mut j = 0usize;
+            for i in 0..times.len() {
+                if j < i {
+                    j = i;
+                }
+                while j < times.len() && times[j] - times[i] < 60.0 {
+                    j += 1;
+                }
+                window60_max = window60_max.max(j - i);
+            }
+        }
+        let min_gap = if min_gap.is_finite() {
+            Some(min_gap)
+        } else {
+            None
+        };
+        println!(
+            "[S5b2b seed439] C={c} F={f} infeasible_events={} pairs={} \
+             same_pair_min_gap={:?}s within_cooldown_retries={} window60_max={}",
+            p.tackle_infeasible_log.len(),
+            by_pair.len(),
+            min_gap,
+            within_cooldown,
+            window60_max,
+        );
+        // 预注册 §3.1 有界门（修复前 5.9 基线 C=736 / F=705；外部日志
+        // `/tmp/f2cal_rate_401_600.log`，本仓内不可自证）。
+        assert!(c <= 368, "seed439 C={c} > 368（预注册有界门）");
+        assert!(f <= 352, "seed439 F={f} > 352（预注册有界门）");
+        assert_eq!(
+            within_cooldown, 0,
+            "同一对在 pair 冷却窗口（{pair_cooldown_s}s）内不得重试"
+        );
+        if let Some(gap) = min_gap {
+            assert!(
+                gap >= pair_cooldown_s - 1e-9,
+                "同一对连续 Infeasible 最小间隔 {gap:.3}s < {pair_cooldown_s}s"
+            );
+        }
+        assert!(
+            window60_max < 10,
+            "每 60s 窗口同对 Infeasible {window60_max} 次（≥10 = 循环；预注册 §3.1）"
+        );
+        if (FOUL_PRESS_DIST_M - 6.7).abs() < 1e-12 {
+            // 主树基线（S5b.2b 前，`/tmp/s5b2b_baseline_seed439.log`，本仓内不可自证）：
+            // fail C=19 F=0、success C=13 F=0。
+            assert_eq!((c, f), (32, 0), "6.7 主树 seed439 循环基线漂移");
+        }
     }
 
     /// S5b-a2：**pass-only** 修复/拒绝率预算的统一判定。
@@ -17356,11 +17492,16 @@ mod tests {
                     let fr = t.fallback_attempts as f64 / t.candidates as f64;
                     if fr > 0.10 {
                         // 预注册「逐 seed 停查」是**诊断**（不是 P1/P2 硬门）：触发即停止定位
-                        // 长尾 seed。401–600 实测仅 seed 531 触发（边线贴死 + 双方朝向边线，
-                        // 400/400 组合被 actual-heading/ gap 门拒绝；Infeasible 回滚 cooldown
-                        // 使同一对重复评估）。定位与读数见 `notes/s5b2-verification.md` §3.1。
-                        // 这里保留显式报告行；聚合 P1/P2 仍是硬门且本窗绿。出现新 seed 时
-                        // 必须按同一流程重新定位，不得静默忽略。
+                        // 长尾 seed。S5b.2 的 401–600 实测仅 seed 531 触发（边线贴死 +
+                        // 双方朝向边线，400/400 组合被 actual-heading/ gap 门拒绝；当时
+                        // Infeasible 回滚 cooldown 使同一对重复评估，
+                        // 见 `notes/s5b2-verification.md` §3.1）。S5b.2b 起 Infeasible
+                        // **提交** cooldown/pair/age（失败尝试按真实尝试计冷却），不再回滚；
+                        // seed439（5.9 标定；外部日志 `/tmp/f2cal_rate_401_600.log`，
+                        // 本仓内不可自证）的每 2s 重试循环由
+                        // `tackle_infeasible_retry_loop_seed439` 定向覆盖。这里保留显式
+                        // 报告行；聚合 P1/P2 仍是硬门。出现新 seed 时必须按同一流程重新
+                        // 定位，不得静默忽略。
                         println!(
                             "[S5b2 per-seed red] seed={seed} result_idx={r} F/C={fr:.4} \
                              >10%（C={} F={} M={} R={}）",
@@ -26568,12 +26709,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             401,
             600,
             // S5b.2 post-hoc 重锚（2026-12-11）：硬门绿（proj=0/sep_inf=0/min=+0.1060m
-            // @seed529 pair(0,4)；0/200 薄余量 ≤5cm），digest 为实现树实测
-            // （`/tmp/s5b2_A401_600_record.log`，本仓内不可自证）。
+            // @seed529 pair(0,4)；0/200 薄余量 ≤5cm）。
+            // **S5b.2b 再次重锚（2026-12-11）**：Infeasible 改为提交 cooldown/pair/age
+            // 后，本窗 76/200 seed 含 Infeasible 尝试（逐 seed `F>0`；实现树日志
+            // `/tmp/s5b2b_rate_401_600.log`，本仓内不可自证），流因此变化；安全读数与
+            // S5b.2 **逐位相同**
+            // （proj=0/sep_inf=0/min=+0.106027698m @seed529、accepted=3），仅 digest
+            // 变化。digest 为实现树实测（`/tmp/s5b2b_A401_600_record.log`，本仓内不可自证）。
             // **accepted=3 > a2 cap=2**：OpenPlay 2（seed574）+ RestartPrep 1（seed482）。
             // cap 2→3 是 **post-hoc 重登记**（不得静默升）；本窗自此不再计作预测调整的
             // 独立确认窗。硬门仍是 0 投影 + 子步 min > -1e-9（物理门 d≥2.2m）。
-            Some("a4e86dc35329ca6fcaae8060c96103b03f79e9becbc91e2c25716f12eec26f01"),
+            Some("29592c16d7f7b61b11bc69aac421523c506dd9642a3f2394d4703c7855f32cb2"),
             3,
         );
     }
@@ -26585,15 +26731,18 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     fn s3b_actual_10hz_projection_zero_over_official_601_800() {
         // 601–800 base 红（seed684）；修复后 0/200。
         // S5b.2 重锚（2026-12-11）：硬门绿（proj=0/sep_inf=0/min=+0.1022m，seed759
-        // pair(16,19)；0/200 薄余量 ≤5cm）。digest 为实现树实测
-        // （`/tmp/s5b2_A601_800_record.log`，本仓内不可自证）。
+        // pair(16,19)；0/200 薄余量 ≤5cm）。
+        // **S5b.2b 再次重锚（2026-12-11）**：安全读数与 S5b.2 **逐位相同**
+        // （proj=0/sep_inf=0/min=+0.102176271m @seed759、accepted=0），仅 digest 变化
+        // （Infeasible 语义改变流）。digest 为实现树实测
+        // （`/tmp/s5b2b_A601_800_record.log`，本仓内不可自证）。
         // **accepted=0 ⇒ cap 由 a2 的 post-hoc 2 收紧回 0**（不是放宽；与 1001 窗
         // a2 先例一致）。本窗仍按「已用窗」记录，硬门是 0 投影 + 子步 min > -1e-9。
         run_official_separation_window(
             "s3b official 601-800",
             601,
             800,
-            Some("8d73cab547ec559a38af0c313515f47efc84fd0c985bc59d082bd10bbf489ff5"),
+            Some("e17b7190f3d8685e1940d37141007244b9805be6d1ed0742cff13edc966c9875"),
             0,
         );
     }
@@ -26608,10 +26757,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             801,
             1000,
             // S5b.2 重锚（2026-12-11）：硬门绿（proj=0/sep_inf=0/min=+0.1077m，
-            // seed900 pair(18,19)；0/200 薄余量 ≤5cm）。digest 为实现树实测
-            // （`/tmp/s5b2_A801_1000_record.log`，本仓内不可自证）。
+            // seed900 pair(18,19)；0/200 薄余量 ≤5cm）。
+            // **S5b.2b 再次重锚（2026-12-11）**：安全读数与 S5b.2 **逐位相同**
+            // （proj=0/sep_inf=0/min=+0.107738652m @seed900、accepted=0），仅 digest 变化
+            // （Infeasible 语义改变流）。digest 为实现树实测
+            // （`/tmp/s5b2b_A801_1000_record.log`，本仓内不可自证）。
             // **accepted=0 ⇒ cap 由 a2 的 1 收紧回 0**（不是放宽）。
-            Some("c9e8cbdaf4d63f56d3813cba1722444350fc684e61dcac98cbe11e5b126b0d96"),
+            Some("ad9a7ea466583c59fd7f674dfbf2b5d167e265d50ca2e2f6780be80b56356e8b"),
             0,
         );
     }
@@ -26625,11 +26777,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s3b official 1001-1200",
             1001,
             1200,
-            // S5b.2 重锚（2026-12-11）：digest 为实现树实测
-            // （`/tmp/s5b2_A1001_1200_record.log`，本仓内不可自证）；accepted=0，cap 保持 0。
-            // proj=0 / sep_inf=0；min margin 见实现树 9 位小数复跑（seed1129 pair(0,4)，
-            // 硬门仍是 `> -1e-9`，物理门 d ≥ 2.2m）。
-            Some("a2cce07ce416ccc080f7e87549066154b82421129cbe696a7b065e78eb6c1be6"),
+            // S5b.2 重锚（2026-12-11）；**S5b.2b 再次重锚（2026-12-11）**：安全读数与
+            // S5b.2 **一致**（proj=0/sep_inf=0；min margin=−3.553e-15 @seed1129 pair(0,4)，
+            // 数值容差 > -1e-9，物理门仍是 d ≥ 2.2m；accepted=0，cap 保持 0），仅 digest
+            // 变化（Infeasible 语义改变流）。digest 为实现树实测
+            // （`/tmp/s5b2b_A1001_1200_record.log`，本仓内不可自证）。
+            Some("e24ead498624be6ec2779c6b5e3f80949ac6f760156c782c3c2c4a9ef78493cf"),
             0,
         );
     }
@@ -26640,15 +26793,16 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     #[test]
     fn s4_1_actual_10hz_projection_zero_over_official_1601_1800() {
         // 开发窗：0/200 + min > -1e-9（物理门 d ≥ 2.2m）。
-        // S5b.2 重锚（2026-12-11）：proj=0/sep_inf=0；两处**数值容差内负余量**
-        // seed1603 −8.438e-15m、seed1691 −5.773e-15m（均 > -1e-9，物理门仍是
-        // d ≥ 2.2m）；2/200 ≤5cm。digest 为实现树实测
-        // （`/tmp/s5b2_A1601_1800_record.log`，本仓内不可自证）；accepted=0，cap=0。
+        // S5b.2 重锚（2026-12-11）；**S5b.2b 再次重锚（2026-12-11）**：安全读数与
+        // S5b.2 **逐位相同**（proj=0/sep_inf=0；两处数值容差内负余量 seed1603
+        // −8.438e-15m、seed1691 −5.773e-15m，均 > -1e-9，物理门仍是 d ≥ 2.2m；
+        // 2/200 ≤5cm；accepted=0，cap=0），仅 digest 变化（Infeasible 语义改变流）。
+        // digest 为实现树实测（`/tmp/s5b2b_A1601_1800_record.log`，本仓内不可自证）。
         run_official_separation_window(
             "s4.1 official 1601-1800",
             1601,
             1800,
-            Some("0e9fd7aadef5d18bb11515a996054a05308fe5657a271be4a311d6c4b6a2d64e"),
+            Some("feb9af67d9d813c2db576b7c62c7c7319eafac8494a44c6d0b7e3288e41918e7"),
             0,
         );
     }

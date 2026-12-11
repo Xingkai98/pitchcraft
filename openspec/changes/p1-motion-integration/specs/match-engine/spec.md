@@ -290,8 +290,10 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
   事件 SHALL 写 `duration = T' = t_end − t`。准入 SHALL 含双方 actual-heading 目标
   可达、`written_endpoints_ok`、`tackle_anchor_gap ≥ 0.029`、`v_end ≤ mode_cap+1e-9`；
   规划零 RNG。主计划失败后 SHALL 走 MoveEnd（改交点/端点，`T'` 可重选）→ Infeasible；
-  Infeasible SHALL 不发射事件/高亮/movers，并回滚 possession/transition/cooldown/
-  last_contact_pair/contact_age_ticks（入口 success roll 已消费，不回滚）。
+  Infeasible SHALL 不发射事件/高亮/movers，并只回滚 possession/transition；入口已提交的
+  `tackle_cooldown[defender]`、`last_contact_pair`、`contact_age_ticks` SHALL **保留**
+  （失败尝试按真实尝试计冷却，防止同一对在下一 decision 立即重试；入口 success roll
+  已消费，不回滚）。
   `tackle_stream_participants_not_overlapping` SHALL 去掉 `#[ignore]`，判据仍为
   `d ≥ 0.9 × TACKLE_SETTLE_GAP_NORM`（0.027m，不得放宽）。
 
