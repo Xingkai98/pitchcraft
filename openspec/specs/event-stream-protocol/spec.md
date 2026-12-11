@@ -126,13 +126,13 @@ pass/dribble/shot 事件的演绎参数（speed、touch_freq、lead）SHALL 由�
 - **WHEN** 画面层演绎带球/传球/射门动作
 - **THEN** 使用引擎提供的速度、触球频率、提前量参数，不自行猜测
 
-### Requirement: tackle 字段定稿（必填 to/carrier + x2/y2 + 新增可选字段）
+### Requirement: tackle 字段定稿（必填 to/carrier + x2/y2 + duration + 可选字段）
 
-tackle 事件 SHALL 携带被铲者身份（v2 `carrier`，v1 兼容 `to`）与接触点 `x2/y2`（**必填**，定稿）；SHALL 可选携带 `loose_x/loose_y`（弹开点）、`carrier_from_x/carrier_from_y`（被铲者带球起点）、`subject_end_x/subject_end_y`（抢断者结算终点）、`carrier_end_x/carrier_end_y`（被抢者结算终点）。
+tackle 事件 SHALL 携带被铲者身份（v2 `carrier`，v1 兼容 `to`）与接触点 `x2/y2`（**必填**，定稿）；新流 SHALL 携带计划时长 `duration`（秒，`0.5 ≤ duration ≤ 1.2`，0.1s 网格，容差 `1e-9`；`x2/y2` 是双方 actual-heading 可达集的确定性交点，`subject_end/carrier_end` 是 `t+duration` 的连续积分结果）；SHALL 可选携带 `loose_x/loose_y`（弹开点）、`carrier_from_x/carrier_from_y`（被铲者带球起点）、`subject_end_x/subject_end_y`（抢断者结算终点）、`carrier_end_x/carrier_end_y`（被抢者结算终点）。旧 fixture/合成流可缺 `duration`（viewer 回退 `tackleSeconds=0.5` 并 warning）。
 
 #### Scenario: tackle 必填字段
-- **GIVEN** 一条 tackle 事件
-- **THEN** 必须含 `to` 或 `carrier`、`x2`、`y2`（被铲者与其接触点）；缺失时协议校验抛错
+- **GIVEN** 一条新流 tackle 事件
+- **THEN** 必须含 `to` 或 `carrier`、`x2`、`y2` 与 `duration`（`duration` 缺失时 viewer 只在兼容路径回退）；缺失身份/接触点/越界 `duration` 时协议校验抛错
 
 #### Scenario: tackle 可选字段
 - **WHEN** 引擎产出一条 tackle 事件

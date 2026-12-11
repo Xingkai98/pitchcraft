@@ -1515,6 +1515,84 @@
         "stream_changed_vs_stage1": true,
         "stream_changed_vs_stage2a": true
       }
+    ],
+    "status": "historical (pre-S5b.2)",
+    "superseded_by": "s5b2_s3c",
+    "historical_note": "本条目为 S5b.2 之前的 S3c 记录；S5b.2（2026-12-11）改变了 tackle duration/plan-time endpoints，当前 S3C pin 见 s5b2_s3c。勿把本条目的 stream_sha256_s3c 当作当前引擎输出。"
+  },
+  "s5b2_s3c": {
+    "slice": "s5b2-s3c",
+    "description": "C1a S5b.2（2026-12-11）S3c 8-seed 重锚：tackle duration / plan-time endpoints 改变全流后的 stream sha256 + event/beat 计数。",
+    "created_at": "2026-12-11",
+    "measurement": {
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "duration_seconds": 5400,
+      "config": {
+        "match_duration_seconds": 5400
+      },
+      "stream_sha256_basis": "events_to_json 原始 UTF-8 JSON 串（wasm simulate 同源）的 sha256",
+      "source": "engine/src/lib.rs S3C_STREAM_SHA256/COUNTS；s3c_stream_fingerprint_guard",
+      "record_log": "/tmp/s5b2_s3c_record.log（本仓内不可自证）",
+      "note": "post-hoc 确定性基线重锚（行为切片），不是 waiver；硬门 0 投影 + 子步 min > -1e-9 + accept cap 不变；golden 仍待 S8b。"
+    },
+    "seeds": [
+      {
+        "seed": 1,
+        "stream_sha256_s3c": "d0336700b14e471955ac616bfa64c6730176bc9da9a97d22f01ba0f6c47a0db2",
+        "event_count": 33358,
+        "beat_count": 32318
+      },
+      {
+        "seed": 2,
+        "stream_sha256_s3c": "4479df829f8f2f91d67ee023944d0227f3090ec307cae48f0ddc3e4f725cfe2e",
+        "event_count": 33423,
+        "beat_count": 32374
+      },
+      {
+        "seed": 3,
+        "stream_sha256_s3c": "f80a12c62a069de8f18d6759cda3bce83d8827656b651828f883349baaa8db73",
+        "event_count": 33362,
+        "beat_count": 32318
+      },
+      {
+        "seed": 4,
+        "stream_sha256_s3c": "e9d316ee8c6895703bd7d79771a8503fc574fd9577fd657a901b90fe756598a7",
+        "event_count": 33517,
+        "beat_count": 32457
+      },
+      {
+        "seed": 5,
+        "stream_sha256_s3c": "10cddc81573cc436873fc27795608dda0445d419c7321a583bba917ba1c518f2",
+        "event_count": 33534,
+        "beat_count": 32473
+      },
+      {
+        "seed": 6,
+        "stream_sha256_s3c": "3920e10403f152a7b2cbc534ed1b2185e2c8853d7d656b38f68683aeed863834",
+        "event_count": 33341,
+        "beat_count": 32287
+      },
+      {
+        "seed": 7,
+        "stream_sha256_s3c": "4e0b978e8cc5a17cf1c97d9f779a8df90d515b77117e4c345fdd963f5f699177",
+        "event_count": 33594,
+        "beat_count": 32550
+      },
+      {
+        "seed": 8,
+        "stream_sha256_s3c": "8f9f211dd09f391399813ef662e59c18421af0edec46a601b3bd0a7f7909bea7",
+        "event_count": 33586,
+        "beat_count": 32525
+      }
     ]
   }
 }

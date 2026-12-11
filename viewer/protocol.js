@@ -185,6 +185,20 @@ function validateBaseEvent(e) {
     if (typeof e.x2 !== 'number' || typeof e.y2 !== 'number') {
       throw new Error(`tackle event requires x2/y2: ${JSON.stringify(e)}`);
     }
+    // C1a S5b.2：可选 `duration`（秒）。新流必写 0.5–1.2、0.1s 网格；旧 fixture/
+    // 合成流可缺省（viewer 回退 `config.interpretation.tackleSeconds`）。
+    if (e.duration !== undefined && e.duration !== null) {
+      if (typeof e.duration !== 'number' || !Number.isFinite(e.duration)) {
+        throw new Error(`tackle duration must be a finite number: ${JSON.stringify(e.duration)}`);
+      }
+      if (e.duration < 0.5 || e.duration > 1.2) {
+        throw new Error(`tackle duration out of [0.5,1.2]: ${e.duration}`);
+      }
+      const steps = (e.duration - 0.5) / 0.1;
+      if (Math.abs(steps - Math.round(steps)) > 1e-9) {
+        throw new Error(`tackle duration must be on 0.1s grid: ${e.duration}`);
+      }
+    }
   }
 }
 

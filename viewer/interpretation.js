@@ -2,7 +2,7 @@
 // 原则：引擎给参数、画面给戏；人球解耦（带球=踢-追周期、传球=传跑配合、射门=门将先动）。
 // 本模块为纯函数（不碰 DOM/Canvas），便于单测（tasks 5.4/6.1）。
 
-import { config } from './config.js?v=20261029-1';
+import { config } from './config.js?v=20261211-1';
 
 // 动画锚点：一个可渲染的关键帧（球员位置/球位置随时间变化）
 // { t, kind: 'player'|'ball'|'pitch', id?, x, y }
@@ -145,15 +145,38 @@ function interpretShot(e, out) {
   out.push({ t: t0 + flightDur, kind: 'player', id: keeperId, x: e.x2, y: keeperTargetY });
 }
 
+// C1a S5b.2：tackle 计划时长（秒）。
+// 优先事件 `duration`（新流必写，0.1s 网格 0.5–1.2），其次 `t_end − t`（兼容若未来
+// 改用绝对时刻的流），最后回退 `config.interpretation.tackleSeconds`（旧 fixture/合成流）。
+// 新流缺字段只在兼容路径出现；这里打一次 warning 便于发现真正的协议漂移。
+let warnedMissingTackleDuration = false;
+function tackleDuration(e) {
+  if (typeof e.duration === 'number' && Number.isFinite(e.duration)) {
+    return e.duration;
+  }
+  if (typeof e.t_end === 'number' && Number.isFinite(e.t_end)) {
+    return Math.max(0, e.t_end - e.t);
+  }
+  if (!warnedMissingTackleDuration) {
+    warnedMissingTackleDuration = true;
+    console.warn(
+      '[interpretation] tackle event missing duration/t_end; falling back to '
+      + `tackleSeconds=${config.interpretation.tackleSeconds}（仅旧 fixture/合成流兼容）`,
+    );
+  }
+  return config.interpretation.tackleSeconds;
+}
+
 // ---- 抢断/拦截：带球中被抢 → 逼近 → 碰撞捅开 → 弹开 + 捡球 ----
 // 被铲者从 carrier_from_x/y（引擎给带球起点）带球到接触点（x2/y2），防守者同时逼近；
 // 碰撞后球弹开（优先引擎 loose_x/y，缺失则自算垂线弹开点）；按 result 决定谁捡球。
 // result=success（或缺省）→ 防守者拿球；result=fail → 原持球人拿回。
 // dropCarryBeat（连续模式）：若被铲者上一事件刚带球到接触点，丢弃 carry-beat 起点（从接触点开始），
 // 避免连续播放里"重放刚播过的带球段"（design D4，grill Q6）。
-// v2（carrier 存在）：高亮时长固定一拍（引擎 t_end=t+TICK_SECONDS）；approach 压缩到拍内，
-//   球员终态 = 引擎结算终点 subject_end/carrier_end（tackle 后两球员空间分离，不再同落接触点），
-//   球终态 = loose（与下一 beat.ball 起点连续）；collect（捡球）不在此演绎——由后续 beat.ball + chase movers 表达。
+// v2（carrier 存在）：高亮时长 = 事件 `duration`（S5b.2；缺省回退 tackleSeconds）；
+//   approach 压缩到该时长内，球员终态 = 引擎结算终点 subject_end/carrier_end，
+//   球终态 = loose（与下一 beat.ball 起点连续）；collect（捡球）不在此演绎——由后续
+//   beat.ball + chase movers 表达。
 function interpretTackle(e, out, dropCarryBeat = false) {
   const t0 = e.t;
   const tackler = e.subject;
@@ -173,6 +196,8 @@ function interpretTackle(e, out, dropCarryBeat = false) {
   const vy = e.y2;
   const deflect = config.interpretation.tackle;
   const isV2 = e.carrier !== undefined;
+  // S5b.2：v2 高亮时长 = 事件 duration（新流 0.5–1.2s，缺省回退 tackleSeconds）。
+  const dur = tackleDuration(e);
   // 带球起点：引擎给 carrier_from 时被铲者从那里带球到接触点；缺失则原地持球（fallback）
   const hasCarrierFrom = Number.isFinite(e.carrier_from_x) && Number.isFinite(e.carrier_from_y);
   const cfx = dropCarryBeat ? vx : (hasCarrierFrom ? e.carrier_from_x : vx);
@@ -182,14 +207,14 @@ function interpretTackle(e, out, dropCarryBeat = false) {
   const carrierMoveDur = dropCarryBeat ? 0 : durationFromSpeed(distanceMeters(cfx, cfy, vx, vy), config.defaults.dribbleSpeed);
   let approachDur = durationFromSpeed(distanceMeters(sx, sy, vx, vy), config.defaults.runSpeed);
   if (isV2) {
-    // v2 高亮 = 一拍：逼近压缩到 0.6×tick（1 Hz 下仍是 0.6 s；2 Hz 下 0.3 s）。
-    approachDur = Math.min(approachDur, 0.6 * config.interpretation.tickSeconds);
+    // v2 高亮 = 事件时长 dur：逼近压缩到 0.6×dur（0.5s → 0.3s；1.2s → 0.72s）。
+    approachDur = Math.min(approachDur, 0.6 * dur);
   }
   // 带球段与逼近段同时发生，接触时刻取两者较长者（双方都在动）。
-  // v2 的高亮只到 t0+tick，接触点不得超过它（留 0.05 s 给捅开段）——否则会出现晚于高亮终点的锚点。
+  // v2 的高亮只到 t0+dur，接触点不得超过它（留 0.05 s 给捅开段）——否则会出现晚于高亮终点的锚点。
   const tContactRaw = t0 + Math.max(carrierMoveDur, approachDur);
   const tContact = isV2
-    ? Math.min(tContactRaw, t0 + config.interpretation.tickSeconds - 0.05)
+    ? Math.min(tContactRaw, t0 + dur - 0.05)
     : tContactRaw;
   out.push({ t: t0, kind: 'player', id: victim, x: cfx, y: cfy });
   out.push({ t: tContact, kind: 'player', id: victim, x: vx, y: vy });
@@ -206,7 +231,7 @@ function interpretTackle(e, out, dropCarryBeat = false) {
   const deflectDur = durationFromSpeed(distanceMeters(vx, vy, loose.x, loose.y), deflect.deflectSpeed);
 
   if (isV2) {
-    // v2：高亮覆盖 [t0, t0 + tickSeconds]（与引擎 tackle 高亮的 t_end = t + TICK_SECONDS 同步）。球员终态 = 引擎结算终点（subject_end/carrier_end，tackle 后两球员空间分离，
+    // v2：高亮覆盖 [t0, t0 + dur]（dur = 事件 duration；引擎 `t_end = t + duration`）。球员终态 = 引擎结算终点（subject_end/carrier_end，tackle 后两球员空间分离，
     //   不再同落接触点重叠）；球终态按 result：
     //   success → 弹到 loose（进入松散球，与 beat.ball 起点连续）
     //   fail    → 停在接触点（被铲者保持，main 从接触点恢复，无松散球）
@@ -216,7 +241,7 @@ function interpretTackle(e, out, dropCarryBeat = false) {
     const tacklerEndY = (Number.isFinite(e.subject_end_y)) ? e.subject_end_y : vy;
     const victimEndX = (Number.isFinite(e.carrier_end_x)) ? e.carrier_end_x : vx;
     const victimEndY = (Number.isFinite(e.carrier_end_y)) ? e.carrier_end_y : vy;
-    const end = t0 + config.interpretation.tickSeconds;
+    const end = t0 + dur;
     if (e.result === 'fail') {
       out.push({ t: end, kind: 'ball', x: vx, y: vy });
       out.push({ t: end, kind: 'player', id: victim, x: victimEndX, y: victimEndY });
@@ -345,9 +370,9 @@ function highlightParticipants(e) {
   return new Set();
 }
 
-// 高亮事件的自然飞行终点（pass/shot 按距离÷球速；tackle 固定一拍 = tickSeconds）
+// 高亮事件的自然飞行终点（pass/shot 按距离÷球速；tackle 用事件 duration，缺省回退）
 function highlightEndTime(e) {
-  if (e.type === 'tackle') return e.t + config.interpretation.tickSeconds;
+  if (e.type === 'tackle') return e.t + tackleDuration(e);
   const meters = distanceMeters(e.x, e.y, e.x2, e.y2);
   const speed = e.speed ?? (e.type === 'pass' ? config.defaults.passSpeed : config.defaults.shotSpeed);
   return e.t + durationFromSpeed(meters, speed);

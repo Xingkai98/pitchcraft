@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, buildGameIndex, PLAYER_TEXTURE } from './game.js';
-import { config } from './config.js?v=20261029-1';
+import { config } from './config.js?v=20261211-1';
 import { interpretEvent } from './interpretation.js';
 
 // clip 模式测试：每个事件独立片段，默认不播放，点播才播
@@ -201,6 +201,36 @@ test('step: tackle fail——原持球人拿回球，防守者停在接触点', 
   // 防守者(11)停在接触点，没拿到球
   const tackler = g.players.find((p) => p.id === 11);
   assert.ok(Math.abs(tackler.x - g.ball.x) > 0.01 || Math.abs(tackler.y - g.ball.y) > 0.01, '失败时防守者不应拿到球');
+});
+
+// ---- C1a S5b.2：tackle 事件 duration 驱动事件窗口 ----
+test('game: tackle duration=1.1 的事件窗口覆盖到 t+1.1', () => {
+  const evt = {
+    t: 5, type: 'tackle', subject: 10, carrier: 16, x: 0.55, y: 0.5,
+    x2: 0.45, y2: 0.55, result: 'success', duration: 1.1,
+    carrier_from_x: 0.55, carrier_from_y: 0.5, loose_x: 0.43, loose_y: 0.51,
+    subject_end_x: 0.45, subject_end_y: 0.55, carrier_end_x: 0.45, carrier_end_y: 0.58,
+  };
+  const lineup = [
+    { id: 10, team: 'home', x: 0.55, y: 0.5 },
+    { id: 16, team: 'away', x: 0.45, y: 0.55 },
+  ];
+  const g = new Game([evt], lineup, 'clip', { baseSpeed: 1 });
+  assert.ok(
+    Math.abs(g._eventEnds[0] - (evt.t + 1.1)) < 1e-9,
+    `_eventEnds 应到 t+1.1（实得 ${g._eventEnds[0]}）`,
+  );
+  assert.ok(
+    Math.abs(g._highlightEnd(0) - (evt.t + 1.1)) < 1e-9,
+    '_highlightEnd 应沿事件 duration',
+  );
+  g.jumpToEvent(0);
+  g.playing = true;
+  while (g.playTime < evt.t + 0.6 && g.playing) g.step(1 / 60);
+  assert.equal(g.playing, true, 't+0.6 仍应在 duration=1.1 的高亮窗口内');
+  while (g.playing && g.playTime < evt.t + 1.2) g.step(1 / 60);
+  assert.equal(g.playing, false, 't+1.1 后片段应播完');
+  assert.ok(g.playTime >= evt.t + 1.1 - 1e-9, `播完时刻应 ≥ t+1.1（实得 ${g.playTime}）`);
 });
 
 // ---- 连续模式（continuous）：整场推进、跨事件、off_ball_run 填满 ----

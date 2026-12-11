@@ -275,15 +275,25 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
   原速度带/事件流发射。该 waiver 由 design §D9.1 明文豁免；重开专属修复的重新引入须由
   后续预注册切片决定。
 
-#### Scenario: 抢断接触点（S5b.2 计划，本切片未实现）
+#### Scenario: 抢断计划时长 / 接触交点 / 端点方案（S5b.2 已实现）
 
-- **GIVEN** 一条 tackle 事件，双方在 `[T, T+DECISION_DT]` 内无法到达原接触点
-- **WHEN** **S5b.2** 的可达性/修复机制实现后（本切片不实现）
-- **THEN** **计划**：接触点改为双方可达集的确定性交点，并把改后的 `x2/y2` /
-  `subject_end` / `carrier_end` 写入事件；无交点则置 `highlight_infeasible`。
-  **S5b-a/HEAD 当前行为**：`x2/y2` = `victim_pos`，`subject_end/carrier_end` = 前视
-  锚点，**不**移动接触点/端点、**不**拒绝发射；`tackle_stream_participants_not_overlapping`
-  保持 `#[ignore]`，**0.027m 判据不动**，待 S5b.2 恢复。不得把本 scenario 写成已完成。
+- **GIVEN** 一条 tackle 入口，success roll 已确定；入口状态为零速 + `SIM_DT` 入场分离后、
+  保留 actual heading
+- **WHEN** 规划高亮
+- **THEN** 主计划 SHALL 在 `T' ∈ {0.5,0.6,…,1.2}s`（0.1s 网格）与
+  scheme `0R,0,1,2,3` × 固定 `d ∈ {1.2,1.6,2.0,2.4,2.8,3.2,3.4,4.0,4.4,4.8}m`
+  之间按 `T'` 升序 → scheme 序 → `d` 升序选择**首个全部通过**的组合（时长选择与端点
+  外移是合法主计划，**不是** repair）；接触点 SHALL 是双方 actual-heading 可达集在
+  起点连线 `q(u)=p_s+u·(p_c−p_s), u∈[0,1]` 上的确定性交点（禁外推；取离原
+  `victim_pos` 最近，平局较大 `u`），事件 `x2/y2` 与 `outcome.contact` SHALL 写该交点；
+  `subject_end/carrier_end` SHALL 写 `live_lookahead`（含分离）到 `t+T'` 的锚点；
+  事件 SHALL 写 `duration = T' = t_end − t`。准入 SHALL 含双方 actual-heading 目标
+  可达、`written_endpoints_ok`、`tackle_anchor_gap ≥ 0.029`、`v_end ≤ mode_cap+1e-9`；
+  规划零 RNG。主计划失败后 SHALL 走 MoveEnd（改交点/端点，`T'` 可重选）→ Infeasible；
+  Infeasible SHALL 不发射事件/高亮/movers，并回滚 possession/transition/cooldown/
+  last_contact_pair/contact_age_ticks（入口 success roll 已消费，不回滚）。
+  `tackle_stream_participants_not_overlapping` SHALL 去掉 `#[ignore]`，判据仍为
+  `d ≥ 0.9 × TACKLE_SETTLE_GAP_NORM`（0.027m，不得放宽）。
 
 #### Scenario: 重开走位
 

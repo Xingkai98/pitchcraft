@@ -166,11 +166,11 @@ Rust 引擎 SHALL 是纯逻辑库，不假设有文件系统/命令行——数�
 
 ### Requirement: 抢断事件携带完整坐标语义
 
-tackle 事件 SHALL 携带：防守者起点 `x/y`、被铲者带球起点 `carrier_from_x/carrier_from_y`、接触点 `x2/y2`、弹开点 `loose_x/loose_y`、抢断结算终点 `subject_end_x/subject_end_y` 与 `carrier_end_x/carrier_end_y`。
+tackle 事件 SHALL 携带：防守者起点 `x/y`、被铲者带球起点 `carrier_from_x/carrier_from_y`、接触点 `x2/y2`、计划时长 `duration`（秒，`0.5–1.2`，0.1s 网格）、弹开点 `loose_x/loose_y`、抢断结算终点 `subject_end_x/subject_end_y` 与 `carrier_end_x/carrier_end_y`。接触点 `x2/y2` SHALL 是双方 actual-heading 可达集在起点连线上的确定性交点（`u∈[0,1]`，禁外推），不是无条件等于 `victim_pos`；`subject_end/carrier_end` SHALL 是 `t+duration` 的 `live_lookahead`（含分离）结果。
 
-#### Scenario: 带球起点
+#### Scenario: 带球起点与计划接触点
 - **WHEN** 引擎产出一条 tackle 事件
-- **THEN** `carrier_from_x/carrier_from_y` 等于被铲者（持球者）上一位置，`x2/y2` 等于被铲者当前位置（接触点）
+- **THEN** `carrier_from_x/carrier_from_y` 等于被铲者（持球者）实际起点；`x2/y2` 等于计划接触交点；`duration = t_end − t` 为 `{0.5,0.6,…,1.2}` 之一；`subject_end/carrier_end` 是 `t+duration` 的连续积分（含分离）位置
 
 #### Scenario: 弹开点（success/fail 都发）
 - **WHEN** 引擎产出一条 tackle 事件

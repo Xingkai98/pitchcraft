@@ -143,13 +143,40 @@
 - [ ] 6.22 **p16 门球放大器占比 S8b 重标**（C1a S3c Stage-2 发现，2026-12-08/09）：全状态 10 Hz + D2.2 计数边界 + W=0.85 后，`goal_kick_amplifier_matches_the_pinned_share` 实测门球占重开比例 **0.268**，偏离记录带 `0.352±0.05`。该测试已 `#[ignore]`（“S3c 行为窗口，S8b 重标”，门/带不改；注释见 `engine/tests/p16_spatial_features.rs`）。S8b 用 C1a 最终流重算 100-seed 分布，复核 design §2.2 的放大器结论后更新常量/文档并恢复默认门；**不得**只放宽 ±0.05。
 - [ ] 6.23 **W=0.85 waiver 与新独立窗确认（owner 批准；不改预注册）**：预注册网格 `{0.60,0.75}`；Stage-2 D2.2 计数边界改流后 601–800 因 seed670（墙钉住，缺口 0.0095m）红，**owner 见 seed670 后批准 W=0.85 waiver（超出网格）**。正式门 = **0/200 + 子步 min margin>0**；≤5cm 为**未签收软目标**，W 未降低该场次（601–800 1→2/200，含非 wall seed792；如实披露）。冻结后的新窗 **1001–1200 = 0/200，min 0.0380m**（该窗在 V5 出现 accepted=1 后按 post-hoc cap 0→1 记录、**不再计作独立确认窗**；a2 accepted=0、cap 回 0，但仍按**已用窗**记录，**不得用于调参**；若红须停，不再升 W）。完整时间线/读数见 `notes/s3c-stage2-recalibration.md` §1.3 与 `notes/c1a-slice-streams.json` 的 `s3c.guards.projection_gate`。测试：`s3b_actual_10hz_projection_zero_over_official_1001_1200`。
 - [ ] 6.24 **p31 上限门测量窗口（单独 owner 确认，不与 6.23 打包）**：`p31_meaningful_action_resets_counter` 的上限断言由**全局墙钟 max_seen** 收窄为**护栏有作用对象的 carrier 窗口 max_open**；门值（38 = 三档 14 + 12s）与三档值不变，全局 max_seen 仅报告。理由：S3c 连续追逐 + 硬 2.2m 分离使无持球段可远超 12s，护栏在这些段无持球者可施压。读数：全局 max_seen 65（Stage-1 旧计数）/50（Stage-2a）/253（最终流）→ 旧判据必红；max_open 25/24 → 新判据绿；p31 21/21。owner 确认（经 coordinator 转达，2026-12-09）。详见 `notes/s3c-stage2-recalibration.md` §1.4。
-- [ ] 6.25 **tackle 事件端点间距门移交 S5b.2（不得静默删）**：`engine/src/lib.rs` 的 `tackle_stream_participants_not_overlapping` 在 S4 最终流上红（seed1 subject/carrier 端点间距 **0.0194m < 0.027m**）；独立构建的 base S4 同样红 ⇒ 属 S4 事件端点几何（tackle 0.5s 直接位移回放），不是 S4.1 引入。S5b-a 收窄后 tackle repair 回退 HEAD，该测试恢复 `#[ignore = "S4 事件端点间距；S5b.2 可达性/修复迁移（不得静默删）"]`；**0.027m 判据与测试本体不得删除/放宽**。S5b.2 必须按可达性/修复机制恢复该门并去掉 ignore。证据与读数见 `notes/s4.1-predictive-separation-prereg.md` §7.9/§7.10。
+- [x] 6.25 **tackle 事件端点间距门移交 S5b.2（不得静默删）**：`engine/src/lib.rs` 的 `tackle_stream_participants_not_overlapping` 在 S4 最终流上红（seed1 subject/carrier 端点间距 **0.0194m < 0.027m**）；独立构建的 base S4 同样红 ⇒ 属 S4 事件端点几何（tackle 0.5s 直接位移回放），不是 S4.1 引入。S5b-a 收窄后 tackle repair 回退 HEAD，该测试恢复 `#[ignore = ...]`；**0.027m 判据与测试本体不得删除/放宽**。**S5b.2 已按可达性/修复机制恢复该门并去掉 ignore（测试本体/判据不变，种子 1–29；实现树 release 绿）。** 证据与读数见 `notes/s4.1-predictive-separation-prereg.md` §7.9/§7.10 与 `notes/s5b2-verification.md`。
 - [ ] 6.26 **S5b-a2 行为切片（2026-12-11）**：范围 = **lookahead 与 S4.1G 对齐（B1 决策门）+ pass 可达性修复/拒绝 + restart 回退 HEAD + shot check-only（B5）+ 出界 pass check 前移（B6）**；tackle repair/0.027/接触点交点移交 S5b.2（不实现、不宣称）。验收：A 五窗 0/200 + 子步 min > -1e-9（物理门 d ≥ 2.2m；digest/seed/accepted 见 `notes/s5b-a-stream-digests.md` §1）、**pass-only** rate 门（分母=pass；逐 seed；shot/restart report-only；tackle 0）、p53、端点门（0.027 仍 ignore）、p31/l2、S3C 8/8。**601 cap 0→2** 为 **post-hoc 重登记**（a2 改流后出现两个真实前置调整；同 note §1，不得静默升）；**1001–1200 a2 accepted=0 ⇒ cap=0**（V5 的 0→1 被取代，不是升高；accepted>0 会红并须重新预注册）。**shot repair 延至 S6**（S6 brief §6.13）。
-- [ ] 6.27 **S5b.2 预注册（tackle 可达性/修复/端点间距；S5b-a2 之后单开）**：
-  - **范围**：tackle 计划期 `t_end` 与写出端点（contact/端点）确定性顺序（延长 → 延长后移动 → `Infeasible`），恢复 `tackle_stream_participants_not_overlapping`（去掉 ignore，**0.027m 判据不动**），并恢复该事件 `x2/y2` / `subject_end` / `carrier_end` 的交点/修复语义。
-  - **预注册判据**：① 修复后端点间距 **≥0.029**（给 0.027 硬门留 JSON round3 余量）；② **主计划可行 ≥95%**（不靠延长/移点即可发射）；③ fallback（初版失败后走延长/移点者）repair/reject **≤5% / 类型 / seed**，分母 = 该类型**全部候选**，逐 seed 报告；④ 恢复 0.027 门 + A 五窗 digest/accepted 重锚（post-hoc 变更须单列）。
-  - **必须披露（不得隐去）**：V5 实验候选的 tackle settle 修复覆盖 **99.8%**（tackle settle repair / tackle 候选，V5 口径）与 tackle-inclusive 总修复率 **5.55%** 的发现；二者**本仓内不可自证**（V5 审阅记录/会话读数，未落盘）。S5b.2 预注册必须重新定义分子/分母并如实报告，不得用 99.8% 掩盖 fallback 分布或直接外推。
-  - 证据/读数入口：`notes/s5b-a-stream-digests.md`、`notes/s5b-a-probe.md` §3（S5b.2 计划/待验证条目）。
+- [x] 6.27 **S5b.2 预注册（tackle 计划时长/接触交点/端点间距；v3 冻结 2026-12-11）**：
+  - **预注册文件（冻结）**：`notes/s5b2-tackle-prereg.md`（v3，0 待裁决；外部探针日志
+    `/tmp/s5b2_probe_ext_*.log` 本仓内不可自证，最终以实现树重测为准）。
+  - **范围（已实现）**：主计划在 `T' ∈ {0.5,…,1.2}s`（0.1 网格）与 scheme
+    `0R/0/1/2/3` × 固定 `d=[1.2,1.6,2.0,2.4,2.8,3.2,3.4,4.0,4.4,4.8]m` 间按
+    `T'` 升序 → scheme 序 → `d` 升序选首个全通过；接触点 = 双方 actual-heading
+    可达集交点（`u∈[0,1]`，禁外推），写事件 `x2/y2`/`outcome.contact`；
+    `subject_end/carrier_end` = `live_lookahead` 端点；事件 `duration = T'`。
+    准入 = actual-heading 目标可达 + `written_endpoints_ok` + `tackle_anchor_gap ≥0.029`
+    + `v_end ≤ mode_cap+1e-9`；主计划失败 → MoveEnd → Infeasible（回滚入口快照、
+    不发射）；规划零 RNG。恢复 0.027 门（去 ignore，**判据不动**）。
+  - **预注册判据**：P1 主计划可行率 `P/C ≥95%`（success/fail 逐类型 200-seed 合计）；
+    P2 `F/C ≤5%`（`F=attempts` 含 Infeasible，`F=M+R`，`E=0`）；覆盖
+    `C_success,C_fail ≥200`、`C_fail>0` 的 seed ≥100；端点间距 ≥0.029（JSON 4 位后
+    ≥0.027）；A 五窗/S3C digest 重锚（post-hoc 单列）。
+  - **必须披露（不得隐去）**：V5 实验候选的 tackle settle 修复覆盖 **99.8%** 与
+    tackle-inclusive 总修复率 **5.55%** 的发现；二者**本仓内不可自证**（V5 审阅记录/
+    会话读数，未落盘）。S5b.2 用 `X/P`（主计划 `T'>0.5`）与 `Y/P`（主计划端点外移）
+    report-only 重新披露，不把它们塞回 fallback 分母。
+  - **实现/读数（2026-12-11，实现树重测）**：success `C=4411 P=4364 F=47
+    P1=0.9893 P2=0.0107`；fail `C=3768 P=3716 F=52 P1=0.9862 P2=0.0138`；
+    all `C=8179 P=8080 F=99 P1=0.9879 P2=0.0121`；`M=0 R=F E=0`；已发射 8080 条
+    tackle 最小 `tackle_anchor_gap=0.029000`；0.027 门去 ignore 后绿。逐 seed 停查仅
+    seed 531 触发（边线贴死几何长尾；定位见 note §3.1）。探针参考
+    `/root/code/pitchcraft-s5b2-probe/engine/src/tackle_probe.rs`（test-only）。
+  - **A/S3C/stage2（2026-12-11）**：A 五窗 record+confirm 均绿（401 accepted=3，
+    **post-hoc cap 2→3**；601/801 accepted=0 ⇒ cap 收紧 2→0、1→0；1001/1601
+    accepted=0、cap=0；1001/1601 的负 margin 均在 `-1e-9` 内，物理门 d≥2.2m 未动）；
+    S3C 8-seed sha256/counts 已重 pin 且 guard 绿；stage2 2001–2600 绿
+    （accepted=1 seed2463 预测风险，base-red 2047/2236 转绿，min +4.441e-16）。
+    L1 F2 33.16/场（report-only，仍 ∉[16,30]，不 waiver）。详见
+    `notes/s5b2-verification.md`。
 - [ ] 6.28 **L1 F2 预注册标定切片（S5b.2 之后单开）**：口径 401–600（200 seed，`cargo test --release --test realism -- --ignored l1_fouls_and_cards --nocapture --test-threads=1`）；门 **[16,30] 不 waiver**；当前读数 S3b 23.81（`notes/s3b-contact-calibration.md` §7.1）→ S3c 40.45（`/tmp/s3c_l1_fouls_7c452ab.log`，本仓内不可自证）→ S4 33.67（`/tmp/s5b_head_l1f2.log`，本仓内不可自证）→ V5 31.45（`/tmp/s5b_v5_l1f2.log`，本仓内不可自证）→ **S5b-a2 34.13**（`/tmp/s5b_a2_l1f2.log`，本仓内不可自证；比 S4 高 +0.46/场，不得宣称非恶化）。草案 `FOUL_PRESS_DIST_M` 预注册文件 `/tmp/s3c-foul-recalibration-prereg.md`，落盘后再引用；本切片不预设/不宣称未来标定目标。**标定时机（协调者决定）**：“按用户 2026-12-10 `/goal` 授权（后续选项由协调者按推荐决定），协调者决定：F2 标定在 S5b.2 之后执行；a2 仅本地 checkpoint commit（不 push、不作为最终验收）；最终 C1a 验收前官方 401–600 F2 必须回到 [16,30]，不得 waiver。”
 
 ## 7. 收尾

@@ -7,13 +7,13 @@
 // 的 import specifier 全部带 `?v=`：裸路径与带查询串在浏览器/Node 里是**两个模块实例**
 // （e2e 曾因此在错误的 config 实例上改设置——审阅 P2-1）。未改动的 geometry/micro-motion/
 // protocol 等仍是裸路径。改任何子模块 → 把它每一处 import specifier 的版本号一起改。
-import { config } from './config.js?v=20261029-1';
-import { createRenderer, drawPitch, renderFrame } from './renderer.js?v=20261029-1';
-import { createGame } from './game.js?v=20261029-1';
+import { config } from './config.js?v=20261211-1';
+import { createRenderer, drawPitch, renderFrame } from './renderer.js?v=20261211-1';
+import { createGame } from './game.js?v=20261211-1';
 import { createTrackingPlayer } from './tracking-player.js?v=20260918-3';
 import { mockEventStream } from './mock-event-stream.js?v=20260913-1';
 import { resetMicroMotion } from './micro-motion.js?v=20260913-1';
-import { captureObservation, buildCliCommandTemplate, resolveObservationSelection, redactBundleForExport, resolveSubmitStatement, deriveDiagnosisEndpoint } from './observation.js?v=20261029-1';
+import { captureObservation, buildCliCommandTemplate, resolveObservationSelection, redactBundleForExport, resolveSubmitStatement, deriveDiagnosisEndpoint } from './observation.js?v=20261211-1';
 import {
   parseAuditImport,
   formatFinding,

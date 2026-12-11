@@ -111,6 +111,24 @@ beat SHALL 描述一个**段**（segment），不是固定 1s 的 tick。段边�
 - **WHEN** 引擎产出 1.0–1.5 的 beat
 - **THEN** 这些 beat SHALL NOT 携带 `main`/`ball`；1.0 的事件本身是首锚点；1.5 后的首个 controlled/loose 段 SHALL 携带 `main`/`ball`（即使零位移）
 
+### Requirement: tackle 计划时长字段（duration）
+
+`tackle` 事件 SHALL 携带 `duration`（秒；有限数，`0.5 ≤ duration ≤ 1.2`，0.1s 网格，
+容差 `1e-9`），语义为**计划时长** `T' = t_end − t`。`subject_end/carrier_end` SHALL 是
+`t + duration` 时刻的连续积分（含分离）位置；finalize 网格 SHALL 为
+`ceil((t + duration)/SIM_DT)·SIM_DT`。其他事件类型 SHALL NOT 写该字段（缺省不序列化）。
+旧 fixture/合成流可缺失；viewer SHALL 回退 `config.interpretation.tackleSeconds=0.5`
+并给 warning；新流 SHALL NOT 静默用固定 0.5 代替事件值。字段名固定为 `duration`
+（若未来改用 `t_end`，必须单开协议变更并校验 `t_end = t + duration`）。
+
+#### Scenario: duration=1.1 高亮跨段
+
+- **GIVEN** 一条 tackle 事件 `t=10.0, duration=1.1`（`subject_end/carrier_end` 在 11.1）
+- **WHEN** 消费方播放 `[10.0,11.1)`
+- **THEN** 高亮 SHALL 覆盖到 11.1；期间 beat SHALL NOT 携带 `main`/`ball`；11.1 后
+  首个 controlled/loose 段 SHALL 携带 `main`/`ball`（即使零位移）；viewer
+  `highlightEndTime` SHALL 返回 `t + duration`，不得固定 0.5s。
+
 ### Requirement: 新状态首段与状态失效
 
 **非高亮状态转移**的新状态键（任一变化即触发首段）SHALL 包含：球权变化、carrier id 变化、球 `controlled ↔ loose`、carrier mode 变化（`dribble ↔ hold`）、重开、`save-caught`（`shot result=saved` 的内部 outcome）。`pass` / `shot` / `tackle` / `out` / `whistle` / `foul` 事件 SHALL 在其 `t` 时刻使其前的 `main` 记忆失效；只带 `movers` 的 beat SHALL NOT 使状态失效。失效后若进入 `highlight`，**事件本身是首锚点**（禁 `main`/`ball`）；若进入 `restart` / `controlled` / `loose`，第一段 SHALL 按状态首段规则发 `main` 或 `ball`。随机 seek SHALL 能回扫到该状态的首锚点。

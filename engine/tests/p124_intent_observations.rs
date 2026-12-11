@@ -388,13 +388,19 @@ fn purification_records_the_v4_verdict_pending_review() {
     // build_up/progression 变得可分」的推翻结论与方向不变，仍按「裁决待定」记录 +
     // 钉值，不自行改判。±0.03 判据未放宽。读数出处：本测试实跑；
     // 日志 `/tmp/s41_full_release4.log`（本仓内不可自证）。
-    const S3C_RECORDED_ARM_AUCS: [f64; 4] = [0.311, 0.436, 0.392, 0.500];
+    // **S5b.2（2026-12-11，tackle duration/plan-time endpoints）重钉**：
+    // `[0.324, 0.435, 0.423, 0.500]`（current / drop_restart / drop_passcount /
+    // empty_control）。`drop_passcount` 由 S4 的 0.392 移到 **0.423**（|Δ|=0.031），
+    // 按既有 owner 规则更新钉值；±0.03 判据**未放宽**。「净化下 build_up/progression
+    // 变得可分」的推翻结论与方向不变 —— **P16 裁决仍待用户拍板**，本切片不自行改判。
+    // 读数出处：本测试实跑；`/tmp/s5b2_p124_confirm.log`（本仓内不可自证）。
+    const S3C_RECORDED_ARM_AUCS: [f64; 4] = [0.324, 0.435, 0.423, 0.500];
     for (i, row) in rows.iter().enumerate() {
         let a = row.auc.unwrap();
         let want = S3C_RECORDED_ARM_AUCS[i];
         assert!(
             (a - want).abs() <= 0.03,
-            "臂 `{}` 的 AUC = {a:.3} 偏离 S4 记录值 {want:.3}——「裁决待定」期间该读数被钉住\
+            "臂 `{}` 的 AUC = {a:.3} 偏离记录值 {want:.3}——「裁决待定」期间该读数被钉住\
              （P16 裁决已被 v4 移动层推翻，待用户拍板；改动即须人工复核）",
             row.name
         );

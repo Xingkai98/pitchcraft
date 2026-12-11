@@ -899,12 +899,18 @@ viewer 用 `movers` 端点渲染参与者，**不再合成起终点直线**。
   shot 的修复/拒绝（延长/移点、保存点几何）与「门将计划目标 = 球路径时间可达交点」
   均在 **S6** 的 `save_t/P_end` + 几何否决中落地（S6 brief 见
   `notes/c1a-implementation-plan.md` §6.13）；`shot_keeper_reachable_point` 仅作 S6 预埋。
-- **tackle**：V5 的 repair 接线**整体回退 HEAD**（事件 `x2/y2` = `victim_pos`；不移动
-  接触点/端点、不拒绝、无 `highlight_settle_repairs` 计数）。`tackle_stream_participants_not_overlapping`
-  恢复 `#[ignore = "S4 事件端点间距；S5b.2 可达性/修复迁移（不得静默删）"]`，**0.027m
-  判据不动**；「抢断接触点 = 双方可达集交点」是 **S5b.2 计划、本切片未实现**。
-  B scaffold 的只读 helper（`tackle_scheme_targets` / `tackle_repair_targets` /
-  `tackle_anchor_gap` / `predict_participant_end`）保留作 S5b.2 预埋（dead_code 注记）。
+- **tackle（S5b.2 已实现，2026-12-11）**：主计划在 `T' ∈ {0.5,…,1.2}s`（0.1 网格）与
+  scheme `0R/0/1/2/3` × 固定 `d` 阶梯之间按 `T'` 升序 → scheme 序 → `d` 升序选择首个
+  全通过组合；接触点 = 双方 actual-heading 可达集在起点连线上的确定性交点（`u∈[0,1]`，
+  禁外推），事件 `x2/y2` 与 `outcome.contact` 写交点，`subject_end/carrier_end` 写
+  `live_lookahead` 到 `t+T'` 的锚点，事件 `duration = T'`。准入 = actual-heading 目标
+  可达 + `written_endpoints_ok` + `tackle_anchor_gap ≥ 0.029` + `v_end ≤ mode_cap+1e-9`；
+  主计划失败 → MoveEnd → Infeasible（不发射并回滚入口快照）；规划零 RNG。`T'>0.5`
+  与端点外移都是合法主计划（report-only `X/Y`），**不计 repair**。
+  `tackle_stream_participants_not_overlapping` 已去掉 `#[ignore]`，判据仍为
+  `0.9 × TACKLE_SETTLE_GAP_NORM`（0.027m，不放宽）。预注册与读数见
+  `notes/s5b2-tackle-prereg.md` / `notes/s5b2-verification.md`。
+  S5b-a 阶段回退 HEAD 的旧行为（`x2/y2 = victim_pos`、端点不移动、拒绝发射）不再适用。
 
 理由：S5b-a 实现中 shot repair 与 S4.1G 预测调整的交互使 A 三窗（409/1162/1650）红；
 V5 重选（shot check-only）后 A 五窗 0/200 + 子步 min>0（读数与 digest 见
@@ -947,7 +953,8 @@ S5b.2 之后执行；a2 仅本地 checkpoint commit（不 push、不作为最终
 | 键 | 值 | 用途 |
 |---|---:|---|
 | `beatSeconds` | **0.2** | 名义 beat 段长（有 `beat.dt` 时以 `dt` 为准） |
-| `tackleSeconds` | **0.5** | tackle 高亮时长（= `DECISION_DT`），**不跟 beat** |
+| `tackleSeconds` | **0.5** | tackle 高亮的**默认/回退时长**（= `DECISION_DT`），**不跟 beat**；新流以事件 `duration` 为准 |
+| `tackleSecondsMax` | **1.2** | tackle `duration` 的协议/viewer 校验上限（= `HIGHLIGHT_T_MAX_S`），不得把短高亮拉长 |
 | `highlightSeconds` | **0.5** | 仅在 pass/shot 既无距离也无速度时的兜底；正常走事件时长 |
 
 **缺 `dt` 直接报错（G3-Q7）**：`buildTimeline` SHALL 要求每条 beat 都有 `dt`；缺失即
@@ -957,7 +964,10 @@ S5b.2 之后执行；a2 仅本地 checkpoint commit（不 push、不作为最终
 **显式关闭开关（G2-Q8）**：第一阶段 SHALL 显式设 `interpolation.smooth=false` 与
 `textureAmpM=0`（不是靠 0.5s 门槛碰巧关掉）；新流 SHALL 停止发「事件派生的球员锚点」，
 参与者只由 `movers` 驱动。同步测试 SHALL 改为 `beatSeconds ↔ BEAT_DT`、
-`tackleSeconds ↔ DECISION_DT`；`derive-audit-features` 改读 `beat.dt`，不再用 `tickSeconds`。
+`tackleSeconds ↔ DECISION_DT`（默认/回退）、`tackleSecondsMax ↔ HIGHLIGHT_T_MAX_S`；
+S5b.2 起 tackle 的实际时长以事件 `duration` 为准（0.5–1.2，0.1s 网格），只有旧
+fixture/合成流缺字段时才回退 `tackleSeconds`；`derive-audit-features` 改读 `beat.dt`，
+不再用 `tickSeconds`。
 
 **无旧流回退（G3-Q7）**：`buildTimeline` 要求每条 beat 都有 `dt`；缺失直接报错，
 不读「第一条 beat」做流级选择，也不保留 0.2/0.5 的兼容窗口。
@@ -966,17 +976,19 @@ S5b.2 之后执行；a2 仅本地 checkpoint commit（不 push、不作为最终
 
 | 行 | 现用途 | 新归属 |
 |---:|---|---|
-| 186 | `approachDur ≤ 0.6 × tickSeconds` | `0.6 × tackleSeconds`（= 0.3s） |
-| 192 | 接触点 `≤ t0 + tickSeconds − 0.05` | `t0 + tackleSeconds − 0.05` |
-| 219 | tackle 高亮终点 `t0 + tickSeconds` | `t0 + tackleSeconds` |
+| 186 | `approachDur ≤ 0.6 × tickSeconds` | `0.6 × dur`（`dur = e.duration`，缺省回退 `tackleSeconds`；0.5s → 0.3s） |
+| 192 | 接触点 `≤ t0 + tickSeconds − 0.05` | `t0 + dur − 0.05` |
+| 219 | tackle 高亮终点 `t0 + tickSeconds` | `t0 + dur` |
 | 304 | beat 铺满 `t0 + tickSeconds` | `t0 + e.dt`；缺 `dt` 直接报错（无 legacy 回退） |
-| 350 | `highlightEndTime(tackle) = e.t + tickSeconds` | `e.t + tackleSeconds` |
+| 350 | `highlightEndTime(tackle) = e.t + tickSeconds` | `e.t + dur`（`e.duration` 优先；缺失回退 `tackleSeconds`） |
 | 348–353 | pass/shot 终点 | 事件 `distance/speed`；缺失才用 `highlightSeconds` |
 
 `viewer/game.js` 的 `_highlightEnd` / `_activeHighlightIndex` 仍从事件锚点推导，不直接读
-`beatSeconds`；只需保证 `interpretTackle` 写出的锚点终点 = `t0+tackleSeconds`。
+`beatSeconds`；只需保证 `interpretTackle` 写出的锚点终点 = `t0+dur`（`dur` = 事件
+`duration`，缺失时回退 `tackleSeconds`）。
 
-**0.5s tackle 跨 3 个 beat 的时间线验证**（t=10.0，tackleSeconds=0.5）：
+**0.5s tackle 跨 3 个 beat 的时间线验证**（t=10.0，事件 `duration=0.5`；缺省回退
+`tackleSeconds=0.5`）：
 
 | t | 段 | 事件/状态 |
 |---:|---|---|

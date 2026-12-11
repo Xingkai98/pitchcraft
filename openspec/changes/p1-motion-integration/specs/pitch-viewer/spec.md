@@ -24,11 +24,20 @@
 - **WHEN** 画面层渲染球员轨迹
 - **THEN** `interpolation.smooth=false` 与 `textureAmpM=0` SHALL 显式生效；球员位置只由 mover / beat 锚点线性插值得到；新流 SHALL NOT 再有事件派生的球员锚点（视觉验收后再单独决定是否开启）
 
-#### Scenario: tackle 0.5s 跨 3 段
+#### Scenario: tackle 0.5s 跨 3 段（事件 duration 优先）
 
-- **GIVEN** 一条 tackle 在 `t=10.0` 触发，`tackleSeconds=0.5`，段边界为 10.0、10.1、10.3、10.5
+- **GIVEN** 一条 tackle 在 `t=10.0` 触发，事件 `duration=0.5`（缺省时回退 `tackleSeconds=0.5`），段边界为 10.0、10.1、10.3、10.5
 - **WHEN** 画面层播放 10.0–10.5
 - **THEN** 高亮 SHALL 覆盖 3 个段；双方参与者 SHALL 在这 3 段都出现在 `movers`（`action:"highlight"`），viewer SHALL NOT 把他们排除出合成；球由事件锚点驱动；松散球 SHALL 在 10.5 才出现，SHALL NOT 在 10.2 提前出现
+
+#### Scenario: tackle duration=1.1 跨段
+
+- **GIVEN** 一条 tackle 在 `t=10.0` 触发，事件 `duration=1.1`，`subject_end/carrier_end` 在 11.1
+- **WHEN** 画面层建时间线并播放 10.0–11.1
+- **THEN** `highlightEndTime(tackle)` SHALL 返回 `10.0 + 1.1`；`interpretTackle` 的
+  approach 上限（`0.6×duration`）、接触点上限（`t0+duration−0.05`）与球员/球终态
+  锚点 SHALL 用 1.1；`buildTimeline` SHALL 在 `t+duration` 才结束高亮窗口；
+  SHALL NOT 固定用 0.5s；`game.js` 从时间线锚点推导事件窗口，无需逻辑改动。
 
 ### Requirement: 扑救演绎
 
@@ -119,11 +128,11 @@
 
 ### Requirement: 演绎节奏配置化（S4 边界明确）
 
-演绎节奏参数（phase 时长、人球分离量、抢断弹开参数）SHALL 放在配置文件，便于调参。**参数分工**：per-event 速度/提前量/触球频率 SHALL 来自事件载荷（事件值优先）；config SHALL 只放动画时序（phase 时长、人球分离量、弹开距离/速度/捡球停顿），不覆盖事件的速度/提前量/触球频率。节奏配置 SHALL 至少包含：`interpretation.beatSeconds`（名义 beat 段长，0.2）、`interpretation.tackleSeconds`（tackle 高亮时长，0.5）、`interpretation.highlightSeconds`（pass/shot 无距离/速度时的兜底）；SHALL NOT 再用单个 `interpretation.tickSeconds` 同时承担 beat 段长与 tackle 高亮时长；**不保留 `legacyBeatSeconds`**（G3-Q7）。
+演绎节奏参数（phase 时长、人球分离量、抢断弹开参数）SHALL 放在配置文件，便于调参。**参数分工**：per-event 速度/提前量/触球频率 SHALL 来自事件载荷（事件值优先）；config SHALL 只放动画时序（phase 时长、人球分离量、弹开距离/速度/捡球停顿），不覆盖事件的速度/提前量/触球频率。节奏配置 SHALL 至少包含：`interpretation.beatSeconds`（名义 beat 段长，0.2）、`interpretation.tackleSeconds`（tackle 高亮**默认/回退时长**，0.5；新流以事件 `duration` 为准）、`interpretation.tackleSecondsMax`（`duration` 校验上限，1.2 = 引擎 `HIGHLIGHT_T_MAX_S`）、`interpretation.highlightSeconds`（pass/shot 无距离/速度时的兜底）；SHALL NOT 再用单个 `interpretation.tickSeconds` 同时承担 beat 段长与 tackle 高亮时长；**不保留 `legacyBeatSeconds`**（G3-Q7）。`highlightEndTime` / `interpretTackle` / `buildTimeline` SHALL 用事件 `duration`；仅缺失时回退 `tackleSeconds` 并 warning；协议 SHALL 校验 `duration ∈ [0.5,1.2]` 且 0.1s 网格（容差 1e-9）。
 
 #### Scenario: 调整演绎节奏
-- **WHEN** 开发者修改演绎节奏配置文件中**实际被读取**的参数（`dribble.separation`、`shot.keeperReactDelay`、`tackle.*`、`foul.cardShowDuration`、`beatSeconds`、`tackleSeconds`）
-- **THEN** 画面层的动作节奏随之变化，无需改代码。**注意**：`interpretation.pass.*` 与 `dribble` 的 `touchDuration/chaseDuration/windupDuration`、`shot.flightDuration`、`turnDuration` 当前**未被实现读取**（改之无效果）；`beatSeconds` 只影响名义段长，`tackleSeconds` 只影响 tackle 高亮与接触上限，二者不得互相覆盖
+- **WHEN** 开发者修改演绎节奏配置文件中**实际被读取**的参数（`dribble.separation`、`shot.keeperReactDelay`、`tackle.*`、`foul.cardShowDuration`、`beatSeconds`、`tackleSeconds`、`tackleSecondsMax`）
+- **THEN** 画面层的动作节奏随之变化，无需改代码。**注意**：`interpretation.pass.*` 与 `dribble` 的 `touchDuration/chaseDuration/windupDuration`、`shot.flightDuration`、`turnDuration` 当前**未被实现读取**（改之无效果）；`beatSeconds` 只影响名义段长；`tackleSeconds` 只作 tackle 事件缺 `duration` 时的回退，`tackleSecondsMax` 只作协议上限，二者不得互相覆盖或把短高亮拉长
 
 #### Scenario: 调整抢断演绎节奏
 - **WHEN** 开发者修改 `config.interpretation.tackle`（弹开距离/弹开球速/捡球停顿）

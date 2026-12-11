@@ -45,6 +45,13 @@ export const config = {
     // 引擎决策拍长（秒）：beat 演绎把它铺满本拍 `[t, t+tickSeconds]`。
     // 必须与引擎 `TICK_SECONDS` 同步（C1 shot-rate-anchor 第二步：2 Hz = 0.5）。
     tickSeconds: 0.5,
+    // C1a S5b.2：tackle 高亮的**默认/回退时长**（秒）。新流以事件 `duration`
+    // 为准（0.1s 网格，0.5–1.2）；只有旧 fixture/合成流缺 `duration` 时才用本值。
+    // 默认值 = 引擎 `DECISION_DT`（0.5）。
+    tackleSeconds: 0.5,
+    // C1a S5b.2：tackle 事件 `duration` 的校验上限（秒）= 引擎 `HIGHLIGHT_T_MAX_S`。
+    // 协议/viewer 不得接受超过该值的时长；也不得用它把短高亮拉长。
+    tackleSecondsMax: 1.2,
     // 带球：连续推进（人球解耦——球始终领先人 separation，非人球平移；不再拆"踢-追"周期）
     // 下方 touchDuration/chaseDuration/windupDuration 为旧踢-追参数，当前实现未读取（改之无效果）
     dribble: {

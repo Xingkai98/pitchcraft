@@ -1871,7 +1871,11 @@ fn l2_sent_off_kickoff_seeds() {
     // （`s3c_scan_sent_off_kickoff_seeds`，日志 `/tmp/s5b_a2_sentoff_scan.log`，
     // 本仓内不可自证），命中 **10（3128.50，无进球）/ 39（1176.50 < 3465.5）/
     // 54（178.00 < 1586.0）/ 70（362.50，无进球）**。**换样本，不换判据。**
-    for seed in [10u64, 39, 54, 70] {
+    // S5b.2（2026-12-11）再改流：seed10 在新流已无红牌。按**同一判据**重扫 release
+    // seed 1..=300（`s3c_scan_sent_off_kickoff_seeds`，日志 `/tmp/s5b2_sentoff_scan.log`，
+    // 本仓内不可自证），命中 **27（3030.50，无进球）/ 35（1004.50 < 3865.0）/
+    // 38（1775.00，无进球）/ 52（2329.00 < 3118.0）**。**换样本，不换判据。**
+    for seed in [27u64, 35, 38, 52] {
         let st = aggregate(seed);
         assert!(st.n_foul_red > 0, "seed {} 应含红牌（定向 seed 失效？）", seed);
         assert_eq!(

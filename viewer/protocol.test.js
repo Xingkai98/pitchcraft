@@ -64,6 +64,35 @@ test('tackle: 合法事件含可选字段透传', () => {
   assert.equal(e.subjectTeam, 'home');
 });
 
+// ---- C1a S5b.2：tackle 计划时长 duration（可选；新流 0.5–1.2、0.1s 网格）----
+
+const tackleEventWith = (extra) => ({
+  t: 27, type: 'tackle', subject: 10, carrier: 16, x: 0.55, y: 0.5,
+  x2: 0.45, y2: 0.55, result: 'success', ...extra,
+});
+
+test('tackle duration: 0.5/1.1/1.2 合法并透传', () => {
+  for (const duration of [0.5, 0.6, 1.0, 1.1, 1.2]) {
+    const e = parseEvent(tackleEventWith({ duration }));
+    assert.equal(e.duration, duration);
+  }
+});
+
+test('tackle duration: 缺省合法（旧 fixture/合成流兼容）', () => {
+  const e = parseEvent(tackleEventWith({}));
+  assert.equal(e.duration, undefined);
+});
+
+test('tackle duration: 非法值抛错', () => {
+  for (const duration of [NaN, Infinity, '0.5', 0.49, 1.21, 0.55, 0.65, -1]) {
+    assert.throws(
+      () => parseEvent(tackleEventWith({ duration })),
+      undefined,
+      `duration=${String(duration)} 应抛错`,
+    );
+  }
+});
+
 test('tackle: 缺 to 抛错（必填）', () => {
   assert.throws(() => parseEvent({ t: 27, type: 'tackle', subject: 10, x: 0.55, y: 0.5, x2: 0.45, y2: 0.55, result: 'success' }));
 });

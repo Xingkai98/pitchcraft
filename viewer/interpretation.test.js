@@ -14,6 +14,8 @@ const _configSpec = _interpSrc.match(/from '(\.\/config\.js[^']*)'/)?.[1];
 assert.ok(_configSpec, 'interpretation.js 顶层应 import ./config.js（带 ?v=）');
 const { config } = await import(_configSpec);
 const TICK = config.interpretation.tickSeconds;
+const TACKLE_DEFAULT = config.interpretation.tackleSeconds;
+const TACKLE_MAX = config.interpretation.tackleSecondsMax;
 
 test('pass: 生成球飞行 + 接球者跑位锚点', () => {
   const e = { t: 10, type: 'pass', from: 8, to: 9, x: 0.4, y: 0.5, x2: 0.6, y2: 0.4, speed: 12, lead: 0.3, result: 'success' };
@@ -134,39 +136,83 @@ test('tackle success: 持球→逼近→捅开→防守者拿球', () => {
   assert.ok(Math.abs(tacklerEnd.y - ballEnd.y) < 1e-6);
 });
 
-test('tackle 高亮终点 = t + tickSeconds（与引擎 t_end = t + DECISION_DT 同步）', () => {
-  // 引擎 `emit_tackle_highlight_impl` 的 t_end = t + DECISION_DT；viewer 不得写死 1 s。
-  // v2 事件（带 carrier）走 [t0, t0+tick] 分支；v1 旧格式仍用捡球演绎（不在当前事件流里）。
-  const e = { t: 27, type: 'tackle', subject: 10, x: 0.55, y: 0.5, carrier: 16, x2: 0.45, y2: 0.55,
-    result: 'success', carrier_from_x: 0.55, carrier_from_y: 0.5, loose_x: 0.43, loose_y: 0.51,
-    subject_end_x: 0.45, subject_end_y: 0.55, carrier_end_x: 0.45, carrier_end_y: 0.58 };
+const V2_TACKLE_BASE = {
+  t: 27, type: 'tackle', subject: 10, x: 0.55, y: 0.5, carrier: 16, x2: 0.45, y2: 0.55,
+  result: 'success', carrier_from_x: 0.55, carrier_from_y: 0.5, loose_x: 0.43, loose_y: 0.51,
+  subject_end_x: 0.45, subject_end_y: 0.55, carrier_end_x: 0.45, carrier_end_y: 0.58,
+};
+
+test('tackle 高亮终点 = t + 事件 duration', () => {
+  // S5b.2：引擎 `t_end = t + duration`（0.5–1.2s，0.1 网格）；viewer 不得写死拍长。
+  const e = { ...V2_TACKLE_BASE, duration: 0.9 };
   const anchors = interpretEvent(e);
-  const tEnd = e.t + TICK;
+  const tEnd = e.t + 0.9;
   const late = anchors.filter((a) => a.t > tEnd + 1e-9);
-  assert.equal(late.length, 0, `不应有锚点晚于 t+tick（TICK=${TICK}）：${JSON.stringify(late)}`);
+  assert.equal(late.length, 0, `不应有锚点晚于 t+duration（${tEnd}）：${JSON.stringify(late)}`);
   const players = anchors.filter((a) => a.kind === 'player' && a.id === e.subject);
-  assert.ok(players.some((a) => Math.abs(a.t - tEnd) < 1e-9), `防守者应在 t+tick 到位（TICK=${TICK}）`);
+  assert.ok(players.some((a) => Math.abs(a.t - tEnd) < 1e-9), '防守者应在 t+duration 到位');
 });
 
-test('buildTimeline: tackle 高亮在 t+tick 结束，下一拍参与者不被错误排除', () => {
-  // highlightEndTime 的 tackle 分支必须读 tickSeconds：旧 1 s 窗口会把 t+tick 的那一拍
-  // 参与者错误划入「飞行中高亮」并从 beat movers 排除（2 Hz 下每场 ~25 次抢断）。
+test('tackle duration=1.2：anchors 覆盖到 t+1.2（上限）', () => {
+  // 引擎最长 T'=HIGHLIGHT_T_MAX_S=1.2；viewer 必须按事件时长演绎，不得截断到 0.5。
+  const e = { ...V2_TACKLE_BASE, duration: 1.2 };
+  const anchors = interpretEvent(e);
+  const tEnd = e.t + 1.2;
+  assert.equal(
+    anchors.filter((a) => a.t > tEnd + 1e-9).length,
+    0,
+    '不应有锚点晚于 t+1.2',
+  );
+  const victimEnd = anchors
+    .filter((a) => a.kind === 'player' && a.id === e.carrier)
+    .sort((a, b) => b.t - a.t)[0];
+  assert.ok(Math.abs(victimEnd.t - tEnd) < 1e-9, `被抢者应在 t+1.2 到位（实得 ${victimEnd.t}）`);
+});
+
+test('tackle 缺失 duration 时回退 tackleSeconds（仅旧 fixture）', () => {
+  // 新流必写 duration；兼容路径（旧 fixture/合成流）回退 config.interpretation.tackleSeconds。
+  const e = { ...V2_TACKLE_BASE };
+  const anchors = interpretEvent(e);
+  const tEnd = e.t + TACKLE_DEFAULT;
+  const late = anchors.filter((a) => a.t > tEnd + 1e-9);
+  assert.equal(late.length, 0, `缺失 duration 应回退 ${TACKLE_DEFAULT}s`);
+  const players = anchors.filter((a) => a.kind === 'player' && a.id === e.subject);
+  assert.ok(players.some((a) => Math.abs(a.t - tEnd) < 1e-9), '防守者应在回退时长到位');
+});
+
+test('buildTimeline: tackle 在事件 duration 结束，下一拍参与者不被错误排除', () => {
+  // highlightEndTime 的 tackle 分支必须读事件 duration：固定 0.5 窗口会把 t+duration 的
+  // 那一拍参与者错误划入「飞行中高亮」并从 beat movers 排除（旧 1 s 窗口同样）。
   const events = [
-    { t: 30, type: 'tackle', subject: 10, carrier: 16, x: 0.55, y: 0.5, x2: 0.45, y2: 0.55, result: 'fail' },
-    { t: 30 + TICK, type: 'beat', movers: [{ id: 10, from_x: 0.45, from_y: 0.55, to_x: 0.46, to_y: 0.55, speed: 4, action: 'run' }] },
+    { t: 30, type: 'tackle', subject: 10, carrier: 16, x: 0.55, y: 0.5, x2: 0.45, y2: 0.55, result: 'fail', duration: 1.1 },
+    { t: 30.6, type: 'beat', movers: [{ id: 10, from_x: 0.45, from_y: 0.55, to_x: 0.46, to_y: 0.55, speed: 4, action: 'run' }] },
+    { t: 30 + 1.1, type: 'beat', movers: [{ id: 10, from_x: 0.46, from_y: 0.55, to_x: 0.47, to_y: 0.55, speed: 4, action: 'run' }] },
   ];
   const tl = buildTimeline(events, 'continuous');
-  const beatMovers = tl.filter((a) => a.evt === 1 && a.kind === 'player' && a.id === 10);
-  assert.ok(beatMovers.length > 0, `t+tick 的 beat 不应被 tackle 高亮排除（TICK=${TICK}）`);
+  const inside = tl.filter((a) => a.evt === 1 && a.kind === 'player' && a.id === 10);
+  assert.equal(inside.length, 0, '高亮窗口内（t+0.6）的 beat mover 应被排除');
+  const atEnd = tl.filter((a) => a.evt === 2 && a.kind === 'player' && a.id === 10);
+  assert.ok(atEnd.length > 0, 't+duration 那一拍不应被 tackle 高亮排除');
 });
 
-test('viewer tickSeconds 与引擎 DECISION_DT 同步（防手工漂移）', () => {
-  // 两处是手工同步（引擎常量 ↔ viewer config）；没有任何测试守的话，一边改错仍全绿。
-  // C1a S1 起常量唯一来源是 motion.rs（lib.rs 只 re-export）。
+test('viewer tickSeconds/tackleSeconds 与引擎 DECISION_DT/HIGHLIGHT_T_MAX_S 同步', () => {
+  // 手工同步（引擎常量 ↔ viewer config）；两边任一漂移都应红。
   const src = readFileSync(new URL('../engine/src/motion.rs', import.meta.url), 'utf8');
   const m = src.match(/pub const DECISION_DT: f64 = ([0-9.]+);/);
   assert.ok(m, 'engine/src/motion.rs 应声明 pub const DECISION_DT');
   assert.equal(Number(m[1]), TICK, `引擎 DECISION_DT=${m[1]} ≠ viewer config tickSeconds=${TICK}`);
+  assert.equal(
+    Number(m[1]),
+    TACKLE_DEFAULT,
+    `引擎 DECISION_DT=${m[1]} ≠ viewer tackleSeconds=${TACKLE_DEFAULT}`,
+  );
+  const mx = src.match(/pub const HIGHLIGHT_T_MAX_S: f64 = ([0-9.]+);/);
+  assert.ok(mx, 'engine/src/motion.rs 应声明 pub const HIGHLIGHT_T_MAX_S');
+  assert.equal(
+    Number(mx[1]),
+    TACKLE_MAX,
+    `引擎 HIGHLIGHT_T_MAX_S=${mx[1]} ≠ viewer tackleSecondsMax=${TACKLE_MAX}`,
+  );
 });
 
 test('tackle fail: 原持球人拿回球，防守者停在接触点', () => {

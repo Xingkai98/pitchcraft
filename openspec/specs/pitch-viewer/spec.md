@@ -58,11 +58,11 @@ TBD - created by archiving change p0-event-to-pitch. Update Purpose after archiv
 
 ### Requirement: 演绎节奏配置化（S4 边界明确）
 
-演绎节奏参数（phase 时长、人球分离量、抢断弹开参数）SHALL 放在配置文件，便于调参。**参数分工**：per-event 速度/提前量/触球频率 SHALL 来自事件载荷（事件值优先）；config SHALL 只放动画时序（phase 时长、人球分离量、弹开距离/速度/捡球停顿），不覆盖事件的速度/提前量/触球频率。
+演绎节奏参数（phase 时长、人球分离量、抢断弹开参数）SHALL 放在配置文件，便于调参。**参数分工**：per-event 速度/提前量/触球频率 SHALL 来自事件载荷（事件值优先）；config SHALL 只放动画时序（phase 时长、人球分离量、弹开距离/速度/捡球停顿），不覆盖事件的速度/提前量/触球频率。tackle 的高亮时长以事件 `duration` 为准；`interpretation.tackleSeconds=0.5` 是缺失时的默认/回退，`interpretation.tackleSecondsMax=1.2` 是协议/viewer 的校验上限（= `HIGHLIGHT_T_MAX_S`）；`highlightEndTime`/`interpretTackle`/`buildTimeline` SHALL 用事件时长，不得固定 0.5s。
 
 #### Scenario: 调整演绎节奏
-- **WHEN** 开发者修改演绎节奏配置文件中**实际被读取**的参数（`dribble.separation`、`shot.keeperReactDelay`、`tackle.*`、`foul.cardShowDuration`）
-- **THEN** 画面层的动作节奏随之变化，无需改代码。**注意**：`interpretation.pass.*` 与 `dribble` 的 `touchDuration/chaseDuration/windupDuration`、`shot.flightDuration`、`turnDuration` 当前**未被实现读取**（改之无效果）
+- **WHEN** 开发者修改演绎节奏配置文件中**实际被读取**的参数（`dribble.separation`、`shot.keeperReactDelay`、`tackle.*`、`foul.cardShowDuration`、`tackleSeconds`、`tackleSecondsMax`）
+- **THEN** 画面层的动作节奏随之变化，无需改代码。**注意**：`interpretation.pass.*` 与 `dribble` 的 `touchDuration/chaseDuration/windupDuration`、`shot.flightDuration`、`turnDuration` 当前**未被实现读取**（改之无效果）；`tackleSeconds` 只在事件缺 `duration` 时生效，`tackleSecondsMax` 只作协议上限
 
 #### Scenario: 调整抢断演绎节奏
 - **WHEN** 开发者修改 `config.interpretation.tackle`（弹开距离/弹开球速/捡球停顿）

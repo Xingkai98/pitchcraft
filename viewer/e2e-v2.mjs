@@ -1,8 +1,8 @@
 // 端到端 v2：加载 engine.wasm → 产 v2 事件流 → viewer createGame → 步进无 snap
 // verify.sh 第 4 步调用。无视觉依赖：纯断言。
 import { readFileSync } from 'node:fs';
-import { config } from './config.js?v=20261029-1';
-import { parseEventStream } from './protocol.js';
+import { config } from './config.js?v=20261211-1';
+import { parseEventStream } from './protocol.js?v=20261211-1';
 import { Game } from './game.js';
 
 // 关闭调试日志（e2e 只输出结果断言）

@@ -196,6 +196,11 @@ pub struct Event {
     /// 本切片非开放状态仍按 2Hz legacy 段推进，字段缺省。`t + dt` == 下一边界
     /// （beat 或同刻非 beat 事件；终场末段 `t + dt == dur`）。design D2.3/D5.2。
     pub dt: Option<f64>,
+    /// C1a S5b.2：tackle 计划时长（秒，`= t_end − t`）。只由 tackle 写；取值
+    /// `{0.5,0.6,…,1.2}`（0.1s 网格）。缺省不序列化（旧事件/其他类型无此字段）。
+    /// viewer 以该字段驱动 `interpretTackle`/`highlightEndTime`；缺失时回退
+    /// `config.interpretation.tackleSeconds`（仅旧 fixture/合成流）。
+    pub duration: Option<f64>,
 }
 
 impl Default for Event {
@@ -211,6 +216,7 @@ impl Default for Event {
             out_pos: None, out_side: None,
             movers: None, main: None, ball: None,
             dt: None,
+            duration: None,
         }
     }
 }
@@ -254,6 +260,8 @@ impl Event {
         if let Some(x) = self.x2 { parts.push(format!("\"x2\":{:.4}", x)); }
         if let Some(y) = self.y2 { parts.push(format!("\"y2\":{:.4}", y)); }
         if let Some(r) = &self.result { parts.push(format!("\"result\":\"{}\"", r)); }
+        // C1a S5b.2：tackle 计划时长（秒）。0.1s 网格；JSON 4 位小数。
+        if let Some(d) = self.duration { parts.push(format!("\"duration\":{:.4}", d)); }
         if let Some(s) = self.speed { parts.push(format!("\"speed\":{:.1}", s)); }
         if let Some(t) = self.touch_freq { parts.push(format!("\"touch_freq\":{:.1}", t)); }
         if let Some(l) = self.lead { parts.push(format!("\"lead\":{:.2}", l)); }
@@ -706,6 +714,7 @@ fn lineup_event(t: f64, lineup: &[LineupPlayer]) -> Event {
         out_pos: None, out_side: None,
         players: Some(lineup.iter().map(|p| (p.id, p.x, p.y)).collect()),
         movers: None, main: None, ball: None, dt: None,
+        duration: None,
     }
 }
 
@@ -2671,16 +2680,25 @@ fn execute_action_resolution(
     // `defender` 只在引擎绑定了接触动作的主体时给出（`Tackle` / `Foul`）——
     // `Contain` / `Jockey` / `None` 在决策层的 `DefensiveExecution` 里本就不带防守者 id
     // （封堵/跟防是「无事件防守」，不产生接触）。此处**如实记 `None`**，不猜是哪名防守者。
-    obs.observe_defensive_intent(
-        observation::ObservedTime::state_commit(t),
-        defensive_kind_of(plan.defensive),
-        match plan.defensive_exec {
-            DefensiveExecution::Tackle { defender } | DefensiveExecution::Foul { defender } => {
-                Some(defender)
-            }
-            _ => None,
-        },
-    );
+    let def_intent_kind = defensive_kind_of(plan.defensive);
+    let def_intent_id = match plan.defensive_exec {
+        DefensiveExecution::Tackle { defender } | DefensiveExecution::Foul { defender } => {
+            Some(defender)
+        }
+        _ => None,
+    };
+    // S5b.2：tackle 可能 Infeasible（不发射事件）⇒ **延迟**记录接触意图，只在事件真的
+    // 发射后记。p124 的独立交叉核对要求「Tackle 意图数 == tackle 事件数」；拒绝的动作
+    // 没有接触事件，不应留下接触意图。其他动作（foul/contain/jockey）立即记录。
+    let defer_tackle_intent = matches!(plan.resolution, ActionResolution::InterruptedByTackle)
+        && matches!(plan.defensive_exec, DefensiveExecution::Tackle { .. });
+    if !defer_tackle_intent {
+        obs.observe_defensive_intent(
+            observation::ObservedTime::state_commit(t),
+            def_intent_kind,
+            def_intent_id,
+        );
+    }
     st.opportunity_tally.plans_executed += 1;
     // P31 D3：本 tick 的结算是否构成 meaningful action（射门 / 传球 / 抢断 / 犯规）。持球侧的
     // 「继续带球」与无事件防守（contain/jockey）**不**构成——它们是「比赛在跑但没发生什么」，
@@ -2712,8 +2730,19 @@ fn execute_action_resolution(
     match plan.resolution {
         ActionResolution::InterruptedByTackle => match plan.defensive_exec {
             DefensiveExecution::Tackle { defender } => {
-                st.opportunity_tally.exec_tackle += 1;
+                // S5b.2：Infeasible tackle 不发射事件（规划失败/回滚）。执行绑定计数与
+                // 接触意图都必须与事件流逐条相等（p28 / p124 空转门）⇒ 只在事件真的
+                // 发射后记。
+                let before_events = events.len();
                 emit_tackle_highlight_impl(st, rng, events, t, DECISION_DT, defender, obs);
+                if events.len() != before_events {
+                    st.opportunity_tally.exec_tackle += 1;
+                    obs.observe_defensive_intent(
+                        observation::ObservedTime::state_commit(t),
+                        def_intent_kind,
+                        def_intent_id,
+                    );
+                }
             }
             // 抢断结算必须有执行绑定（否则「结算说是抢断、执行却什么都没做」= 空转）。
             // 与 `assert_resolution_consistent` 同层的发布态硬守卫。
@@ -2981,6 +3010,49 @@ impl SeparationTally {
     }
 }
 
+/// C1a S5b.2：tackle 主计划/fallback 三态计数（按结果拆分；`0=fail, 1=success`）。
+///
+/// 恒等式（逐 seed/逐类型）：`candidates = primary + fallback_attempts`；
+/// `fallback_attempts = move_end + infeasible`（`E = 0` 由构造保证，无未分类残差）。
+/// `primary_extended_t` / `primary_endpoint_offset` 是 report-only（`X/Y ⊆ P`），
+/// **不进入 fallback 分母**。
+#[derive(Debug, Clone, Default)]
+struct TacklePlanTally {
+    candidates: u64,
+    primary: u64,
+    /// fallback attempts（含 Infeasible；`rejects ⊂ attempts`，不双计）。
+    fallback_attempts: u64,
+    move_end: u64,
+    infeasible: u64,
+    /// 主计划使用 `T'>0.5s`（report-only，`X ⊆ P`）。
+    primary_extended_t: u64,
+    /// 主计划使用端点外移（report-only，`Y ⊆ P`）。
+    primary_endpoint_offset: u64,
+    /// 主计划 T' 分布（索引 = 0.5→0、0.6→1、…、1.2→7）。
+    primary_duration_counts: [u64; 8],
+    /// 主计划 scheme 分布（索引 = `TackleScheme::code()`：0R/0/1/2/3）。
+    primary_scheme_counts: [u64; 5],
+}
+
+impl TacklePlanTally {
+    #[allow(dead_code)] // 仅 401–600 聚合测试使用（生产只逐场累加，不读回）
+    fn add_assign(&mut self, o: &TacklePlanTally) {
+        self.candidates += o.candidates;
+        self.primary += o.primary;
+        self.fallback_attempts += o.fallback_attempts;
+        self.move_end += o.move_end;
+        self.infeasible += o.infeasible;
+        self.primary_extended_t += o.primary_extended_t;
+        self.primary_endpoint_offset += o.primary_endpoint_offset;
+        for i in 0..self.primary_duration_counts.len() {
+            self.primary_duration_counts[i] += o.primary_duration_counts[i];
+        }
+        for i in 0..self.primary_scheme_counts.len() {
+            self.primary_scheme_counts[i] += o.primary_scheme_counts[i];
+        }
+    }
+}
+
 /// C1a S3b：开放比赛 10Hz 段推进的**可观测读数**（只写不参与决策；测试读取）。
 ///
 /// 这是「实际 scheduler 逐子步 ≤ A_MAX·SIM_DT」与「motion 权威投影一致」的证据来源，
@@ -3095,9 +3167,15 @@ struct MotionProbe {
     /// 本切片保持 0（没有写入点）。不得据此宣称 tackle 接触点/端点已修复。
     #[allow(dead_code)] // 留 S5b.2；当前不写
     highlight_settle_repairs: [u64; 4],
-    /// S5b：修复失败被拒绝（未发射）的候选数。本切片只对 pass 计入 5% 门；
-    /// shot/restart 为 report-only，tackle 不在本片分母。
+    /// S5b：修复失败被拒绝（未发射）的候选数。pass 计入 5% 门；shot/restart 为
+    /// report-only；tackle 的 `R` 计入 `tackle_plan` 的 `Infeasible`（S5b.2）。
     highlight_rejections: [u64; 4],
+    /// S5b.2：tackle 主计划使用端点外移的候选数（report-only，`Y ⊆ P`；
+    /// 索引 = `HighlightKind`）。固定 d 阶梯下每个主计划都含端点外移，故通常 `Y == P`；
+    /// 该计数只 disclose，不进入 fallback 分子。
+    highlight_primary_endpoint_offset: [u64; 4],
+    /// S5b.2：tackle 主计划/fallback 三态计数（索引 0=fail, 1=success）。
+    tackle_plan: [TacklePlanTally; 2],
     /// 首次拒绝明细（t / kind / 原因码）。
     first_highlight_reject: Option<(f64, u8, u8)>,
     /// S4.1：RestartPrep decision 边界 1.0s 真实积分预演（只报告，不参与门）。
@@ -3377,7 +3455,7 @@ fn sample_shot_target(rng: &mut SeededRng) -> f64 {
 }
 
 /// transition 叠加窗口（P5）
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Transition {
     ticks_left: u32,
     attacking: u32, // 得球方（0=home, 1=away）
@@ -3385,7 +3463,7 @@ struct Transition {
 }
 
 /// transition 触发来源（决定 close_down 目标）
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum TransitionSource {
     Tackle,     // close_down 目标 = 球位（松散球/持球者）
     SaveCaught, // close_down 目标 = 新进攻方就近前插球员（门前/禁区前沿）
@@ -3821,7 +3899,7 @@ struct Highlight {
     obs_event: Option<usize>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum HighlightOutcome {
     PassCaught {
         receiver: i32,
@@ -3856,7 +3934,7 @@ enum HighlightOutcome {
 
 /// 出界 pass 的来源（决定重开类型，见 `out_restart_for`）：开放比赛普通传球（落点误差涌现）/
 /// 防方头球解围（角球 battle 派生）。P31：槽位时代的「直造角球」来源已删。
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum PassOutSource {
     NormalPass,
     Clearance,
@@ -4864,8 +4942,7 @@ const HIGHLIGHT_SETTLE_TOL_M: f64 = 0.05;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum HighlightKind {
     Pass = 0,
-    /// S5b-a：tackle repair 已回退 HEAD，本片不记 tackle 候选；变体保留给 S5b.2。
-    #[allow(dead_code)] // 本片无构造点；S5b.2 再启用
+    /// S5b.2：tackle 候选/主计划/fallback 统计（`emit_tackle_highlight_impl` 每入口一次）。
     Tackle = 1,
     Shot = 2,
     /// S5b-a：restart 已回退到 HEAD 行为（发球不做 S5b 可达性修复/拒绝），该索引仅保留
@@ -5080,7 +5157,6 @@ fn written_endpoints_ok(
 ///
 /// **best-effort**：先朝场心 offset，场地钳制可能缩短实际外移距离。调用方必须用最终
 /// gap（`tackle_anchor_gap`）验证，不能把 `dist` 当成间距保证。
-#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn offset_in_pitch_m(from_m: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f64) {
     let in_pitch = |p: (f64, f64)| {
         p.0 >= 0.0 && p.0 <= PITCH_LENGTH_M && p.1 >= 0.0 && p.1 <= PITCH_WIDTH_M
@@ -5115,7 +5191,6 @@ fn offset_in_pitch_m(from_m: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f6
 /// probe 未落盘）。返回 `(subject_target=防守者, carrier_target=被抢者)`；
 /// 米制外移距离 `dist_m` 是每侧从接触点外移的候选距离（见
 /// `TACKLE_SETTLE_REPAIR_OFFSET_M`），最终端点间距由 `tackle_anchor_gap` 验证。
-#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn tackle_repair_targets(
     contact_norm: (f64, f64),
     def_start_norm: (f64, f64),
@@ -5149,7 +5224,6 @@ fn tackle_repair_targets(
 /// 高亮入口会清速度但保留 heading；方案 1–3 正是利用这一点避免 180° 掉头（掉头/净位移
 /// 的 probe 读数见 `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3；
 /// 本仓内不可自证，probe 未落盘）。
-#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn tackle_scheme_targets(
     st: &MatchState,
     subject_id: i32,
@@ -5186,7 +5260,7 @@ fn tackle_scheme_targets(
 /// **heading 保留实际值**：从 `st.motion[id].heading` 起步。对照
 /// `participant_end_reachable`：`motion::reachable` 在零速时把朝向设为面向终点
 /// （best-case relaxation）。两者都零 RNG、确定性。
-#[allow(dead_code)] // S5b.2 预埋（只读 helper）
+#[allow(dead_code)] // 仅供 S5b.2 单测/预埋：生产计划走 `tackle_integrate_to`。
 fn predict_participant_end(
     st: &MatchState,
     id: i32,
@@ -5213,7 +5287,6 @@ fn predict_participant_end(
 }
 
 /// **S5b.2 预埋（本切片不调用）**：tackle 端点间距（归一化，与守护测试同源）。
-#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn tackle_anchor_gap(plans: &[ParticipantPlan], ends: &ParticipantEnds) -> Option<f64> {
     if plans.len() < 2 {
         return None;
@@ -5223,6 +5296,744 @@ fn tackle_anchor_gap(plans: &[ParticipantPlan], ends: &ParticipantEnds) -> Optio
     Some(dist_norm(a, b))
 }
 
+// ==== C1a S5b.2：tackle 计划时长 / 接触交点 / 端点方案（确定性、零 RNG） ====
+//
+// 预注册见 `openspec/changes/p1-motion-integration/notes/s5b2-tackle-prereg.md`
+// （v3 冻结，2026-12-11）。主计划在 `T'`（0.5–1.2s，0.1 网格）与端点候选之间选择；
+// 时长选择与端点外移**不是** repair。只有主计划失败后的 MoveEnd/Infeasible 进入
+// fallback（`F`）。
+
+/// 计划时长网格（绝对秒，从 tackle 事件 `t` 起算）。上限 = `HIGHLIGHT_T_MAX_S`。
+const TACKLE_PLAN_T_PRIMES: [f64; 8] = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2];
+/// 端点外移的固定距离阶梯（米，每侧离接触点）。
+const TACKLE_PLAN_DISTS: [f64; 10] =
+    [1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.4, 4.0, 4.4, 4.8];
+/// 预注册余量门（归一化）：发射前端点间距必须 ≥ 该值；0.027 门仍是
+/// `0.9 × TACKLE_SETTLE_GAP_NORM`（JSON 4 位小数后另测）。
+const TACKLE_PLAN_GAP_MIN_NORM: f64 = 0.029;
+/// 接触点区间扫描分辨率（含 0/1 共 257 个采样点）。
+const TACKLE_INTERSECTION_SCAN_DIV: usize = 256;
+/// 每个可达区间端点的二分次数（24 次后区间宽 ≈ 2.3e-10 < 1e-9）。
+const TACKLE_INTERSECTION_BISECT_ITERS: usize = 24;
+/// 可达比较的数值余量（米；不是物理容差）。
+const TACKLE_REACH_EPS_M: f64 = 1e-7;
+/// 区间宽度小于该值视为空。
+const TACKLE_INTERSECTION_MIN_WIDTH: f64 = 1e-6;
+/// 最近点平局的平方距离容差（m²）。
+const TACKLE_INTERSECTION_TIE_EPS_M2: f64 = 1e-12;
+/// MoveEnd 总移动量平局的数值容差（米）。
+const TACKLE_MOVE_TIE_EPS_M: f64 = 1e-12;
+
+/// S5b.2 计划方案；数组顺序即主计划/平局顺序（`0R, 0, 1, 2, 3`）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TackleScheme {
+    /// 结果感知：success → carrier `+â` / subject 停在交点；
+    /// fail → subject `−â` / carrier 停在交点。
+    R0,
+    /// 既有 `tackle_scheme_targets` scheme 0（沿接触轴双侧对称）。
+    S0,
+    /// 既有 scheme 1（双方沿各自当前 heading 前推 d）。
+    S1,
+    /// 既有 scheme 2（subject 沿 heading，carrier 停在交点）。
+    S2,
+    /// 既有 scheme 3（subject 停在起点，carrier 沿 heading）。
+    S3,
+}
+
+const TACKLE_SCHEMES: [TackleScheme; 5] = [
+    TackleScheme::R0,
+    TackleScheme::S0,
+    TackleScheme::S1,
+    TackleScheme::S2,
+    TackleScheme::S3,
+];
+
+impl TackleScheme {
+    fn code(self) -> usize {
+        match self {
+            TackleScheme::R0 => 0,
+            TackleScheme::S0 => 1,
+            TackleScheme::S1 => 2,
+            TackleScheme::S2 => 3,
+            TackleScheme::S3 => 4,
+        }
+    }
+
+    /// `tackle_scheme_targets` 的 scheme 0–3；0R 无 helper code。
+    fn helper_code(self) -> Option<u8> {
+        match self {
+            TackleScheme::R0 => None,
+            TackleScheme::S0 => Some(0),
+            TackleScheme::S1 => Some(1),
+            TackleScheme::S2 => Some(2),
+            TackleScheme::S3 => Some(3),
+        }
+    }
+}
+
+/// 通过全部准入的 tackle 计划（主计划或 MoveEnd）。
+#[derive(Clone)]
+struct TackleChoice {
+    t_prime: f64,
+    scheme: TackleScheme,
+    contact: (f64, f64),
+    subject_target: (f64, f64),
+    carrier_target: (f64, f64),
+    outcome: HighlightOutcome,
+    /// 该计划 `live_lookahead` 到 `t + t_prime` 的结果（事件端点与 finalize 同源）。
+    ends: ParticipantEnds,
+}
+
+enum TacklePlanResult {
+    /// 主计划成功（可含 `T'>0.5`；不记 repair）。
+    Primary(TackleChoice),
+    /// 主计划失败、MoveEnd 成功（`T'` 可在集合内重选）。
+    MoveEnd(TackleChoice),
+    /// 全部候选失败：不发射事件/高亮，调用方回滚入口快照。
+    Infeasible,
+}
+
+/// 候选组合未通过的第一道门（report-only 诊断；不改变准入集合）。
+#[derive(Clone, Copy, Debug)]
+enum TackleEvalFail {
+    ActualSubject = 0,
+    ActualCarrier = 1,
+    Written = 2,
+    Gap = 3,
+    Cap = 4,
+}
+
+/// tackle 入口提交前的快照：Infeasible 必须逐项恢复（入口 success roll 已消费，不回滚）。
+struct TackleEntrySnapshot {
+    possession: u32,
+    transition: Option<Transition>,
+    tackle_cooldown: [u32; 22],
+    last_contact_pair: Option<(i32, i32)>,
+    contact_age_ticks: u32,
+}
+
+/// 真实 `dur` 的整步/余数拆分：0.1s 网格值先吸附到整数步，避免 `1.2/0.1`
+/// 的 IEEE-754 残差造出一个几乎整步的余数步。
+fn tackle_floor_parts(dur: f64) -> (usize, f64) {
+    let ds = dur / motion::SIM_DT;
+    let nearest = ds.round();
+    let full_i = if (ds - nearest).abs() <= 1e-9 {
+        nearest as i64
+    } else {
+        ds.floor() as i64
+    };
+    let full = full_i.max(0) as usize;
+    let mut rem = dur - full as f64 * motion::SIM_DT;
+    if rem <= 1e-9 {
+        rem = 0.0;
+    }
+    (full, rem)
+}
+
+/// 单参与者实际 heading 积分（零速入口 + 同一 `step_motion`）。
+fn tackle_integrate_to(
+    entry: &motion::MotionState,
+    target_m: (f64, f64),
+    dur: f64,
+) -> motion::MotionState {
+    let mut state = *entry;
+    state.vel_mps = (0.0, 0.0);
+    state.mode = MotionMode::Chase;
+    let (full, rem) = tackle_floor_parts(dur);
+    for _ in 0..full {
+        state = motion::step_motion(&state, target_m, motion::SIM_DT, true).state;
+    }
+    if rem > 0.0 {
+        state = motion::step_motion(&state, target_m, rem, true).state;
+    }
+    state
+}
+
+/// B 口径的实际 heading 可达谓词（`REACH_TOL_M + EPS` 位置 + `v_end ≤ mode_cap`）。
+fn tackle_actual_reach_ok(
+    entry: &motion::MotionState,
+    target_norm: (f64, f64),
+    dur: f64,
+) -> bool {
+    let target_m = motion::metric::norm_to_m(target_norm.0, target_norm.1);
+    let end = tackle_integrate_to(entry, target_m, dur);
+    let pos_err = (end.pos_m.0 - target_m.0).hypot(end.pos_m.1 - target_m.1);
+    pos_err <= motion::REACH_TOL_M + TACKLE_REACH_EPS_M
+        && end.speed() <= MotionMode::Chase.speed_cap() + 1e-9
+}
+
+/// 在 `q(u) = p_s + u·(p_c − p_s)`（`u∈[0,1]`，禁外推）上扫描双方实际可达的
+/// 连续区间；返回离 `c0_m` 最近、且由 `ok_at_m` 双方同时通过的交点（归一化）。
+///
+/// 256 等分 + 每段端点 24 次二分；保留全部不连续区间，不假设单峰。平局取较大 `u`
+/// （平方距离差 ≤ `1e-12 m²`）。
+fn tackle_scan_intersection<F: Fn((f64, f64)) -> bool>(
+    p_s: (f64, f64),
+    p_c: (f64, f64),
+    c0_m: (f64, f64),
+    ok_at_m: F,
+) -> Option<(f64, f64)> {
+    let l = (p_c.0 - p_s.0).hypot(p_c.1 - p_s.1);
+    let q = |u: f64| {
+        (
+            p_s.0 + (p_c.0 - p_s.0) * u,
+            p_s.1 + (p_c.1 - p_s.1) * u,
+        )
+    };
+    let ok_at = |u: f64| ok_at_m(q(u));
+
+    // 退化（双方起点重合）：取接触点 `p_c`，跳过区间搜索。
+    if l < 1e-9 {
+        return if ok_at_m(p_c) {
+            Some(motion::metric::m_to_norm(p_c))
+        } else {
+            None
+        };
+    }
+
+    let sample = |i: usize| ok_at(i as f64 / TACKLE_INTERSECTION_SCAN_DIV as f64);
+    let mut intervals: Vec<(f64, f64)> = Vec::new();
+    let mut prev = sample(0);
+    let mut start_u = if prev { 0.0 } else { f64::NAN };
+    for i in 1..=TACKLE_INTERSECTION_SCAN_DIV {
+        let u = i as f64 / TACKLE_INTERSECTION_SCAN_DIV as f64;
+        let cur = sample(i);
+        if cur && !prev {
+            // 区间左端：在 [上一采样, 本采样] 内二分到第一次可达。
+            let mut lo = (i - 1) as f64 / TACKLE_INTERSECTION_SCAN_DIV as f64;
+            let mut hi = u;
+            for _ in 0..TACKLE_INTERSECTION_BISECT_ITERS {
+                let mid = 0.5 * (lo + hi);
+                if ok_at(mid) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            start_u = hi;
+        } else if !cur && prev {
+            // 区间右端：在 [上一采样, 本采样] 内二分到最后一次可达。
+            let mut lo = (i - 1) as f64 / TACKLE_INTERSECTION_SCAN_DIV as f64;
+            let mut hi = u;
+            for _ in 0..TACKLE_INTERSECTION_BISECT_ITERS {
+                let mid = 0.5 * (lo + hi);
+                if ok_at(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            if lo - start_u > TACKLE_INTERSECTION_MIN_WIDTH {
+                intervals.push((start_u, lo));
+            }
+        }
+        prev = cur;
+    }
+    if prev && 1.0 - start_u > TACKLE_INTERSECTION_MIN_WIDTH {
+        intervals.push((start_u, 1.0));
+    }
+    if intervals.is_empty() {
+        return None;
+    }
+
+    // `u_c0` = 原接触点 `victim_pos` 在线段上的投影（clamp 到 [0,1]）。
+    let dx = p_c.0 - p_s.0;
+    let dy = p_c.1 - p_s.1;
+    let u_c0 = (((c0_m.0 - p_s.0) * dx + (c0_m.1 - p_s.1) * dy) / (dx * dx + dy * dy))
+        .clamp(0.0, 1.0);
+    let mut best: Option<(f64, f64)> = None; // (平方距离, u)
+    for &(lo, hi) in &intervals {
+        let u = u_c0.clamp(lo, hi);
+        let qm = q(u);
+        let d2 = (qm.0 - c0_m.0).powi(2) + (qm.1 - c0_m.1).powi(2);
+        let better = match best {
+            None => true,
+            Some((bd2, bu)) => {
+                d2 < bd2 - TACKLE_INTERSECTION_TIE_EPS_M2
+                    || ((d2 - bd2).abs() <= TACKLE_INTERSECTION_TIE_EPS_M2 && u > bu)
+            }
+        };
+        if better {
+            best = Some((d2, u));
+        }
+    }
+    best.map(|(_, u)| motion::metric::m_to_norm(q(u)))
+}
+
+/// B 口径的接触交点：双方 `entry` 实际 heading 可达（零速入口，`Chase`/`Impact`）。
+fn tackle_actual_intersection(
+    entry_s: &motion::MotionState,
+    entry_c: &motion::MotionState,
+    p_s: (f64, f64),
+    p_c: (f64, f64),
+    victim_pos_norm: (f64, f64),
+    dur: f64,
+) -> Option<(f64, f64)> {
+    let c0_m = motion::metric::norm_to_m(victim_pos_norm.0, victim_pos_norm.1);
+    tackle_scan_intersection(p_s, p_c, c0_m, |qm| {
+        let qn = motion::metric::m_to_norm(qm);
+        tackle_actual_reach_ok(entry_s, qn, dur) && tackle_actual_reach_ok(entry_c, qn, dur)
+    })
+}
+
+/// 米制点沿方向外移 `d` 米并转回归一化（场地钳制见 `offset_in_pitch_m`）。
+fn tackle_offset_norm(from_m: (f64, f64), dir: (f64, f64), d: f64) -> (f64, f64) {
+    motion::metric::m_to_norm(offset_in_pitch_m(from_m, dir, d))
+}
+
+/// S5b.2 方案目标 `(subject=defender, carrier=victim)`；0R 为结果感知方案，
+/// 1–3 沿用 `tackle_scheme_targets` 的既有语义（helper 不改）。
+fn tackle_plan_scheme_targets(
+    st: &MatchState,
+    def_id: i32,
+    victim: i32,
+    contact_norm: (f64, f64),
+    def_start_norm: (f64, f64),
+    ps: (f64, f64),
+    pc: (f64, f64),
+    success: bool,
+    scheme: TackleScheme,
+    d: f64,
+) -> ((f64, f64), (f64, f64)) {
+    match scheme {
+        TackleScheme::R0 => {
+            let contact_m = motion::metric::norm_to_m(contact_norm.0, contact_norm.1);
+            let l = (pc.0 - ps.0).hypot(pc.1 - ps.1);
+            let axis = if l < 1e-9 {
+                (1.0, 0.0)
+            } else {
+                ((pc.0 - ps.0) / l, (pc.1 - ps.1) / l)
+            };
+            if success {
+                (contact_norm, tackle_offset_norm(contact_m, axis, d))
+            } else {
+                (tackle_offset_norm(contact_m, (-axis.0, -axis.1), d), contact_norm)
+            }
+        }
+        _ => tackle_scheme_targets(
+            st,
+            def_id,
+            victim,
+            contact_norm,
+            def_start_norm,
+            d,
+            scheme.helper_code().expect("non-0R scheme has helper code"),
+        ),
+    }
+}
+
+/// 以候选接触点重算 outcome（success 的 loose 也按交点重算；fail 的 ball_end=contact）。
+fn tackle_contact_outcome(
+    def_id: i32,
+    victim: i32,
+    def_pos: (f64, f64),
+    contact: (f64, f64),
+    success: bool,
+) -> HighlightOutcome {
+    if success {
+        let (lx, ly) = deflect_point(
+            def_pos.0,
+            def_pos.1,
+            contact.0,
+            contact.1,
+            TACKLE_DEFLECT_DISTANCE,
+            def_id,
+            victim,
+        );
+        HighlightOutcome::TackleSuccess {
+            def: def_id,
+            loose: (lx, ly),
+            contact,
+        }
+    } else {
+        HighlightOutcome::TackleFail { victim, contact }
+    }
+}
+
+/// 入口 shadow：与 `live_lookahead` 同口径（零速、`SIM_DT` 入场分离、保留 actual heading）。
+/// 用静态 settle targets 建 shadow（候选接触点尚未选出）；只读，零 RNG。
+fn tackle_entry_shadow(st: &MatchState, baseline: &HighlightIntent) -> MatchState {
+    let plan_targets: Vec<(i32, (f64, f64))> =
+        baseline.plans.iter().map(|p| (p.id, p.target)).collect();
+    let plan_modes: Vec<(MotionMode, ArriveMode)> =
+        baseline.plans.iter().map(|p| (p.mode, p.arrive)).collect();
+    let hl = Highlight {
+        t_start: baseline.t_start,
+        t_end: baseline.t_start,
+        participants: plan_targets.clone(),
+        plan_targets,
+        plan_modes,
+        plan_v_end: vec![0.0; baseline.plans.len()],
+        ball_end: baseline.ball_end,
+        outcome: baseline.outcome.clone(),
+        obs_event: None,
+    };
+    let mut shadow = lookahead_shadow(st, hl);
+    shadow.ticks_since_meaningful_action = 0;
+    let active: [bool; 22] = std::array::from_fn(|i| !shadow.sent_off[i]);
+    refresh_highlight_targets_at_decision(&mut shadow);
+    for id in 0..22usize {
+        if active[id] {
+            shadow.motion[id].vel_mps = (0.0, 0.0);
+        }
+    }
+    let _ = motion::project_entry_separation(
+        &mut shadow.motion,
+        &shadow.targets,
+        &active,
+        motion::SIM_DT,
+    );
+    for id in 0..22usize {
+        if active[id] {
+            shadow.motion[id].vel_mps = (0.0, 0.0);
+            shadow.pos_m[id] = shadow.motion[id].pos_m;
+            shadow.pos[id] = motion::metric::m_to_norm(shadow.pos_m[id]);
+        }
+    }
+    shadow
+}
+
+/// 一次候选的完整准入：B 口径 actual-heading 目标可达 + `live_lookahead` 端点对账 +
+/// `v_end ≤ mode_cap+1e-9` + `tackle_anchor_gap ≥ 0.029`。全部通过才返回计划。
+fn tackle_eval_combo(
+    st: &MatchState,
+    entry: &MatchState,
+    def_id: i32,
+    victim: i32,
+    t: f64,
+    t_prime: f64,
+    contact: (f64, f64),
+    subject_target: (f64, f64),
+    carrier_target: (f64, f64),
+    outcome: &HighlightOutcome,
+    scheme: TackleScheme,
+) -> Result<TackleChoice, TackleEvalFail> {
+    // 廉价预筛（零 RNG、单参与者）：actual-heading 目标不可达的候选不必做完整前视。
+    if !tackle_actual_reach_ok(&entry.motion[def_id as usize], subject_target, t_prime) {
+        return Err(TackleEvalFail::ActualSubject);
+    }
+    if !tackle_actual_reach_ok(&entry.motion[victim as usize], carrier_target, t_prime) {
+        return Err(TackleEvalFail::ActualCarrier);
+    }
+    let intent = HighlightIntent {
+        t_start: t,
+        plans: vec![
+            ParticipantPlan {
+                id: victim,
+                target: carrier_target,
+                mode: MotionMode::Chase,
+                arrive: ArriveMode::Impact,
+            },
+            ParticipantPlan {
+                id: def_id,
+                target: subject_target,
+                mode: MotionMode::Chase,
+                arrive: ArriveMode::Impact,
+            },
+        ],
+        ball_end: outcome_ball_end(outcome),
+        outcome: outcome.clone(),
+    };
+    let t_end = t + t_prime;
+    let ends = live_lookahead(st, &intent, t_end);
+    if !written_endpoints_ok(st, &intent, &ends, t_end) {
+        return Err(TackleEvalFail::Written);
+    }
+    let Some(gap) = tackle_anchor_gap(&intent.plans, &ends) else {
+        return Err(TackleEvalFail::Gap);
+    };
+    if gap < TACKLE_PLAN_GAP_MIN_NORM {
+        return Err(TackleEvalFail::Gap);
+    }
+    if ends
+        .v_end
+        .iter()
+        .any(|v| *v > MotionMode::Chase.speed_cap() + 1e-9)
+    {
+        return Err(TackleEvalFail::Cap);
+    }
+    Ok(TackleChoice {
+        t_prime,
+        scheme,
+        contact,
+        subject_target,
+        carrier_target,
+        outcome: outcome.clone(),
+        ends,
+    })
+}
+
+/// MoveEnd 的实际总移动量：`|I(T') − I(T0)| + dist(subject_target, I) + dist(carrier_target, I)`
+/// （全部米制；`T0` 是主计划阶段首个找到的交点，找不到时按 0 计）。
+fn tackle_move_score(
+    primary_contact: Option<(f64, f64)>,
+    contact: (f64, f64),
+    subject_target: (f64, f64),
+    carrier_target: (f64, f64),
+) -> f64 {
+    let i_m = motion::metric::norm_to_m(contact.0, contact.1);
+    let contact_move = match primary_contact {
+        Some(p0) => {
+            let p0_m = motion::metric::norm_to_m(p0.0, p0.1);
+            (i_m.0 - p0_m.0).hypot(i_m.1 - p0_m.1)
+        }
+        None => 0.0,
+    };
+    let s_m = motion::metric::norm_to_m(subject_target.0, subject_target.1);
+    let c_m = motion::metric::norm_to_m(carrier_target.0, carrier_target.1);
+    contact_move + (s_m.0 - i_m.0).hypot(s_m.1 - i_m.1)
+        + (c_m.0 - i_m.0).hypot(c_m.1 - i_m.1)
+}
+
+/// S5b.2 主计划 → MoveEnd → Infeasible（零 RNG；每候选恰一次）。
+///
+/// 选择顺序：主计划 `T'` 升序 → scheme 序（0R,0,1,2,3）→ `d` 升序，首个全通过即
+/// 主计划；主计划失败后 MoveEnd 在全部可行组合中选实际总移动最小者（平局按同序），
+/// 仍失败则 Infeasible。计数恒等式：`C=P+F`、`F=MoveEnd+Infeasible`（无残差）。
+fn plan_tackle_highlight(
+    st: &mut MatchState,
+    t: f64,
+    def_id: i32,
+    victim: i32,
+    def_pos: (f64, f64),
+    victim_pos: (f64, f64),
+    success: bool,
+) -> TacklePlanResult {
+    let tally_idx = if success { 1 } else { 0 };
+    // 入口 shadow 的 baseline：静态 settle targets + 入口 outcome（victim_pos 接触点）。
+    let (subject_settle, carrier_settle) = tackle_settle_points(victim_pos, def_pos, success);
+    let baseline_outcome = if success {
+        let (lx, ly) = deflect_point(
+            def_pos.0,
+            def_pos.1,
+            victim_pos.0,
+            victim_pos.1,
+            TACKLE_DEFLECT_DISTANCE,
+            def_id,
+            victim,
+        );
+        HighlightOutcome::TackleSuccess {
+            def: def_id,
+            loose: (lx, ly),
+            contact: victim_pos,
+        }
+    } else {
+        HighlightOutcome::TackleFail {
+            victim,
+            contact: victim_pos,
+        }
+    };
+    let baseline = HighlightIntent {
+        t_start: t,
+        plans: vec![
+            ParticipantPlan {
+                id: victim,
+                target: carrier_settle,
+                mode: MotionMode::Chase,
+                arrive: ArriveMode::Impact,
+            },
+            ParticipantPlan {
+                id: def_id,
+                target: subject_settle,
+                mode: MotionMode::Chase,
+                arrive: ArriveMode::Impact,
+            },
+        ],
+        ball_end: outcome_ball_end(&baseline_outcome),
+        outcome: baseline_outcome,
+    };
+    let entry = tackle_entry_shadow(st, &baseline);
+    let ps = entry.motion[def_id as usize].pos_m;
+    let pc = entry.motion[victim as usize].pos_m;
+    let def_start_norm = motion::metric::m_to_norm(ps);
+    // report-only 诊断（仅测试构建；不改变准入）：Infeasible 长尾 seed 的定位。
+    #[cfg(all(test))]
+    let mut diag_inter_ts = 0u32;
+    #[cfg(all(test))]
+    let mut diag_gate = [0u64; 5];
+
+    // ---- 主计划：T' 升序 → scheme 序 → d 升序，首个全通过 ----
+    let mut primary_contact_ref: Option<(f64, f64)> = None;
+    for &t_prime in TACKLE_PLAN_T_PRIMES.iter() {
+        let Some(contact) = tackle_actual_intersection(
+            &entry.motion[def_id as usize],
+            &entry.motion[victim as usize],
+            ps,
+            pc,
+            victim_pos,
+            t_prime,
+        ) else {
+            continue;
+        };
+        #[cfg(all(test))]
+        {
+            diag_inter_ts += 1;
+        }
+        if primary_contact_ref.is_none() {
+            primary_contact_ref = Some(contact);
+        }
+        let outcome = tackle_contact_outcome(def_id, victim, def_pos, contact, success);
+        for &scheme in TACKLE_SCHEMES.iter() {
+            for &d in TACKLE_PLAN_DISTS.iter() {
+                let (subject_target, carrier_target) = tackle_plan_scheme_targets(
+                    st,
+                    def_id,
+                    victim,
+                    contact,
+                    def_start_norm,
+                    ps,
+                    pc,
+                    success,
+                    scheme,
+                    d,
+                );
+                let eval = tackle_eval_combo(
+                    st,
+                    &entry,
+                    def_id,
+                    victim,
+                    t,
+                    t_prime,
+                    contact,
+                    subject_target,
+                    carrier_target,
+                    &outcome,
+                    scheme,
+                );
+                #[cfg(all(test))]
+                if let Err(reason) = &eval {
+                    diag_gate[*reason as usize] += 1;
+                }
+                if let Ok(choice) = eval {
+                    let k = HighlightKind::Tackle.code();
+                    {
+                        let tally = &mut st.motion_probe.tackle_plan[tally_idx];
+                        tally.primary += 1;
+                        tally.primary_endpoint_offset += 1;
+                        let di = ((t_prime - TACKLE_PLAN_T_PRIMES[0]) / motion::SIM_DT).round()
+                            as usize;
+                        if di < tally.primary_duration_counts.len() {
+                            tally.primary_duration_counts[di] += 1;
+                        }
+                        tally.primary_scheme_counts[choice.scheme.code()] += 1;
+                        if t_prime > TACKLE_PLAN_T_PRIMES[0] + 1e-9 {
+                            tally.primary_extended_t += 1;
+                        }
+                    }
+                    if t_prime > TACKLE_PLAN_T_PRIMES[0] + 1e-9 {
+                        st.motion_probe.highlight_repair_extended_t[k] += 1;
+                    }
+                    st.motion_probe.highlight_primary_endpoint_offset[k] += 1;
+                    return TacklePlanResult::Primary(choice);
+                }
+            }
+        }
+    }
+
+    // ---- fallback：MoveEnd（全组合选总移动最小；平局按迭代顺序） ----
+    //
+    // **dead-by-construction（S5b.2 明确）**：主计划上面已遍历**同一** `T' × scheme × d`
+    // 组合空间且使用**同一**准入门；主计划失败 ⇔ 全部组合失败 ⇒ MoveEnd 的可行集必为空。
+    // 因此当前实现 `M` 恒为 0，三态实际退化为 `Primary / Infeasible`；保留 MoveEnd 路径
+    // 是预注册要求，并为将来改变主计划剪枝/准入留出语义位置。计数恒等式 `F=M+R`
+    // （`E=0`）不受影响。
+    st.motion_probe.tackle_plan[tally_idx].fallback_attempts += 1;
+    let mut best: Option<(f64, TackleChoice)> = None;
+    for &t_prime in TACKLE_PLAN_T_PRIMES.iter() {
+        let Some(contact) = tackle_actual_intersection(
+            &entry.motion[def_id as usize],
+            &entry.motion[victim as usize],
+            ps,
+            pc,
+            victim_pos,
+            t_prime,
+        ) else {
+            continue;
+        };
+        let outcome = tackle_contact_outcome(def_id, victim, def_pos, contact, success);
+        for &scheme in TACKLE_SCHEMES.iter() {
+            for &d in TACKLE_PLAN_DISTS.iter() {
+                let (subject_target, carrier_target) = tackle_plan_scheme_targets(
+                    st,
+                    def_id,
+                    victim,
+                    contact,
+                    def_start_norm,
+                    ps,
+                    pc,
+                    success,
+                    scheme,
+                    d,
+                );
+                let Ok(choice) = tackle_eval_combo(
+                    st,
+                    &entry,
+                    def_id,
+                    victim,
+                    t,
+                    t_prime,
+                    contact,
+                    subject_target,
+                    carrier_target,
+                    &outcome,
+                    scheme,
+                ) else {
+                    continue;
+                };
+                let score = tackle_move_score(
+                    primary_contact_ref,
+                    contact,
+                    subject_target,
+                    carrier_target,
+                );
+                let better = match &best {
+                    None => true,
+                    Some((best_score, _)) => {
+                        score < *best_score - TACKLE_MOVE_TIE_EPS_M
+                    }
+                };
+                if better {
+                    best = Some((score, choice));
+                }
+            }
+        }
+    }
+    if let Some((_, choice)) = best {
+        note_highlight_repair(
+            st,
+            HighlightKind::Tackle,
+            HighlightRepair::MoveEnd,
+            t,
+            false,
+            true,
+        );
+        st.motion_probe.tackle_plan[tally_idx].move_end += 1;
+        TacklePlanResult::MoveEnd(choice)
+    } else {
+        // report-only 定位（仅测试构建）：长尾 seed 的 Infeasible 是「无交点」还是
+        // 「有交点但全组合被某道门拒」。不改变生产行为。
+        #[cfg(all(test))]
+        println!(
+            "[S5b2 infeasible] t={t:.3} success={success} def={def_id} victim={victim} \
+             raw_def={def_pos:?} raw_victim={victim_pos:?} \
+             entry_def={ps:?} entry_victim={pc:?} \
+             heading_def={:.4} heading_victim={:.4} inter_ts={diag_inter_ts} \
+             gate[actual_s,actual_c,written,gap,cap]={diag_gate:?}",
+            entry.motion[def_id as usize].heading,
+            entry.motion[victim as usize].heading,
+        );
+        note_highlight_repair(
+            st,
+            HighlightKind::Tackle,
+            HighlightRepair::Infeasible,
+            t,
+            false,
+            false,
+        );
+        st.motion_probe.tackle_plan[tally_idx].infeasible += 1;
+        TacklePlanResult::Infeasible
+    }
+}
 
 /// S5b-a：**只读 check-only** 对账（零 RNG、零状态变更）。
 ///
@@ -5348,6 +6159,7 @@ struct HighlightIntent {
 }
 
 /// S4：前视结果（真实 `t_end` 的连续值）。
+#[derive(Clone)]
 struct ParticipantEnds {
     t_end: f64,
     /// 与 `HighlightIntent::plans` 同序的锚点（归一化）。
@@ -9512,52 +10324,73 @@ fn emit_tackle_highlight_impl(
         (rng.next_u64() % 100) < (TACKLE_SUCCESS_RATE * 100.0) as u64
     };
     let result = if success { "success" } else { "fail" };
-    let (loose_x, loose_y) = deflect_point(
-        def_pos.0, def_pos.1, victim_pos.0, victim_pos.1,
-        TACKLE_DEFLECT_DISTANCE, def_id, victim,
-    );
-    // 抢断结算空间分离：subject/carrier 不再同落接触点（观感：两圆点叠一个、号码糊）。
-    // 终点随事件发出，viewer 在 tackle 演绎里把两人分别画到各自终点——两端一致、不引入额外跳变。
-    let (subject_end, carrier_end) = tackle_settle_points(victim_pos, def_pos, success);
-    // P34（#53）：结算点 `subject_end`/`carrier_end` 是**跨队**分离（抢断者 vs 被抢者），
-    // proposal 明确列为 out of scope（`player_overlap` 只查同队）。被抢者结算点与**其本方
-    // 队友**的间距由后续拍的统一分离负责——本拍此处不动，避免与 def↔victim 的跨队结算间距
-    // 硬门（`tackle_stream_participants_not_overlapping`）冲突。
-    let t_end = t + DECISION_DT;
-    // P30（D1）：设置三层 cooldown 中的两层——defender 级（同一防守者不连抢）+ pair 级
+    // S5b.2：每个进入 tackle emit 入口的候选恰计一次（success/fail 都计入分母；
+    // Infeasible 也先计入 C，之后进 fallback）。`P1/P2` 的分母 = 该类型全部候选。
+    note_highlight_candidate(st, HighlightKind::Tackle);
+    let tally_idx = if success { 1usize } else { 0usize };
+    st.motion_probe.tackle_plan[tally_idx].candidates += 1;
+
+    // P30（D1）：三层 cooldown 中的两层——defender 级（同一防守者不连抢）+ pair 级
     // （同一对不立即重复接触）。全局 foul 冷却由犯规路径设置。cooldown 只改变后续打分。
+    //
+    // S4：possession/transition 属于前视纯输入闭包，必须在 lookahead 之前提交。
+    // S5b.2 的 Infeasible 不发射事件 ⇒ 先存快照、失败时逐项回滚（入口 success roll
+    // 已消费，按预注册不回滚、不重抽）。
+    let rollback = TackleEntrySnapshot {
+        possession: st.possession,
+        transition: st.transition,
+        tackle_cooldown: st.tackle_cooldown,
+        last_contact_pair: st.last_contact_pair,
+        contact_age_ticks: st.contact_age_ticks,
+    };
     st.tackle_cooldown[def_id as usize] = TACKLE_COOLDOWN_TICKS;
     st.last_contact_pair = Some((def_id, victim));
     st.contact_age_ticks = 0;
     // tackle 成功：在 tackle 高亮起点 tick 即武装 transition（接触即得球权，全队前压/回撤立即生效）。
-    // S4：这些字段属于前视纯输入闭包（possession/transition），必须在 lookahead 之前提交，
-    // 否则前视与 scheduler 的刷新会看到不同的队形目标。
     if success {
         st.possession = if def_id <= 10 { 0 } else { 1 };
         st.transition = Some(Transition { ticks_left: TRANSITION_TICKS, attacking: if def_id <= 10 { 0 } else { 1 }, source: TransitionSource::Tackle });
     }
-    let outcome = if success {
-        HighlightOutcome::TackleSuccess {
-            def: def_id,
-            loose: (loose_x, loose_y),
-            contact: victim_pos,
+
+    // S5b.2：plan-time `T'` / 接触交点 / 端点方案；主计划失败 → MoveEnd → Infeasible。
+    let choice = match plan_tackle_highlight(st, t, def_id, victim, def_pos, victim_pos, success) {
+        TacklePlanResult::Primary(choice) | TacklePlanResult::MoveEnd(choice) => choice,
+        TacklePlanResult::Infeasible => {
+            // 回滚入口快照：不发射事件/高亮/movers，不改变控球/转换/冷却。
+            st.possession = rollback.possession;
+            st.transition = rollback.transition;
+            st.tackle_cooldown = rollback.tackle_cooldown;
+            st.last_contact_pair = rollback.last_contact_pair;
+            st.contact_age_ticks = rollback.contact_age_ticks;
+            let _ = obs;
+            return;
         }
-    } else {
-        HighlightOutcome::TackleFail { victim, contact: victim_pos }
     };
-    // S4：双方目标 = 静态结算点；`subject_end/carrier_end` = 分离后连续积分结果。
+    let TackleChoice {
+        t_prime,
+        contact,
+        subject_target,
+        carrier_target,
+        outcome,
+        ends,
+        ..
+    } = choice;
+    debug_assert!((ends.t_end - (t + t_prime)).abs() <= 1e-12);
+
+    // 与 `tackle_eval_combo` 完全同构的 intent（目标 / ball_end / outcome 相同）：
+    // `subject_end/carrier_end` = 该计划 `live_lookahead`（含分离）到 `t + T'` 的结果。
     let intent = HighlightIntent {
         t_start: t,
         plans: vec![
             ParticipantPlan {
                 id: victim,
-                target: carrier_end,
+                target: carrier_target,
                 mode: MotionMode::Chase,
                 arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: def_id,
-                target: subject_end,
+                target: subject_target,
                 mode: MotionMode::Chase,
                 arrive: ArriveMode::Impact,
             },
@@ -9565,9 +10398,22 @@ fn emit_tackle_highlight_impl(
         ball_end: outcome_ball_end(&outcome),
         outcome: outcome.clone(),
     };
-    let ends = live_lookahead(st, &intent, t_end);
-    let subject_end_final = ends.anchor(def_id).unwrap_or(subject_end);
-    let carrier_end_final = ends.anchor(victim).unwrap_or(carrier_end);
+    let subject_end_final = ends.anchor(def_id).unwrap_or(subject_target);
+    let carrier_end_final = ends.anchor(victim).unwrap_or(carrier_target);
+    // success 的 loose 按交点重算；fail 不适用（保留同一几何计算只为事件字段兼容，
+    // viewer 的 fail 分支球停接触点）。
+    let (loose_x, loose_y) = match &outcome {
+        HighlightOutcome::TackleSuccess { loose, .. } => *loose,
+        _ => deflect_point(
+            def_pos.0,
+            def_pos.1,
+            contact.0,
+            contact.1,
+            TACKLE_DEFLECT_DISTANCE,
+            def_id,
+            victim,
+        ),
+    };
     st.highlight = Some(Highlight::from_ends(&intent, &ends, outcome, None));
     note_highlight_infeasible(st, &ends);
     if !st.segment_mode {
@@ -9606,8 +10452,10 @@ fn emit_tackle_highlight_impl(
     let event = Event {
         t, type_: EventType::Tackle, subject: def_id,
         carrier: Some(victim),
-        x: def_pos.0, y: def_pos.1, x2: Some(victim_pos.0), y2: Some(victim_pos.1),
+        x: def_pos.0, y: def_pos.1, x2: Some(contact.0), y2: Some(contact.1),
         result: Some(result.to_string()),
+        // S5b.2：事件接触点 = 双方可达集交点；`carrier_from` 保留实际起点。
+        duration: Some(t_prime),
         loose_x: Some(loose_x), loose_y: Some(loose_y),
         carrier_from_x: Some(victim_pos.0), carrier_from_y: Some(victim_pos.1),
         subject_end_x: Some(subject_end_final.0), subject_end_y: Some(subject_end_final.1),
@@ -11565,7 +12413,7 @@ fn match_events_demo(seed: u64, config: MatchConfig) -> Vec<Event> {
           lead: Option<f64>, rx: Option<f64>, ry: Option<f64>,
           score: Option<String>, detail: Option<String>,
           players: Option<Vec<(i32, f64, f64)>>) -> Event {
-        Event { t, type_, subject, x, y, from, to, interceptor: None, carrier: None, x2, y2, result, speed, touch_freq, lead, receiver_x: rx, receiver_y: ry, loose_x: None, loose_y: None, carrier_from_x: None, carrier_from_y: None, subject_end_x: None, subject_end_y: None, carrier_end_x: None, carrier_end_y: None, keeper_x: None, keeper_y: None, score, detail, card: None, h: None, out_pos: None, out_side: None, players, movers: None, main: None, ball: None, dt: None }
+        Event { t, type_, subject, x, y, from, to, interceptor: None, carrier: None, x2, y2, result, speed, touch_freq, lead, receiver_x: rx, receiver_y: ry, loose_x: None, loose_y: None, carrier_from_x: None, carrier_from_y: None, subject_end_x: None, subject_end_y: None, carrier_end_x: None, carrier_end_y: None, keeper_x: None, keeper_y: None, score, detail, card: None, h: None, out_pos: None, out_side: None, players, movers: None, main: None, ball: None, dt: None, duration: None }
     }
 
     // 初始站位（唯一一次 lineup）
@@ -11627,6 +12475,7 @@ fn match_events_demo(seed: u64, config: MatchConfig) -> Vec<Event> {
         out_pos: None, out_side: None,
         players: None,
         movers: None, main: None, ball: None, dt: None,
+        duration: None,
     });
 
     // 6. shot（saved）：6 从 (0.60,0.40) 射向球门内偏左（y2=0.47，门将扑向该侧救下），被扑
@@ -11651,6 +12500,7 @@ fn match_events_demo(seed: u64, config: MatchConfig) -> Vec<Event> {
         carrier_end_x: None, carrier_end_y: None, keeper_x: None, keeper_y: None,
         out_pos: None, out_side: None,
         players: None, movers: None, main: None, ball: None, dt: None,
+        duration: None,
     });
     t += 1.0;
     events.push(ev(t, EventType::Pass, 6, 0.44, 0.42, Some(6), Some(9), Some(0.48), Some(0.46),
@@ -15914,10 +16764,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S4 事件端点间距；S5b.2 可达性/修复迁移（不得静默删）"]
     fn tackle_stream_participants_not_overlapping() {
-        // 事件流级断言：每个带 subject_end/carrier_end 的 tackle（引擎当前必发）两终点间距 ≥ GAP×0.9
-        // S5b-a 已将 tackle repair 回退到 HEAD；本门按任务移交 S5b.2（不得删除或放宽 0.027m）。
+        // 事件流级断言：每个带 subject_end/carrier_end 的 tackle 两终点间距 ≥ GAP×0.9
+        // （S5b.2 恢复该门：主计划 `tackle_anchor_gap ≥ 0.029`；判据 0.027m 不得放松）。
+        // 读 JSON（4 位小数）而不是内存值——序列化后仍需过门。
         let mut seen = 0usize;
         for seed in 1..30u64 {
             let cfg = MatchConfig::default_();
@@ -15935,6 +16785,450 @@ mod tests {
             }
         }
         assert!(seen > 0, "没有任何 seed 产出带结算终点的 tackle");
+    }
+
+    // ---- C1a S5b.2：计划常量 / 接触交点 / duration / 三态回滚 ----
+
+    #[test]
+    fn tackle_plan_constants_match_prereg() {
+        assert_eq!(
+            TACKLE_PLAN_T_PRIMES,
+            [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2]
+        );
+        assert_eq!(
+            TACKLE_PLAN_DISTS,
+            [1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.4, 4.0, 4.4, 4.8]
+        );
+        assert!((TACKLE_PLAN_GAP_MIN_NORM - 0.029).abs() <= 1e-12);
+        assert!(
+            (TACKLE_PLAN_T_PRIMES[7] - motion::HIGHLIGHT_T_MAX_S).abs() <= 1e-12,
+            "T' 上限必须 = HIGHLIGHT_T_MAX_S"
+        );
+        assert_eq!(TACKLE_INTERSECTION_SCAN_DIV, 256);
+        assert_eq!(TACKLE_INTERSECTION_BISECT_ITERS, 24);
+        // 主计划/平局顺序：0R, 0, 1, 2, 3。
+        let codes: Vec<usize> = TACKLE_SCHEMES.iter().map(|s| s.code()).collect();
+        assert_eq!(codes, vec![0, 1, 2, 3, 4]);
+        assert!(TackleScheme::R0.helper_code().is_none());
+        assert_eq!(TackleScheme::S0.helper_code(), Some(0));
+        assert_eq!(TackleScheme::S3.helper_code(), Some(3));
+    }
+
+    #[test]
+    fn tackle_anchor_gap_helper_none_and_value() {
+        let st = s3c_match_state();
+        let intent = HighlightIntent {
+            t_start: 1.0,
+            plans: vec![
+                ParticipantPlan {
+                    id: 9,
+                    target: (0.60, 0.50),
+                    mode: MotionMode::Chase,
+                    arrive: ArriveMode::Impact,
+                },
+                ParticipantPlan {
+                    id: 11,
+                    target: (0.58, 0.50),
+                    mode: MotionMode::Chase,
+                    arrive: ArriveMode::Impact,
+                },
+            ],
+            ball_end: (0.60, 0.50),
+            outcome: HighlightOutcome::TackleFail {
+                victim: 9,
+                contact: (0.60, 0.50),
+            },
+        };
+        let ends = live_lookahead(&st, &intent, 2.0);
+        let gap = tackle_anchor_gap(&intent.plans, &ends).expect("两个参与者应有端点间距");
+        assert!(gap.is_finite() && gap >= 0.0);
+        assert!(
+            tackle_anchor_gap(&intent.plans[..1], &ends).is_none(),
+            "少于两个参与者必须返回 None"
+        );
+    }
+
+    #[test]
+    fn tackle_r0_targets_match_result_semantics() {
+        // 0R（结果感知）：success → carrier 沿 +â 外移、subject 停在交点；
+        // fail → subject 沿 −â 外移、carrier 停在交点。â 由 entry 双方起点决定。
+        let st = s3c_match_state();
+        let contact = (0.5, 0.5);
+        let def_start = (0.0, 0.0);
+        let ps = (0.0, 0.0);
+        let pc = (10.0, 0.0); // â = +x（米制）
+        let d = 2.0;
+        let (s_ok, c_ok) = tackle_plan_scheme_targets(
+            &st,
+            11,
+            9,
+            contact,
+            def_start,
+            ps,
+            pc,
+            true,
+            TackleScheme::R0,
+            d,
+        );
+        assert_eq!(s_ok, contact, "success：subject 必须停在交点");
+        assert!(
+            c_ok.0 > contact.0,
+            "success：carrier 应沿 +x 外移（got {:?}）",
+            c_ok
+        );
+        let (s_fail, c_fail) = tackle_plan_scheme_targets(
+            &st,
+            11,
+            9,
+            contact,
+            def_start,
+            ps,
+            pc,
+            false,
+            TackleScheme::R0,
+            d,
+        );
+        assert_eq!(c_fail, contact, "fail：carrier 必须停在交点");
+        assert!(
+            s_fail.0 < contact.0,
+            "fail：subject 应沿 −x 外移（got {:?}）",
+            s_fail
+        );
+        // 退化（双方起点重合）：轴向 +x，确定性。
+        let (s_deg, c_deg) = tackle_plan_scheme_targets(
+            &st,
+            11,
+            9,
+            contact,
+            def_start,
+            ps,
+            ps,
+            true,
+            TackleScheme::R0,
+            d,
+        );
+        assert_eq!(s_deg, contact);
+        assert!(c_deg.0 > contact.0, "退化轴向应为 +x");
+    }
+
+    #[test]
+    fn tackle_contact_intersection_prefers_nearest_and_larger_u_on_tie() {
+        // 单位线段 p_s=(0,0) → p_c=(1,0)；可达区间 [0.2,0.4] ∪ [0.6,0.8]。
+        let p_s = (0.0, 0.0);
+        let p_c = (1.0, 0.0);
+        let ok = |u: f64| {
+            (0.2 - 1e-12..=0.4 + 1e-12).contains(&u)
+                || (0.6 - 1e-12..=0.8 + 1e-12).contains(&u)
+        };
+        let pred = |p: (f64, f64)| ok(p.0);
+        // c0 恰在两区间等距处 ⇒ 平局取较大 u（0.6）。
+        let got =
+            tackle_scan_intersection(p_s, p_c, (0.5, 0.0), pred).expect("应有交点");
+        let got_m = motion::metric::norm_to_m(got.0, got.1);
+        assert!(
+            (got_m.0 - 0.6).abs() <= 1e-6,
+            "等距平局应取较大 u=0.6，实得 {}",
+            got_m.0
+        );
+        // 原接触点落在左区间内部 ⇒ 取它（最近）。
+        let got2 =
+            tackle_scan_intersection(p_s, p_c, (0.25, 0.0), pred).expect("应有交点");
+        let got2_m = motion::metric::norm_to_m(got2.0, got2.1);
+        assert!(
+            (got2_m.0 - 0.25).abs() <= 1e-6,
+            "应取最近的 u=0.25，实得 {}",
+            got2_m.0
+        );
+        // 确定性：同输入逐位同输出。
+        let again = tackle_scan_intersection(p_s, p_c, (0.5, 0.0), pred).unwrap();
+        assert_eq!(got, again, "扫描必须确定性");
+        // 无区间 ⇒ None。
+        assert!(tackle_scan_intersection(p_s, p_c, (0.5, 0.0), |_| false).is_none());
+        // 禁外推：c0 在线段外时仍只返回 [0,1] 内的点。
+        let outside = tackle_scan_intersection(p_s, p_c, (-1.0, 0.0), pred).unwrap();
+        let outside_m = motion::metric::norm_to_m(outside.0, outside.1);
+        assert!((0.0..=1.0).contains(&outside_m.0));
+    }
+
+    #[test]
+    fn tackle_contact_uses_actual_heading_not_bestcase() {
+        // 双方零速、均朝 −x；防守者在 x=0，被抢者在 x=1.0。候选交点 q=0.75。
+        // 被抢者距 q 仅 0.25m（精确到达半径内）实际可达；防守者背对 +x，0.5s 内先沿
+        // 错误方向加减速，实际可达集只覆盖起点附近 ⇒ B 口径无交点。
+        // best-case（面向目标）下防守者可推进 ~0.88m，双方可达集有交。
+        let entry_s = motion::MotionState {
+            pos_m: (0.0, 0.0),
+            vel_mps: (0.0, 0.0),
+            heading: std::f64::consts::PI,
+            mode: MotionMode::Chase,
+        };
+        let entry_c = motion::MotionState {
+            pos_m: (1.0, 0.0),
+            vel_mps: (0.0, 0.0),
+            heading: std::f64::consts::PI,
+            mode: MotionMode::Chase,
+        };
+        let q_norm = motion::metric::m_to_norm((0.75, 0.0));
+        assert!(
+            tackle_actual_reach_ok(&entry_c, q_norm, 0.5),
+            "被抢者距 q 在精确到达半径内，应可达"
+        );
+        assert!(
+            !tackle_actual_reach_ok(&entry_s, q_norm, 0.5),
+            "背对目标的实际 heading 不应到达 0.75m 处（best-case 才会）"
+        );
+        let got = tackle_actual_intersection(
+            &entry_s,
+            &entry_c,
+            entry_s.pos_m,
+            entry_c.pos_m,
+            (1.0, 0.0),
+            0.5,
+        );
+        if let Some(i) = got {
+            let i_m = motion::metric::norm_to_m(i.0, i.1);
+            assert!(
+                tackle_actual_reach_ok(&entry_s, i, 0.5)
+                    && tackle_actual_reach_ok(&entry_c, i, 0.5),
+                "交点必须由双方 actual-heading 谓词同时通过（B 口径）；i={i_m:?}"
+            );
+        }
+        // 对照：best-case `reachable`（面向目标）可覆盖该点。
+        let best = motion::reachable(
+            entry_s.pos_m,
+            (0.0, 0.0),
+            (0.75, 0.0),
+            0.5,
+            MotionMode::Chase,
+            ArriveMode::Impact,
+        );
+        assert!(best.reachable, "best-case reachable 应通过（对照口径）");
+    }
+
+    /// 构造一个远离其他球员的 tackle 入口状态（双方在中场附近）。
+    fn tackle_fixture(def_pos: (f64, f64), victim_pos: (f64, f64)) -> MatchState {
+        let mut st = s3c_match_state();
+        st.possession = 0;
+        st.carrier = 9;
+        set_player_pos_norm(&mut st, 11, def_pos);
+        set_player_pos_norm(&mut st, 9, victim_pos);
+        sync_pos_m_from_pos(&mut st);
+        st
+    }
+
+    #[test]
+    fn tackle_event_writes_duration_and_intersection() {
+        let mut st = tackle_fixture((0.62, 0.50), (0.65, 0.50));
+        // 预置另一对冷却之外的字段值，成功计划必须覆盖它们。
+        st.possession = 1;
+        let mut rng = SeededRng::new(7);
+        let mut events = Vec::new();
+        let t = 1.0;
+        emit_tackle_highlight_impl(
+            &mut st,
+            &mut rng,
+            &mut events,
+            t,
+            DECISION_DT,
+            11,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+        );
+        let tackles: Vec<&Event> = events
+            .iter()
+            .filter(|e| e.type_ == EventType::Tackle)
+            .collect();
+        assert_eq!(tackles.len(), 1, "可行几何应发射一条 tackle 事件");
+        let e = tackles[0];
+        let dur = e.duration.expect("tackle 必须写 duration");
+        assert!(
+            (0.5 - 1e-9..=1.2 + 1e-9).contains(&dur),
+            "duration={dur} 越界"
+        );
+        assert!(
+            ((dur - 0.5) / 0.1 - ((dur - 0.5) / 0.1).round()).abs() <= 1e-9,
+            "duration={dur} 不在 0.1s 网格"
+        );
+        let h = st.highlight.as_ref().expect("可行计划应建立高亮");
+        assert!(
+            (h.t_end - (t + dur)).abs() <= 1e-12,
+            "高亮终点 {} != t+duration {}",
+            h.t_end,
+            t + dur
+        );
+        let contact = match &h.outcome {
+            HighlightOutcome::TackleSuccess { contact, .. }
+            | HighlightOutcome::TackleFail { contact, .. } => *contact,
+            other => panic!("tackle 高亮 outcome 非 tackle 两态：{other:?}"),
+        };
+        assert_eq!((e.x2.unwrap(), e.y2.unwrap()), contact, "x2/y2 必须写接触交点");
+        // 端点间距 ≥0.029（与 0.027 门同源）。
+        let gap = dist_norm(
+            (e.subject_end_x.unwrap(), e.subject_end_y.unwrap()),
+            (e.carrier_end_x.unwrap(), e.carrier_end_y.unwrap()),
+        );
+        assert!(gap >= TACKLE_PLAN_GAP_MIN_NORM, "端点间距 {gap:.6} < 0.029");
+        // carrier_from 保留实际起点。
+        assert_eq!(
+            (e.carrier_from_x.unwrap(), e.carrier_from_y.unwrap()),
+            (0.65, 0.50)
+        );
+        // success 的 loose 必须按交点重算（不是 victim_pos 的旧弹开点）。
+        if let HighlightOutcome::TackleSuccess { loose, .. } = &h.outcome {
+            assert_eq!((e.loose_x.unwrap(), e.loose_y.unwrap()), *loose);
+        }
+        // 计划只消费入口 success roll（一次 next_u64）。
+        let mut expected = SeededRng::new(7);
+        let _ = expected.next_u64();
+        assert_eq!(
+            rng.state(),
+            expected.state(),
+            "tackle 规划/回滚不得消费额外 RNG"
+        );
+    }
+
+    #[test]
+    fn tackle_no_intersection_infeasible_rolls_back() {
+        // 100m 相距：0.5–1.2s 内双方可达集不相交 ⇒ Infeasible。
+        let mut st = tackle_fixture((0.02, 0.50), (0.98, 0.50));
+        st.possession = 1;
+        st.transition = Some(Transition {
+            ticks_left: 9,
+            attacking: 1,
+            source: TransitionSource::Tackle,
+        });
+        st.tackle_cooldown[11] = 3;
+        st.last_contact_pair = Some((5, 6));
+        st.contact_age_ticks = 7;
+        let before_possession = st.possession;
+        let before_transition = st.transition;
+        let before_cooldown = st.tackle_cooldown;
+        let before_pair = st.last_contact_pair;
+        let before_age = st.contact_age_ticks;
+        let mut rng = SeededRng::new(11);
+        let mut expected = SeededRng::new(11);
+        let _ = expected.next_u64(); // 入口 success roll 已消费，不回滚
+        let mut events = Vec::new();
+        emit_tackle_highlight_impl(
+            &mut st,
+            &mut rng,
+            &mut events,
+            1.0,
+            DECISION_DT,
+            11,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+        );
+        assert!(events.is_empty(), "Infeasible 不得发射事件");
+        assert!(st.highlight.is_none(), "Infeasible 不得建立高亮");
+        assert_eq!(st.possession, before_possession, "possession 未回滚");
+        assert_eq!(st.transition, before_transition, "transition 未回滚");
+        assert_eq!(st.tackle_cooldown, before_cooldown, "cooldown 未回滚");
+        assert_eq!(st.last_contact_pair, before_pair, "last_contact_pair 未回滚");
+        assert_eq!(st.contact_age_ticks, before_age, "contact_age_ticks 未回滚");
+        assert_eq!(rng.state(), expected.state(), "回滚不得重抽/补偿 RNG");
+        // 三态计数：C=1、P=0、F=1、M=0、R=1、E=0（按 result 索引之一）。
+        let total_c: u64 = st.motion_probe.tackle_plan.iter().map(|t| t.candidates).sum();
+        let total_f: u64 = st
+            .motion_probe
+            .tackle_plan
+            .iter()
+            .map(|t| t.fallback_attempts)
+            .sum();
+        let total_m: u64 = st.motion_probe.tackle_plan.iter().map(|t| t.move_end).sum();
+        let total_r: u64 = st
+            .motion_probe
+            .tackle_plan
+            .iter()
+            .map(|t| t.infeasible)
+            .sum();
+        assert_eq!((total_c, total_f, total_m, total_r), (1, 1, 0, 1));
+        for t in &st.motion_probe.tackle_plan {
+            assert_eq!(t.candidates, t.primary + t.fallback_attempts);
+            assert_eq!(t.fallback_attempts, t.move_end + t.infeasible);
+        }
+    }
+
+    /// **S5b.2 / L4**：`success=true` 的 Infeasible 几何也必须逐项回滚 possession /
+    /// transition / cooldown / contact pair / age（入口 success roll 已消费、不回滚）。
+    ///
+    /// 几何：双方相距 ~100m，任何 `T'` 都不可能有双方可达交点 ⇒ 必 Infeasible；
+    /// success 由几何 sigmoid + 入口 roll 决定，故遍历 RNG seed 找到
+    /// `tackle_plan[1].candidates == 1`（success 通道）。找到后直接断言：不发射
+    /// 事件/高亮；快照逐项恢复；RNG 只消费入口一次 roll；success 三态计数
+    /// `C=1,F=1,M=0,R=1`。
+    #[test]
+    fn tackle_infeasible_success_rolls_back_possession_and_transition() {
+        let mut found = false;
+        for seed in 0..500u64 {
+            let mut st = tackle_fixture((0.02, 0.50), (0.98, 0.50));
+            // success 通道会写 possession=away(1)/transition=Tackle(ticks=4)；
+            // 入口快照刻意取不同值，证明回滚不是“恰好相同”。
+            st.possession = 0;
+            st.transition = Some(Transition {
+                ticks_left: 9,
+                attacking: 0,
+                source: TransitionSource::Tackle,
+            });
+            st.tackle_cooldown[11] = 3;
+            st.last_contact_pair = Some((5, 6));
+            st.contact_age_ticks = 7;
+            let mut rng = SeededRng::new(seed);
+            let mut events = Vec::new();
+            emit_tackle_highlight_impl(
+                &mut st,
+                &mut rng,
+                &mut events,
+                1.0,
+                DECISION_DT,
+                11,
+                &mut observation::BehaviorObservationRecorder::disabled(),
+            );
+            if st.motion_probe.tackle_plan[1].candidates == 1 {
+                assert!(events.is_empty(), "Infeasible 不得发射事件（seed {seed}）");
+                assert!(
+                    st.highlight.is_none(),
+                    "Infeasible 不得建立高亮（seed {seed}）"
+                );
+                assert_eq!(st.possession, 0, "success 通道 possession 未回滚（seed {seed}）");
+                assert_eq!(
+                    st.transition,
+                    Some(Transition {
+                        ticks_left: 9,
+                        attacking: 0,
+                        source: TransitionSource::Tackle,
+                    }),
+                    "success 通道 transition 未回滚（seed {seed}）"
+                );
+                assert_eq!(st.tackle_cooldown[11], 3, "cooldown 未回滚（seed {seed}）");
+                assert_eq!(
+                    st.last_contact_pair,
+                    Some((5, 6)),
+                    "last_contact_pair 未回滚（seed {seed}）"
+                );
+                assert_eq!(
+                    st.contact_age_ticks, 7,
+                    "contact_age_ticks 未回滚（seed {seed}）"
+                );
+                let mut expected = SeededRng::new(seed);
+                let _ = expected.next_u64();
+                assert_eq!(
+                    rng.state(),
+                    expected.state(),
+                    "规划/回滚不得消费额外 RNG（seed {seed}）"
+                );
+                let t = &st.motion_probe.tackle_plan[1];
+                assert_eq!(
+                    (t.candidates, t.primary, t.fallback_attempts, t.move_end, t.infeasible),
+                    (1, 0, 1, 0, 1),
+                    "success 通道三态计数不符（seed {seed}）"
+                );
+                found = true;
+                break;
+            }
+        }
+        assert!(
+            found,
+            "500 个 RNG seed 内未找到 success=true 的 Infeasible 样本——success 通道回滚未被直接覆盖"
+        );
     }
 
     /// S5b-a2：**pass-only** 修复/拒绝率预算的统一判定。
@@ -16011,6 +17305,7 @@ mod tests {
         let mut rejects = [0u64; 4];
         let mut extended = [0u64; 4];
         let mut moved = [0u64; 4];
+        let mut primary_endpoint_offset = [0u64; 4];
         let mut grid_extends = [0u64; 4];
         let mut check_only_checks = [0u64; 4];
         let mut check_only_failures = [0u64; 4];
@@ -16018,17 +17313,119 @@ mod tests {
         let mut per_seed: Vec<(u64, u64, u64, u64)> = Vec::new();
         let mut worst_repair = (0.0f64, 0u64);
         let mut worst_reject = (0.0f64, 0u64);
+        // S5b.2：tackle 主计划/fallback 三态（0=fail, 1=success）。
+        let mut tackle = [TacklePlanTally::default(), TacklePlanTally::default()];
+        let mut fail_seeds_with_candidates = 0u64;
+        let mut tackle_events = 0usize;
+        let mut tackle_min_gap = f64::INFINITY;
+        let mut duration_counts = [0u64; 8];
+        let mut scheme_counts = [0u64; 5];
         for seed in start..=end {
-            let (_, p) = probe_run(seed, 5400.0, false);
+            let (events, p) = probe_run(seed, 5400.0, false);
             for k in 0..4 {
                 candidates[k] += p.highlight_candidates[k];
                 attempts[k] += p.highlight_repair_attempts[k];
                 rejects[k] += p.highlight_rejections[k];
                 extended[k] += p.highlight_repair_extended_t[k];
                 moved[k] += p.highlight_repair_moved_end[k];
+                primary_endpoint_offset[k] += p.highlight_primary_endpoint_offset[k];
                 grid_extends[k] += p.highlight_grid_extends[k];
                 check_only_checks[k] += p.highlight_check_only_checks[k];
                 check_only_failures[k] += p.highlight_check_only_failures[k];
+            }
+            for r in 0..2 {
+                tackle[r].add_assign(&p.tackle_plan[r]);
+            }
+            if p.tackle_plan[0].candidates > 0 {
+                fail_seeds_with_candidates += 1;
+            }
+            // 逐 seed 恒等式 + 停查（不是 P1/P2 硬门，但超过即停止定位）。
+            for r in 0..2 {
+                let t = &p.tackle_plan[r];
+                assert_eq!(
+                    t.candidates,
+                    t.primary + t.fallback_attempts,
+                    "seed={seed} result_idx={r}: C != P + F（{t:?}）"
+                );
+                assert_eq!(
+                    t.fallback_attempts,
+                    t.move_end + t.infeasible,
+                    "seed={seed} result_idx={r}: F != MoveEnd + Infeasible（E≠0；{t:?}）"
+                );
+                if t.candidates >= 20 {
+                    let fr = t.fallback_attempts as f64 / t.candidates as f64;
+                    if fr > 0.10 {
+                        // 预注册「逐 seed 停查」是**诊断**（不是 P1/P2 硬门）：触发即停止定位
+                        // 长尾 seed。401–600 实测仅 seed 531 触发（边线贴死 + 双方朝向边线，
+                        // 400/400 组合被 actual-heading/ gap 门拒绝；Infeasible 回滚 cooldown
+                        // 使同一对重复评估）。定位与读数见 `notes/s5b2-verification.md` §3.1。
+                        // 这里保留显式报告行；聚合 P1/P2 仍是硬门且本窗绿。出现新 seed 时
+                        // 必须按同一流程重新定位，不得静默忽略。
+                        println!(
+                            "[S5b2 per-seed red] seed={seed} result_idx={r} F/C={fr:.4} \
+                             >10%（C={} F={} M={} R={}）",
+                            t.candidates, t.fallback_attempts, t.move_end, t.infeasible
+                        );
+                    }
+                }
+            }
+            for (r, t) in p.tackle_plan.iter().enumerate() {
+                for (di, n) in t.primary_duration_counts.iter().enumerate() {
+                    duration_counts[di] += n;
+                    let _ = r;
+                }
+                for (si, n) in t.primary_scheme_counts.iter().enumerate() {
+                    scheme_counts[si] += n;
+                }
+            }
+            // L5（report-only）：逐 seed 的 tackle `C/F/R`（三态拆分；不参与青红）。
+            println!(
+                "[S5b2 tackle per-seed] seed={seed} \
+                 fail(C={} P={} F={} M={} R={}) success(C={} P={} F={} M={} R={})",
+                p.tackle_plan[0].candidates,
+                p.tackle_plan[0].primary,
+                p.tackle_plan[0].fallback_attempts,
+                p.tackle_plan[0].move_end,
+                p.tackle_plan[0].infeasible,
+                p.tackle_plan[1].candidates,
+                p.tackle_plan[1].primary,
+                p.tackle_plan[1].fallback_attempts,
+                p.tackle_plan[1].move_end,
+                p.tackle_plan[1].infeasible,
+            );
+            // P3：每个已发射 tackle 的端点间距（内存值 ≥0.029；JSON 4 位后 ≥0.027）。
+            for e in events.iter().filter(|e| e.type_ == EventType::Tackle) {
+                tackle_events += 1;
+                assert!(
+                    e.duration.is_some(),
+                    "seed={seed}: tackle 事件缺 duration（t={}）",
+                    e.t
+                );
+                let dur = e.duration.unwrap();
+                assert!(
+                    (0.5 - 1e-9..=1.2 + 1e-9).contains(&dur),
+                    "seed={seed}: duration={dur} 越界 [0.5,1.2]"
+                );
+                assert!(
+                    ((dur - 0.5) / 0.1 - ((dur - 0.5) / 0.1).round()).abs() <= 1e-9,
+                    "seed={seed}: duration={dur} 不在 0.1s 网格"
+                );
+                let (a, b) = (e.subject_end_x.unwrap(), e.subject_end_y.unwrap());
+                let (c, d) = (e.carrier_end_x.unwrap(), e.carrier_end_y.unwrap());
+                let gap = dist_norm((a, b), (c, d));
+                tackle_min_gap = tackle_min_gap.min(gap);
+                assert!(
+                    gap >= TACKLE_PLAN_GAP_MIN_NORM,
+                    "seed={seed}: t={} tackle 端点间距 {gap:.6} < 0.029",
+                    e.t
+                );
+                let r4 = |v: f64| (v * 1e4).round() / 1e4;
+                let gap_json = dist_norm((r4(a), r4(b)), (r4(c), r4(d)));
+                assert!(
+                    gap_json >= 0.9 * TACKLE_SETTLE_GAP_NORM,
+                    "seed={seed}: t={} tackle 端点间距 JSON 4 位后 {gap_json:.6} < 0.027",
+                    e.t
+                );
             }
             finalize_infeasible += p.highlight_infeasible_count;
             if p.highlight_infeasible_count > 0 {
@@ -16073,12 +17470,115 @@ mod tests {
             "shot check-only 未被覆盖（candidates={} checks={}）",
             candidates[2], check_only_checks[2]
         );
-        // tackle repair 已回退 HEAD 并移交 S5b.2：本片不得有任何 tackle 计数。
-        assert_eq!(
-            (candidates[1], attempts[1], rejects[1]),
-            (0, 0, 0),
-            "tackle 不在本片分母：候选/修复/拒绝计数必须为 0（S5b.2 再启用）"
+        // ---- S5b.2 tackle P1/P2：逐类型 200-seed 合计 ----
+        // 分母 = 该类型全部候选（success/fail 各一）；`F=attempts`（Infeasible 已含），
+        // 审计拆分 `M`/`R`，`E=0` 由逐 seed 恒等式保证。
+        assert!(
+            candidates[1] > 0,
+            "S5b.2 tackle: no_candidates（tackle 分母为 0，禁止 0/0 绿）"
         );
+        assert_eq!(
+            candidates[1],
+            tackle[0].candidates + tackle[1].candidates,
+            "tackle 候选总数与逐结果 tally 不一致"
+        );
+        assert_eq!(
+            attempts[1],
+            tackle[0].fallback_attempts + tackle[1].fallback_attempts,
+            "tackle fallback attempts 与 tally 不一致"
+        );
+        assert_eq!(
+            moved[1],
+            tackle[0].move_end + tackle[1].move_end,
+            "tackle MoveEnd 与 tally 不一致"
+        );
+        // L3：主计划与 MoveEnd 遍历**同一** `T' × scheme × d` 且同一准入门 ⇒ 当前实现
+        // MoveEnd **dead-by-construction**，`M` 必为 0，三态退化为 Primary/Infeasible。
+        // 若未来主计划剪枝/准入改变使 M>0，本断言会红，必须同步更新代码注释与预注册
+        // 说明（这不是物理门，也不是对 M=0 的永久承诺）。
+        assert_eq!(
+            moved[1], 0,
+            "MoveEnd 与主计划同搜索空间：当前实现 M 必须为 0（dead-by-construction；\
+             若改为主计划剪枝后可达，需同步更新注释/预注册）"
+        );
+        assert_eq!(
+            rejects[1],
+            tackle[0].infeasible + tackle[1].infeasible,
+            "tackle Infeasible 与 tally 不一致"
+        );
+        assert_eq!(
+            extended[1],
+            tackle[0].primary_extended_t + tackle[1].primary_extended_t,
+            "tackle X（T'>0.5）与 tally 不一致"
+        );
+        assert_eq!(
+            primary_endpoint_offset[1],
+            tackle[0].primary_endpoint_offset + tackle[1].primary_endpoint_offset,
+            "tackle Y（端点外移）与 tally 不一致"
+        );
+        // 覆盖下限：success/fail 各 ≥200 候选；有 fail 候选的 seed ≥100。
+        assert!(
+            tackle[0].candidates >= 200 && tackle[1].candidates >= 200,
+            "tackle 覆盖不足：C_fail={} C_success={}（各需 ≥200）",
+            tackle[0].candidates,
+            tackle[1].candidates
+        );
+        assert!(
+            fail_seeds_with_candidates >= 100,
+            "含 fail 候选的 seed 数 {} < 100",
+            fail_seeds_with_candidates
+        );
+        assert!(tackle_events > 0, "tackle 事件样本为 0（测试空转）");
+        assert!(
+            tackle_min_gap.is_finite() && tackle_min_gap >= TACKLE_PLAN_GAP_MIN_NORM,
+            "tackle 最小端点间距 {tackle_min_gap:.6} < 0.029"
+        );
+        let check_tackle_type = |label: &str, t: &TacklePlanTally| {
+            assert!(t.candidates > 0, "{label}: no_candidates（禁止 0/0）");
+            let p1 = t.primary as f64 / t.candidates as f64;
+            let p2 = t.fallback_attempts as f64 / t.candidates as f64;
+            let m = t.move_end as f64 / t.candidates as f64;
+            let r = t.infeasible as f64 / t.candidates as f64;
+            let x = t.primary_extended_t as f64 / t.primary.max(1) as f64;
+            let y = t.primary_endpoint_offset as f64 / t.primary.max(1) as f64;
+            println!(
+                "[S5b2 tackle {label}] C={} P={} F={} (M={} R={} E=0) \
+                 P1={p1:.4} P2={p2:.4} M/C={m:.4} R/C={r:.4} X/P={x:.4} Y/P={y:.4}",
+                t.candidates, t.primary, t.fallback_attempts, t.move_end, t.infeasible
+            );
+            assert_eq!(
+                t.candidates,
+                t.primary + t.fallback_attempts,
+                "{label}: C != P + F"
+            );
+            assert_eq!(
+                t.fallback_attempts,
+                t.move_end + t.infeasible,
+                "{label}: F != E + M + R（E≠0）"
+            );
+            assert!(
+                p1 >= 0.95,
+                "{label}: P1 主计划可行率 {p1:.4} < 95%（P={} C={}）",
+                t.primary,
+                t.candidates
+            );
+            assert!(
+                p2 <= 0.05,
+                "{label}: P2 fallback 总率 {p2:.4} > 5%（F={} C={}）",
+                t.fallback_attempts,
+                t.candidates
+            );
+            assert!(
+                t.primary_extended_t <= t.primary && t.primary_endpoint_offset <= t.primary,
+                "{label}: X/Y 必须 ⊆ P"
+            );
+        };
+        check_tackle_type("success", &tackle[1]);
+        check_tackle_type("fail", &tackle[0]);
+        let mut all = TacklePlanTally::default();
+        all.add_assign(&tackle[0]);
+        all.add_assign(&tackle[1]);
+        check_tackle_type("all", &all);
         // finalize H3 对账残差：S4.1G 的**通用预测分离**会在 highlight 的 decision 边界
         // 调整非参与者目标，而前视只复刻真 D 边界（B1）；残差按非退化门 ≤500 次/场断言。
         // **500/场只是防空转的非退化上限**（防「计数器恒 0」的假绿），不是质量门。
@@ -16108,6 +17608,15 @@ mod tests {
                  pass_attempts={a} pass_rejects={r}"
             );
         }
+        println!(
+            "[S5b2 tackle] events={tackle_events} min_gap={tackle_min_gap:.6} \
+             primary_T_prime_counts(0.5..1.2)={duration_counts:?} \
+             primary_scheme_counts(0R,0,1,2,3)={scheme_counts:?}"
+        );
+        println!(
+            "[S5b2 tackle tally] fail={:?} success={:?}",
+            tackle[0], tackle[1]
+        );
     }
 
     /// S5b：`reachable()` 在 emit 使用**真实 T**（`T=0.475`，不得 ceil 到 0.5）。
@@ -17729,8 +19238,12 @@ mod tests {
     #[test]
     fn beat_movers_id_unique_on_tackle_push() {
         use std::collections::HashSet;
-        let mut st = window_state(&[(11, 0.60, 0.50)]); // 防守者 11 贴防被抢者 9（默认 0.9333,0.5）
-        st.pos[8] = (0.97, 0.48); // 同队队友 8 摆在此处：既在跑、又会被分离推动
+        // S5b.2：旧 fixture 的 def/victim 相距 35m（`window_state` 默认 victim 0.9333），
+        // 现在会因无交点 Infeasible ⇒ 无 beat。改为贴身几何 + 队友 8 放在计划 carrier
+        // 终点附近（同队 3.15m 不触发入场分离，但会被 tackle 结算推动）。
+        let mut st = window_state(&[(11, 0.60, 0.50)]);
+        st.pos[9] = (0.62, 0.50);
+        st.pos[8] = (0.59, 0.50); // 同队队友 8：既在跑、又会被分离推动
         crate::sync_pos_m_from_pos(&mut st);
         let mut rng = SeededRng::new(1);
         let mut events = Vec::new();
@@ -19887,32 +21400,32 @@ mod tests {
     /// 把贴边预测提前量 0.75→0.85（见 `motion.rs` 同名常量注释）⇒ **再次重录**
     /// （`/tmp/s3c_stream_record4.log`，本仓内不可自证）。同步落盘
     /// `notes/c1a-slice-streams.json` 的 `s3c` 条目（含 Stage-1/Stage-2a/最终三列）。
-    /// S3c 流指纹（**S5b-a2 重锚**：tackle repair 回退 HEAD + B1 决策门 +
-    /// pass/restart/shot a2 行为；由 `s5a_stream_fingerprint_recorded --nocapture` 实测，
-    /// 日志 `/tmp/s5b_a2_s3c_record.log`，本仓内不可自证；重锚为行为切片的确定性基线，
-    /// 硬门不变——0 投影 + min > -1e-9（物理门 d ≥ 2.2m）+ accept cap；golden 仍待 S8b）。
+    /// S3c 流指纹（**S5b.2 重锚，2026-12-11；post-hoc 单列**：tackle 计划时长/接触
+    /// 交点/端点方案改变全流）。由实现树 `s5a_stream_fingerprint_recorded --nocapture`
+    /// 实测，日志 `/tmp/s5b2_s3c_record.log`（本仓内不可自证）。重锚是确定性基线更新，
+    /// 硬门不变——0 投影 + min > -1e-9（物理门 d ≥ 2.2m）+ accept cap；golden 仍待 S8b。
 pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
-        (1, "3c4a54b19d60b899b3a1e3c40b14ecafc2359da28131885b3de0739833b537c1"),
-        (2, "4874c169b044c5fa078eb4cbf971e003b8ea08d3267d420fb40c8e2f92b23280"),
-        (3, "9b03d9da9e1fc99e326dc94e62f506ef4804304269fba3d65c4343e95dfc5119"),
-        (4, "eeacdfb17e6ab09c8139a298c3ed0231d7ee55081080ba36343681150a0bb18c"),
-        (5, "222cbf281b5b01b56b683493289efebcf0826c9345416ad0167d0f057ac91e42"),
-        (6, "a4e6fb0a260f3334025870036b22b62a54d87c711d12c9516a11adff9526dde2"),
-        (7, "02f6ba401fb13c8330d7b282ff40bcec7e18de94eb8a945f12cfa522cef7328d"),
-        (8, "30841d1e0dec64aaad60f05b98149250f47ee77549553a4b5fcc0f61e1adb21e"),
+        (1, "d0336700b14e471955ac616bfa64c6730176bc9da9a97d22f01ba0f6c47a0db2"),
+        (2, "4479df829f8f2f91d67ee023944d0227f3090ec307cae48f0ddc3e4f725cfe2e"),
+        (3, "f80a12c62a069de8f18d6759cda3bce83d8827656b651828f883349baaa8db73"),
+        (4, "e9d316ee8c6895703bd7d79771a8503fc574fd9577fd657a901b90fe756598a7"),
+        (5, "10cddc81573cc436873fc27795608dda0445d419c7321a583bba917ba1c518f2"),
+        (6, "3920e10403f152a7b2cbc534ed1b2185e2c8853d7d656b38f68683aeed863834"),
+        (7, "4e0b978e8cc5a17cf1c97d9f779a8df90d515b77117e4c345fdd963f5f699177"),
+        (8, "8f9f211dd09f391399813ef662e59c18421af0edec46a601b3bd0a7f7909bea7"),
     ];
 
-    /// S3c 流的事件/beat 计数（**S5b-a2 重锚**：与 `S3C_STREAM_SHA256` 同批实测；
+    /// S3c 流的事件/beat 计数（**S5b.2 重锚**：与 `S3C_STREAM_SHA256` 同批实测；
     /// 硬门不变）。
     pub(crate) const S3C_STREAM_COUNTS: [(u64, usize, usize); 8] = [
-        (1, 33442, 32365),
-        (2, 33419, 32341),
-        (3, 33633, 32557),
-        (4, 33485, 32393),
-        (5, 33526, 32457),
-        (6, 33514, 32456),
-        (7, 33324, 32279),
-        (8, 33585, 32517),
+        (1, 33358, 32318),
+        (2, 33423, 32374),
+        (3, 33362, 32318),
+        (4, 33517, 32457),
+        (5, 33534, 32473),
+        (6, 33341, 32287),
+        (7, 33594, 32550),
+        (8, 33586, 32525),
     ];
 
     /// 零依赖 SHA-256（手写；仅测试用，作全流字节对照）。标准 FIPS 180-4。
@@ -22152,10 +23665,19 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             1,
             "S4.1G 高亮 spill 预演的入口投影应为 1 处；实际调用表：{by_fn:?}"
         );
+        // S5b.2：tackle 计划入口 shadow 也必须做同口径 `SIM_DT` 入场分离
+        //（零速 + actual heading；与 `live_lookahead` 同口径）。它是只读 shadow，
+        // 不提交状态，预算仍是 `A_MAX·SIM_DT²`。
+        assert_eq!(
+            by_fn.get("tackle_entry_shadow").copied().unwrap_or(0),
+            1,
+            "tackle 入口 shadow 的入口投影应为 1 处；实际调用表：{by_fn:?}"
+        );
         let total: usize = by_fn.values().sum();
         assert_eq!(
-            total, 5,
-            "生产段入口投影调用点总数应为 5（4 个生产提交点 + 1 个 S4.1G shadow 预演）；\
+            total, 6,
+            "生产段入口投影调用点总数应为 6（scheduler 2 个交接点 + OpenPlay 重锚 1 + \
+             S4 前视 1 + S4.1G shadow 预演 1 + S5b.2 tackle shadow 1）；\
              实际调用表：{by_fn:?}"
         );
     }
@@ -23847,9 +25369,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// `..._1500_2001_2600.log`，本仓内不可自证），命中
     /// **seed657：first_t=444.5 pair(11,14) first_margin=−0.2072m，
     /// first_accepted_t=444.5，min +0.2095m**。**换样本，不换判据。**
+    /// S5b.2（2026-12-11）：657 在新流无触发。同判据取 **seed574**（A 窗 401–600，
+    /// 本仓内不可自证，`/tmp/s5b2_A401_600_record.log`）：first_t=788.5 pair(1,4)
+    /// first_margin=−0.0668m，first_accepted_t=788.5（OpenPlay 调整，strategy=9）；
+    /// 1500s 窗口内可复现（`/tmp/s5b2_scan574.log`）。**换样本，不换判据。**
     #[test]
     fn s41_feasibility_preview_sees_seed684_risk_at_decision_boundary() {
-        let (_, probe) = probe_run(657, 1500.0, false);
+        let (_, probe) = probe_run(574, 1500.0, false);
         println!(
             "[s41 feasibility] preview_calls={} first_risk_t={:?} pair={:?} margin={:.4}m \
              preview_proj={} preview_inf={} motion_saturated={} preview_min={:.4}m@t={:?} \
@@ -23869,7 +25395,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             probe.first_predictive_accepted_t,
         );
         for (t, margin, pair, proj, inf) in &probe.s41_preview_log {
-            if *t >= 443.9 && *t <= 445.6 {
+            if *t >= 787.9 && *t <= 789.6 {
                 println!(
                     "[s41 feasibility] decision_t={t:.1} predicted_margin={margin:.4}m \
                      pair={pair:?} proj={proj} inf={inf}"
@@ -23878,17 +25404,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         }
         assert_eq!(
             probe.first_predictive_trigger_t,
-            Some(444.5),
-            "1.0s 长窗首次看到风险必须在 decision t=444.5（当前 {:?}）",
+            Some(788.5),
+            "1.0s 长窗首次看到风险必须在 decision t=788.5（当前 {:?}）",
             probe.first_predictive_trigger_t
         );
-        assert_eq!(probe.first_predictive_trigger_pair, Some((11, 14)));
+        assert_eq!(probe.first_predictive_trigger_pair, Some((1, 4)));
         assert!(
             probe.first_predictive_trigger_margin_m < 0.0,
             "长窗预演应看到硬门风险（实测 {:.4}m）",
             probe.first_predictive_trigger_margin_m
         );
-        assert_eq!(probe.first_predictive_accepted_t, Some(444.5));
+        assert_eq!(probe.first_predictive_accepted_t, Some(788.5));
     }
 
     /// **S4.1 回归：贴墙 RestartPrep 前置预测调整**（历史名为 seed684）。
@@ -23899,11 +25425,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// （日志 `/tmp/s5b_a2_pscan_601_1000.log`、`..._2001_2300.log`、
     /// `..._2301_2600.log`，本仓内不可自证），命中 **seed674**（RestartPrep，
     /// first_t=3518.5 pair(5,6) first_margin=−0.2050m，min +0.1805m）。**换样本，不换判据。**
+    /// S5b.2（2026-12-11）：674 在新流 accepted=0。同判据取 **seed482**（A 窗 401–600，
+    /// 本仓内不可自证，`/tmp/s5b2_A401_600_record.log`）：RestartPrep
+    /// first_t=4898.0 pair(1,5) first_margin=−0.1300m，first_accepted_t=4898.0，
+    /// min +0.1348m。**换样本，不换判据。**
     #[test]
     fn s4_1_restart_prep_predictive_separation_seed684() {
-        let (_, probe) = probe_run(674, 5400.0, false);
+        let (_, probe) = probe_run(482, 5400.0, false);
         println!(
-            "[s4.1 seed674] proj={} sep_inf={} boundary_inf={} min_margin={:.4}m pair={:?} t={:?} \
+            "[s4.1 seed482] proj={} sep_inf={} boundary_inf={} min_margin={:.4}m pair={:?} t={:?} \
              previews={} triggers={} accepted={} failed={} first_trigger_t={:?} \
              first_trigger_pair={:?} first_trigger_margin={:.4}m first_accepted_t={:?} strategy={}",
             probe.projection_triggers,
@@ -23924,27 +25454,27 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
         assert_eq!(
             probe.projection_triggers, 0,
-            "seed674 修复后投影触发必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
+            "seed482 修复后投影触发必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
             probe.first_projection_t, probe.first_projection_pair, probe.first_projection_amount_m
         );
         assert_eq!(
             probe.constraint_infeasible_count, 0,
-            "seed674 修复后分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
+            "seed482 修复后分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
             probe.first_infeasible_t, probe.first_infeasible_pair, probe.first_infeasible_amount_m
         );
         assert!(
             probe.min_separation_margin_m > 0.0,
-            "seed674 修复后子步实际余量必须 >0（实测 {:.4}m）",
+            "seed482 修复后子步实际余量必须 >0（实测 {:.4}m）",
             probe.min_separation_margin_m
         );
         assert!(
             probe.predictive_adjust_accepted > 0,
-            "seed674 应由前置预测调整修复（accepted=0，机制未生效）"
+            "seed482 应由前置预测调整修复（accepted=0，机制未生效）"
         );
         assert_eq!(
             probe.first_predictive_accepted_t,
-            Some(3518.5),
-            "首次调整应发生在风险触发的 decision t=3518.5"
+            Some(4898.0),
+            "首次调整应发生在风险触发的 decision t=4898.0"
         );
     }
 
@@ -23993,9 +25523,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// （日志 `/tmp/s5b_a2_pscan_401_620.log`、`..._1001_1200.log`，本仓内不可自证），
     /// 命中 554（t=2353.0 pair(1,5) m=−0.0574）/ 1083（t=3413.5 pair(12,16)
     /// m=−0.5628）。**换样本，不换判据。**
+    /// S5b.2（2026-12-11）：554/1083 在新流 deferred 归零。同判据取 601–800 窗的
+    /// **641**（t=44.5 pair(1,5) m=−0.0163）/ **693**（t=453.0 pair(1,5)
+    /// m=−0.0119），二者 `accepted=0/deferred=1/min>0`（A 窗 601–800 记录，
+    /// `/tmp/s5b2_A601_800_record.log`，本仓内不可自证）。换样本，不换判据。
     #[test]
     fn s4_1_green_window_deferred_next_window_seeds() {
-        for seed in [554u64, 1083] {
+        for seed in [641u64, 693] {
             let (_, p) = probe_run(seed, 5400.0, false);
             println!(
                 "[s4.1 deferred seed{seed}] proj={} inf={} min={:.4}m triggers={} accepted={} \
@@ -24072,9 +25606,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// **换样本，不换判据。** 扫描日志 `/tmp/s5b_a2_pscan_601_1000.log`、
     /// `..._2001_2300.log`、`..._2301_2600.log`、`..._3201_3800.log`
     /// （本仓内不可自证）。
+    /// S5b.2（2026-12-11，tackle duration/plan-time endpoints）重锚：全窗扫描
+    /// 1–4200（`/tmp/s5b2_s41scan_*.log`、`/tmp/s5b2_stage2.log`，本仓内不可自证）
+    /// 仅找到 **2 个**有效 RestartPrep 接受样本（258/482；4026 只有 checks、无
+    /// accepted；333/3424 虽 accepted 但 proj/sep_inf 红）。按协调者裁决：全流样本
+    /// 采用 **2 RestartPrep（258/482）+ 1 OpenPlay（574）**，判据与安全门不变；
+    /// “3 个全流 RestartPrep”的覆盖下降由构造型单测
+    /// `s4_1g_constructed_restart_prep_predictive_acceptance` **补偿**（不是替代
+    /// 安全门，也不降为 2 个全流样本了事）。
     #[test]
     fn s4_1g_phase1_seeds_684_1780_2047_2236() {
-        for seed in [674u64, 2454, 2520, 3708] {
+        for seed in [482u64, 258, 574] {
             let (events, p) = probe_run(seed, 5400.0, false);
             let digest = sha256_hex(events_to_json(&events).as_bytes());
             println!(
@@ -24124,23 +25666,25 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 "seed{seed} 预测预演消费了生产 RNG（{} 次）",
                 p.inter_decision_rng_changes
             );
-            if seed == 3708 {
+            if seed == 574 {
                 assert!(
                     p.predictive_triggers > 0,
-                    "seed3708 必须由预测预演触发（triggers=0，作用域外）"
+                    "seed574 必须由预测预演触发（triggers=0，作用域外）"
                 );
                 assert!(
                     p.predictive_adjust_accepted > 0,
-                    "seed3708 必须发生预测调整（accepted=0，机制未生效）"
+                    "seed574 必须发生预测调整（accepted=0，机制未生效）"
                 );
-                // seed3708 的触发在 OpenPlay（state 0）；推广必须覆盖该状态。
+                // seed574 的触发在 OpenPlay（state 0）；推广必须覆盖该状态。
                 assert!(
                     p.predictive_accepted_by_state[0] > 0,
-                    "seed3708 的调整必须来自 OpenPlay 预测预演（accepted_by_state={:?}）",
+                    "seed574 的调整必须来自 OpenPlay 预测预演（accepted_by_state={:?}）",
                     p.predictive_accepted_by_state
                 );
             } else {
-                // 674/2454/2520 是 RestartPrep（state 4）既有修复；推广不得改变来源。
+                // 482/258 是 RestartPrep（state 4）既有修复；推广不得改变来源。
+                // 构造型单测 `s4_1g_constructed_restart_prep_predictive_acceptance`
+                // 另行补偿全流 RestartPrep 样本数（2 个）。
                 assert!(
                     p.predictive_accepted_by_state[4] > 0,
                     "seed{seed} 的 RestartPrep 修复来源丢失（accepted_by_state={:?}）",
@@ -24148,6 +25692,95 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 );
             }
         }
+    }
+
+    /// **S4.1G 构造覆盖（S5b.2 补偿）**：确定性构造 RestartPrep decision 边界 +
+    /// 预测风险，直接调用 `predictive_adjust_at_decision(..., SegmentState::RestartPrep)`，
+    /// 断言接受计数与 state[4] 来源、targets 实际改写、零 RNG。
+    ///
+    /// 几何复用 `b1_decision_entry_applies_predictive_adjust`：同队 3/4 相距 2.21m、
+    /// 目标对穿；其余球员罚下（只留 3/4 + 重开走位者 5，避免干扰）。这是对
+    /// “全流 RestartPrep 接受样本只有 2 个”的**覆盖补偿**，不是替代 phase1 安全门。
+    #[test]
+    fn s4_1g_constructed_restart_prep_predictive_acceptance() {
+        use std::f64::consts::PI;
+        let mut st = MatchState::new(&default_lineup());
+        st.segment_mode = true;
+        st.sent_off = [true; 22];
+        st.sent_off[3] = false;
+        st.sent_off[4] = false;
+        st.sent_off[5] = false;
+        for (id, x, heading, vx) in [
+            (3usize, 50.0f64, 0.0f64, 1.5f64),
+            (4usize, 52.21, PI, -1.5),
+        ] {
+            st.motion[id] = MotionState {
+                pos_m: (x, 30.0),
+                vel_mps: (vx, 0.0),
+                heading,
+                mode: MotionMode::Run,
+            };
+            st.pos_m[id] = st.motion[id].pos_m;
+            st.pos[id] = motion::metric::m_to_norm(st.motion[id].pos_m);
+        }
+        // 重开走位者 5 远离 stand（避免依赖 phase2 建模；本测试由 phase1 风险接受）。
+        st.motion[5] = MotionState {
+            pos_m: (10.0, 10.0),
+            vel_mps: (0.0, 0.0),
+            heading: 0.0,
+            mode: MotionMode::Run,
+        };
+        st.pos_m[5] = st.motion[5].pos_m;
+        st.pos[5] = motion::metric::m_to_norm(st.motion[5].pos_m);
+        st.targets = [None; 22];
+        st.target_action = [ActionKind::Run; 22];
+        st.target_mode = [MotionMode::Run; 22];
+        st.targets[3] = Some(Target { pos_m: (60.0, 30.0) });
+        st.targets[4] = Some(Target { pos_m: (42.21, 30.0) });
+        let stand = motion::metric::m_to_norm((40.0, 40.0));
+        st.restart_prep = Some(RestartPrep {
+            player: 5,
+            target: stand,
+            stand,
+            kind: RestartKind::ThrowIn,
+            ticks: 0,
+        });
+        let t = 0.5;
+        assert!(decision_due(t));
+        let before = st.targets;
+        predictive_adjust_at_decision(&mut st, t, f64::INFINITY, SegmentState::RestartPrep);
+        println!(
+            "[s4.1G constructed RP] triggers={} accepted={} failed={} deferred={} \
+             accepted_by_state={:?} rng_changes={}",
+            st.motion_probe.predictive_triggers,
+            st.motion_probe.predictive_adjust_accepted,
+            st.motion_probe.predictive_adjust_failed,
+            st.motion_probe.predictive_deferred_next_window,
+            st.motion_probe.predictive_accepted_by_state,
+            st.motion_probe.inter_decision_rng_changes,
+        );
+        assert!(
+            st.motion_probe.predictive_triggers > 0,
+            "构造几何必须触发 RestartPrep 预测预演（triggers={}）",
+            st.motion_probe.predictive_triggers
+        );
+        assert!(
+            st.motion_probe.predictive_adjust_accepted > 0,
+            "构造几何必须发生 RestartPrep 预测调整（accepted=0）"
+        );
+        assert!(
+            st.motion_probe.predictive_accepted_by_state[4] > 0,
+            "接受必须来自 RestartPrep（accepted_by_state={:?}）",
+            st.motion_probe.predictive_accepted_by_state
+        );
+        assert!(
+            st.targets != before,
+            "接受预测调整后 targets 必须实际改变（否则构造覆盖空转）"
+        );
+        assert_eq!(
+            st.motion_probe.inter_decision_rng_changes, 0,
+            "RestartPrep 预测调整不得消费生产 RNG"
+        );
     }
 
     /// **S4.1G Stage 2：全新窗 2601–3200 一次性确认**。
@@ -24544,9 +26177,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// 按同一判据（checks>0 / mismatches=0 / max_diff≤1e-9）取 **674** 与 **2454**
     /// （均为 RestartPrep 接受样本，扫描实测 checks=1/mismatches=0；
     /// 见 `s4_1g_phase1` 的新样本）。**换样本，不换判据。**
+    /// S5b.2（2026-12-11）：674/2454 在本流 checks=0。同判据取 **482**（RestartPrep
+    /// accepted；`/tmp/s5b2_scan482.log` checks=1/mismatches=0）与 **641**（RestartPrep
+    /// trigger；`/tmp/s5b2_A601_800_record.log` model_checks=1/model_mismatches=0）。
+    /// 仍保留 **2 个有效样本**（防空转下限不变）。**换样本，不换判据。**
     #[test]
     fn s41r_next_decision_model_matches_production_bit_for_bit() {
-        for seed in [674u64, 2454] {
+        for seed in [482u64, 641] {
             let (_, p) = probe_run(seed, 5400.0, false);
             println!(
                 "[s41r model fidelity] seed={seed} checks={} mismatches={} max_diff={:.3e}",
@@ -24569,6 +26206,59 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 p.s41_model_compare_max_diff
             );
         }
+    }
+
+    /// S4.1R/G 样本重锚扫描（**换样本，不换判据**）：列出区间内产生预测触发/模型比对
+    /// 的 seed，供 `s41r_next_decision_model_matches_production_bit_for_bit` 与相邻
+    /// 样本门重选。默认 601–800（避开 401–600 官方测量窗）；`S41R_SCAN_START/END` 可改。
+    #[test]
+    #[ignore = "样本重锚扫描（按需运行；不进入默认套件）"]
+    fn s41r_model_fidelity_sample_scan() {
+        let start: u64 = std::env::var("S41R_SCAN_START")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(601);
+        let end: u64 = std::env::var("S41R_SCAN_END")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(800);
+        let mut hits = 0u64;
+        for seed in start..=end {
+            let (_, p) = probe_run(seed, 5400.0, false);
+            if p.s41_model_compare_checks > 0 || p.predictive_triggers > 0 || start == end {
+                println!(
+                    "[s41r scan] seed={seed} checks={} mismatches={} max_diff={:.3e} \
+                     triggers={} accepted={} failed={} deferred={} corner={} phase1={} \
+                     by_state={:?} accepted_by_state={:?} first_t={:?} first_pair={:?} \
+                     first_margin={:.9}m first_state={:?} first_accepted_t={:?} \
+                     strategy={} min_margin={:.3e}m proj={} sep_inf={}",
+                    p.s41_model_compare_checks,
+                    p.s41_model_compare_mismatches,
+                    p.s41_model_compare_max_diff,
+                    p.predictive_triggers,
+                    p.predictive_adjust_accepted,
+                    p.predictive_adjust_failed,
+                    p.predictive_deferred_next_window,
+                    p.predictive_triggers_corner,
+                    p.predictive_triggers_phase1_risk,
+                    p.predictive_triggers_by_state,
+                    p.predictive_accepted_by_state,
+                    p.first_predictive_trigger_t,
+                    p.first_predictive_trigger_pair,
+                    p.first_predictive_trigger_margin_m,
+                    p.first_predictive_trigger_state,
+                    p.first_predictive_accepted_t,
+                    p.first_predictive_strategy,
+                    p.min_separation_margin_m,
+                    p.projection_triggers,
+                    p.constraint_infeasible_count,
+                );
+            }
+            if p.s41_model_compare_checks > 0 {
+                hits += 1;
+            }
+        }
+        println!("[s41r scan] range={start}..={end} hits={hits}");
     }
 
     /// 官方连续窗口的 10Hz 投影/分离硬门 + 子步实际余量分布（S3c 预注册共用）。
@@ -24716,6 +26406,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                      deferred_next_window={} triggers_corner={} triggers_phase1_risk={} \
                      accepted_corner={} first_t={:?} first_pair={:?} first_margin={:.4}m \
                      first_state={:?} triggers_by_state={:?} accepted_by_state={:?} \
+                     first_accepted_t={:?} strategy={} model_checks={} model_mismatches={} \
                      proj={} sep_inf={} min_margin={:.4}m min_t={:?} min_pair={:?}",
                     probe.predictive_triggers,
                     probe.predictive_adjust_accepted,
@@ -24730,6 +26421,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                     probe.first_predictive_trigger_state,
                     probe.predictive_triggers_by_state,
                     probe.predictive_accepted_by_state,
+                    probe.first_predictive_accepted_t,
+                    probe.first_predictive_strategy,
+                    probe.s41_model_compare_checks,
+                    probe.s41_model_compare_mismatches,
                     probe.projection_triggers,
                     probe.constraint_infeasible_count,
                     probe.min_separation_margin_m,
@@ -24757,7 +26452,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                     _ => None,
                 };
                 thin.push(format!(
-                    "seed={seed} margin={:.4}m t={:?} pair={:?} state=open_play \
+                    "seed={seed} margin={:.9}m t={:?} pair={:?} state=open_play \
                      entry_first={} handoff_t={:?} handoff_phase={} since_handoff={:?} \
                      wall_near={}",
                     probe.min_separation_margin_m,
@@ -24815,7 +26510,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
              predictive_failed={total_predictive_failed} \
              predictive_triggers_by_state={total_triggers_by_state:?} \
              predictive_accepted_by_state={total_accepted_by_state:?} \
-             min_margin_m={min_margin_m:.4} min_margin_seed={min_margin_seed} \
+             min_margin_m={min_margin_m:.9} min_margin_seed={min_margin_seed} \
              min_margin_pair={min_margin_pair:?} below_5cm={below_5cm}/{n} \
              min_wall_margin_m={min_wall_margin_m:.4} min_wall_margin_seed={min_wall_margin_seed} \
              wall_below_5cm={wall_below_5cm}/{n} worst5=[{}] stream_digest={stream_digest}",
@@ -24872,12 +26567,14 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s3b official 401-600",
             401,
             600,
-            // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.1049m，seed479
-            // pair(0,4)；0/200 薄余量 ≤5cm）。digest 为 a2 树实测
-            // （`/tmp/s5b_a2_win401_record.log`，本仓内不可自证）；accepted=0 ≤ cap=2
-            // （cap 沿用 S5b-a=2，未抬高）。
-            Some("17b27ec4c603ae93c7751b4d5fc7a691796a39ab3f805972206a8ccea62365b0"),
-            2,
+            // S5b.2 post-hoc 重锚（2026-12-11）：硬门绿（proj=0/sep_inf=0/min=+0.1060m
+            // @seed529 pair(0,4)；0/200 薄余量 ≤5cm），digest 为实现树实测
+            // （`/tmp/s5b2_A401_600_record.log`，本仓内不可自证）。
+            // **accepted=3 > a2 cap=2**：OpenPlay 2（seed574）+ RestartPrep 1（seed482）。
+            // cap 2→3 是 **post-hoc 重登记**（不得静默升）；本窗自此不再计作预测调整的
+            // 独立确认窗。硬门仍是 0 投影 + 子步 min > -1e-9（物理门 d≥2.2m）。
+            Some("a4e86dc35329ca6fcaae8060c96103b03f79e9becbc91e2c25716f12eec26f01"),
+            3,
         );
     }
 
@@ -24887,20 +26584,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     #[test]
     fn s3b_actual_10hz_projection_zero_over_official_601_800() {
         // 601–800 base 红（seed684）；修复后 0/200。
-        // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.0500m，seed647 pair(0,1)；
-        // 0/200 薄余量 ≤5cm）。digest 为 a2 树实测
-        // （`/tmp/s5b_a2_win601_record.log`，本仓内不可自证）。
-        // **cap 0→2 是 post-hoc 重登记（不得静默升）**：a2 行为改流后本窗出现两个
-        // **真实**前置调整——seed657（first_t=444.5、pair(11,14)、first_margin=−0.2072m，
-        // DeadBall）与 seed674（first_t=3518.5、pair(5,6)、first_margin=−0.2050m，
-        // RestartPrep）。本窗自此**不再计作预测调整的独立确认窗**；硬门仍是
-        // 0 投影 + 子步 min > -1e-9（物理门 d ≥ 2.2m；本树实测绿）。
+        // S5b.2 重锚（2026-12-11）：硬门绿（proj=0/sep_inf=0/min=+0.1022m，seed759
+        // pair(16,19)；0/200 薄余量 ≤5cm）。digest 为实现树实测
+        // （`/tmp/s5b2_A601_800_record.log`，本仓内不可自证）。
+        // **accepted=0 ⇒ cap 由 a2 的 post-hoc 2 收紧回 0**（不是放宽；与 1001 窗
+        // a2 先例一致）。本窗仍按「已用窗」记录，硬门是 0 投影 + 子步 min > -1e-9。
         run_official_separation_window(
             "s3b official 601-800",
             601,
             800,
-            Some("a96aca58561fe572a52bf39ed00d90db7428af048ffd1c13db9edb8ddc162e2e"),
-            2,
+            Some("8d73cab547ec559a38af0c313515f47efc84fd0c985bc59d082bd10bbf489ff5"),
+            0,
         );
     }
 
@@ -24913,12 +26607,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s3b official 801-1000",
             801,
             1000,
-            // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.0470m，seed955
-            // pair(12,16)；1/200 薄余量 ≤5cm）。digest 为 a2 实测
-            // （`/tmp/s5b_a2_win801_1001_1601_record.log`，本仓内不可自证）；
-            // accepts=0 ≤ cap=1（cap 沿用 S5b-a=1，未抬高）。
-            Some("5ac1b1c07234776e13f4130f5bc64962ef024264a8c89a03af95a3b5978ee13c"),
-            1,
+            // S5b.2 重锚（2026-12-11）：硬门绿（proj=0/sep_inf=0/min=+0.1077m，
+            // seed900 pair(18,19)；0/200 薄余量 ≤5cm）。digest 为实现树实测
+            // （`/tmp/s5b2_A801_1000_record.log`，本仓内不可自证）。
+            // **accepted=0 ⇒ cap 由 a2 的 1 收紧回 0**（不是放宽）。
+            Some("c9e8cbdaf4d63f56d3813cba1722444350fc684e61dcac98cbe11e5b126b0d96"),
+            0,
         );
     }
 
@@ -24931,13 +26625,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s3b official 1001-1200",
             1001,
             1200,
-            // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.0478m，seed1018
-            // pair(1,5)；1/200 薄余量 ≤5cm）。digest 为 a2 实测
-            // （`/tmp/s5b_a2_win801_1001_1601_record.log`，本仓内不可自证）。
-            // **a2 accepted=0**：V5 的 seed1052 accepted=1（post-hoc cap 0→1）在本流
-            // 不再出现；a2 起 cap **回到 0**（比 V5 的 1 更紧，不是放宽）。
-            // 若它再次出现（accepted>0），本窗会红并需重新预注册，不得静默升 cap。
-            Some("1f4dbe212e9b048dc5e54866dbe8cc85582ac29af8a7be51f2796375c0e80df9"),
+            // S5b.2 重锚（2026-12-11）：digest 为实现树实测
+            // （`/tmp/s5b2_A1001_1200_record.log`，本仓内不可自证）；accepted=0，cap 保持 0。
+            // proj=0 / sep_inf=0；min margin 见实现树 9 位小数复跑（seed1129 pair(0,4)，
+            // 硬门仍是 `> -1e-9`，物理门 d ≥ 2.2m）。
+            Some("a2cce07ce416ccc080f7e87549066154b82421129cbe696a7b065e78eb6c1be6"),
             0,
         );
     }
@@ -24948,15 +26640,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     #[test]
     fn s4_1_actual_10hz_projection_zero_over_official_1601_1800() {
         // 开发窗：0/200 + min > -1e-9（物理门 d ≥ 2.2m）。
-        // S5b-a2 重锚：本窗硬门绿但**余量极薄**（proj=0/sep_inf=0/min=+0.0001m，
-        // seed1634 pair(1,5)；2/200 ≤5cm）。digest 为 a2 实测
-        // （`/tmp/s5b_a2_win801_1001_1601_record.log`，本仓内不可自证）；
-        // accepted=0 <= cap=0 一并受守。该薄余量按开发窗如实记录，不当作确认证据。
+        // S5b.2 重锚（2026-12-11）：proj=0/sep_inf=0；两处**数值容差内负余量**
+        // seed1603 −8.438e-15m、seed1691 −5.773e-15m（均 > -1e-9，物理门仍是
+        // d ≥ 2.2m）；2/200 ≤5cm。digest 为实现树实测
+        // （`/tmp/s5b2_A1601_1800_record.log`，本仓内不可自证）；accepted=0，cap=0。
         run_official_separation_window(
             "s4.1 official 1601-1800",
             1601,
             1800,
-            Some("34848297fd0339201415524fb6cfee592451b28fd19c8058bcfa2f52c9756111"),
+            Some("0e9fd7aadef5d18bb11515a996054a05308fe5657a271be4a311d6c4b6a2d64e"),
             0,
         );
     }
