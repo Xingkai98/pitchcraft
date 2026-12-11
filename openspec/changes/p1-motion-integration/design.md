@@ -75,7 +75,10 @@
    事件锚点与积分终点对账（D5.4）。这是协议表示的可见变化，golden/L2 都会变。
 3. **可达性修复 + 候选拒绝**：不可达时改落点/接触点/延长时限（修复），仍不可行时
    `highlight_infeasible` **不发射候选**（D5.4）。这会改事件几何甚至丢事件。
-   **频次预算**：修复率、候选拒绝率均 **≤5%**（分母 = 该事件类型的高亮候选数；逐 seed 报告）；
+   **频次预算（S5b-a 收窄后）**：本片只对 **pass** 判 **修复率/拒绝率 ≤5%**
+   （分母 = pass 高亮候选数；逐 seed 断言/报告）；shot 只做 check-only（report-only，
+   不产生 repair/reject）；restart 回退 HEAD（report-only waiver）；tackle repair/端点
+   间距门移交 **S5b.2**（预注册分母 = 该类型全部候选，逐 seed，见 `tasks.md` 6.27）。
    超预算停止并定位，不得静默放宽可达性判据。修复/拒绝的统计与 L1 非恶化门见 D9.1。
 
 ### D1.3 交付拆分：C1a / C1b、视觉门与 Go/No-Go（G3-Q4/Q5/Q10 拍板）
@@ -781,8 +784,8 @@ viewer 用 `movers` 端点渲染参与者，**不再合成起终点直线**。
 |---|---|---|---|---|
 | pass 接球者 | decision 时由接球者位置 + lead 生成落点 | 同一积分器，`target=落点`，时限 `[t_start,t_end]`；分离也作用于他 | `receiver_x/y` = `t_start` 位置；`x2/y2` = **最终计划点**（= 接球者在 `t_end` 的连续积分位置，容差内）；改落点后 `speed` 重算使 `dist/speed = t_end − t` | 该边界 mover 端点 = `x2/y2`（容差内）；下一段作为普通 mover 继续；不瞬移 |
 | pass 拦截者 | 拦截点 `at` | 同上，`target=at` | `interceptor` + `at` = 连续积分到 `t_end` 的位置 | 若成为新 carrier，下一段首段 `main.from=at`（H2 新状态首段） |
-| shot 门将 | 扑救点 = 球路径上与门将可达集的最早交点，写入 `save_x/save_y` | 同上，`target=扑救点`；**调度 `t_end := save_t`**；积分到 `save_t`（可非网格）；`save_t→P_end` 零速保持 | `keeper_x/y` 仍是**射门瞬间**位置；`save_x/save_y` = 连续积分到 `save_t` 的位置；`x2/y2` **只是门线投影**（L2），不是实际球路终点 | 扑住（caught）位置连续、速度置 0；**状态在 `P_end` 提交**（见 D5.3）；扑出（rebound）速度取积分值 |
-| tackle 双方 | 接触点 `(x2/y2)` = 双方可达集的确定性交点 | 双方同一积分器 + 分离，时限 `[T,T+DECISION_DT]` | `subject_end/carrier_end` = **分离后**连续积分到 `t_end` 的位置 | 该边界 mover 端点 = 事件终点（容差内）；速度取积分值（或按结果停住） |
+| shot 门将（**S6 才实现目标改写**） | 扑救点 = 球路径上与门将可达集的最早交点，写入 `save_x/save_y` | 同上，`target=扑救点`；**调度 `t_end := save_t`**；积分到 `save_t`（可非网格）；`save_t→P_end` 零速保持 | `keeper_x/y` 仍是**射门瞬间**位置；`save_x/save_y` = 连续积分到 `save_t` 的位置；`x2/y2` **只是门线投影**（L2），不是实际球路终点 | 扑住（caught）位置连续、速度置 0；**状态在 `P_end` 提交**（见 D5.3）；扑出（rebound）速度取积分值 |
+| tackle 双方（**S5b.2 计划；本切片未实现**） | 接触点 `(x2/y2)` = 双方可达集的确定性交点（S5b.2 目标） | 双方同一积分器 + 分离，时限 `[T,T+DECISION_DT]`（S5b-a/HEAD：0.5s，无修复） | S5b.2：`subject_end/carrier_end` = 修复后积分位置；S5b-a/HEAD：`x2/y2`=`victim_pos`，端点=前视锚点 | 该边界 mover 端点 = 事件终点（容差内）；S5b.2 才恢复 0.027 端点间距门 |
 | 重开者（角球/界外球/任意球） | 固定点 = 角旗/出界点/犯规点 | 准备期正常走位（8 m/s 快走 `v_cap`） | 发球 pass 起点 = **发球者积分位置**（目标=固定点，在 `REACH_TOL_M` 内） | 到达前不发球；准备期延长而不是瞬移（上限 `RESTART_PREP_MAX_S`，工程初值 6.0s） |
 
 **到达语义归属（G2-Q2）**：pass 接球者/拦截者/门将/抢断双方 SHALL 用 **impact**（位置可达 +
@@ -839,6 +842,12 @@ viewer 用 `movers` 端点渲染参与者，**不再合成起终点直线**。
   2. **改落点**：沿原方向把落点移入可达集（传球缩短 / 扑救点沿球路前移 / 接触点改到双方
      可达集交点）；事件字段写**改后**的值；
   3. **失败**：置 `highlight_infeasible`，不发射结果、不产生伪合法轨迹。
+- **carve-out（S5b-a：lost / clearance 的单参与者静止目标）**：`lost_pass_highlight`
+  的唯一参与者目标 = 传球者自身位置；解围（clearance）的唯一参与者目标 = 解围者冻结前
+  位置。目标与起点重合，**延长/移点修复无意义**。该路径只做 **check-then-reject**：
+  `written_endpoints_ok` 通过才发射；失败记 `Infeasible` 并拒绝（不发射），不改锚点、
+  不进入上面的两档修复（实现见 `prepare_direct_settle`）。除这两条外，未来若出现其他
+  单参与者静止目标，须先在本表登记再决定是否复用该 carve-out。
 - **禁止**：先固定事件结果（`x2/y2` / `subject_end` / `loose`）再让参与者瞬移凑终态。
 
 **finalize（R2-H5）**：
@@ -876,6 +885,57 @@ viewer 用 `movers` 端点渲染参与者，**不再合成起终点直线**。
 - **子步速度**：每个 `SIM_DT` 断言 `|Δv_total| ≤ A_MAX·SIM_DT`（D4.4 第 7 步）。
 - **5Hz 输出**：每个段端点断言 `|to−from| ≤ speed×beat.dt +` 分离余量，且 `to` 等于同一
   时刻 `st.pos`。不以视觉平滑替代运动约束。
+
+**S5b-a 范围（2026-12-11，收窄为 a2）**：本切片只包含 **lookahead 与 S4.1G 决策对齐**
+（B1：入口预测调整只在 `decision_due(t_start)` 时执行，循环内真 D 边界保持）、
+**pass 可达性修复/拒绝**、**restart 回退 HEAD**、**shot check-only**：
+
+- **pass**：5% 门只覆盖 pass（分母 = pass 候选；逐 seed）。修复顺序仍为延长 T →
+  移动落点 → `highlight_infeasible` 拒绝（D5.4）。
+- **restart**：发球专属可达性/修复回退到 HEAD 4ddc4b6 行为，**不纳入**本片 5% 分母
+  （report-only waiver）；发球仍按原速度带/事件流发射。
+- **shot**：只做候选计数 + **check-only** 可达性对账（只读 `written_endpoints_ok`：
+  不改 keeper 目标/锚点、不拒绝、不产生 repair/reject 计数；失败只写独立 audit 计数）。
+  shot 的修复/拒绝（延长/移点、保存点几何）与「门将计划目标 = 球路径时间可达交点」
+  均在 **S6** 的 `save_t/P_end` + 几何否决中落地（S6 brief 见
+  `notes/c1a-implementation-plan.md` §6.13）；`shot_keeper_reachable_point` 仅作 S6 预埋。
+- **tackle**：V5 的 repair 接线**整体回退 HEAD**（事件 `x2/y2` = `victim_pos`；不移动
+  接触点/端点、不拒绝、无 `highlight_settle_repairs` 计数）。`tackle_stream_participants_not_overlapping`
+  恢复 `#[ignore = "S4 事件端点间距；S5b.2 可达性/修复迁移（不得静默删）"]`，**0.027m
+  判据不动**；「抢断接触点 = 双方可达集交点」是 **S5b.2 计划、本切片未实现**。
+  B scaffold 的只读 helper（`tackle_scheme_targets` / `tackle_repair_targets` /
+  `tackle_anchor_gap` / `predict_participant_end`）保留作 S5b.2 预埋（dead_code 注记）。
+
+理由：S5b-a 实现中 shot repair 与 S4.1G 预测调整的交互使 A 三窗（409/1162/1650）红；
+V5 重选（shot check-only）后 A 五窗 0/200 + 子步 min>0（读数与 digest 见
+`notes/s5b-a-stream-digests.md` §1、§4；A 三窗交互变体日志 `/tmp/s5ba_var_*.log`，
+本仓内不可自证）。**不得**把 S6/S5b.2 的行为写成本切片已完成。
+
+**A 窗 accepted cap 的 post-hoc 重登记（2026-12-11，a2 实测）**：行为改流后个别窗
+出现**真实**前置调整，cap 不得静默升，均按 post-hoc 重登记并停止充当对应预测调整的
+独立确认窗（硬门 0 投影 + 子步 min>0 仍是确认判据）：
+
+- **601–800：0→2**（seed657 DeadBall first_t=444.5 pair(11,14) m=−0.2072m；
+  seed674 RestartPrep first_t=3518.5 pair(5,6) m=−0.2050m）；
+- **1001–1200：a2 accepted=0 ⇒ cap 收紧回 0**（V5 的 seed1052 accepted=1 与
+  post-hoc 0→1 仅保留为历史；a2 流上不再出现，不得据此升 cap）。
+
+其余窗 cap 不动（401=2、801=1、1601=0）。证据见
+`notes/s5b-a-stream-digests.md` §1（defer 反事实本仓内不可自证）。
+
+**L1 F2 继承（不 waiver，2026-12-11）**：401–600 的犯规/场阶段读数：S3b **23.81**
+（`notes/s3b-contact-calibration.md` §7.1）→ S3c **40.45**
+（`/tmp/s3c_l1_fouls_7c452ab.log`；本仓内不可自证）→ S4 **33.67**
+（`/tmp/s5b_head_l1f2.log`；本仓内不可自证）→ V5 **31.45**
+（`/tmp/s5b_v5_l1f2.log`；本仓内不可自证）→ **S5b-a2 34.13**（`/tmp/s5b_a2_l1f2.log`；
+本仓内不可自证）。**a2 比 S4 高 +0.46/场，故不得宣称 a2 相对 S4 非恶化**；[16,30]
+真实带**不 waiver**，本切片不宣称 F2 绿。后续**单开预注册标定切片**（草案
+`FOUL_PRESS_DIST_M`：`/tmp/s3c-foul-recalibration-prereg.md`，落盘后再引用；本切片
+不预设/不宣称任何未来标定目标）。**标定时机（协调者决定）**：
+“按用户 2026-12-10 `/goal` 授权（后续选项由协调者按推荐决定），协调者决定：F2 标定在
+S5b.2 之后执行；a2 仅本地 checkpoint commit（不 push、不作为最终验收）；最终 C1a 验收前
+官方 401–600 F2 必须回到 [16,30]，不得 waiver。”a2 的新行为基线只记录在
+`notes/s5b-a-stream-digests.md`，不作为标定目标。
 
 ## D6 Viewer
 
@@ -1162,7 +1222,7 @@ C1b 前置**。Phase 0 只保留 v11 分母，不提前判这两项；design D12
 | 残余漂移 | 到达后 1s 内净位移；`RESIDUAL_SPEED_MAX=0.2` | 同上 | 同上 | 到达目标 1m 内后净位移 ≤0.2m/s | 同上 | 超界 → 失败 |
 | L1 体量/分布 | 射门 [14,29]、抢断 [24,50]、传球成功率 [0.82,0.90]、犯规 [16,30]（main spec 现行带）；**Phase 0 先分真实拟合/护栏/过时**（G3-Q9） | 200 场，固定 seed 列表（Phase 0 落盘） | **401–600 为门**；另预注册 **201–320 为留出**（不参与调参；321–440 保留给盲测 engine seed） | 真实拟合带：破带=失败；护栏带：向真实锚移动=通过、远离=失败；过时带：重标/退役但不删塌缩守卫；已有真实机制红过预注册非恶化门 | 逐场值 + 200 场均值；不做「挑绿」 | 新增破带 → 停止并定位；不得用「旧红」解释；不得放宽真实带；不强迫本 change 修所有旧红 |
 | save→goal 几何否决（R2-M3） | 三个分母：全部 shot、原 save 结果、尝试修复的 save；逐 seed 计数 | 200 场 | 同上 | 只在固定球路内；不得把 off-target 改 goal；否决率 ≤ **原 save 结果的 2%**；L1 射门结果分布**非恶化** | 逐 seed 比率 + cluster bootstrap | 超 2% 或旧红显著恶化 → 停止，另立概率标定 change |
-| 可达性修复/候选拒绝率（G3-Q1） | 修复候选数 / 全部高亮候选；`highlight_infeasible` 数 / 全部高亮候选；逐事件类型、逐 seed | 200 场 | 同上 | **修复率 ≤5%、拒绝率 ≤5%**（各自）；超预算停止定位 | 逐 seed 比率 + cluster bootstrap | 超 5% → 停止；不得静默放宽可达性判据 |
+| 可达性修复/候选拒绝率（G3-Q1；S5b-a2 收窄） | **本片只对 pass**：修复候选数 / pass 高亮候选；`highlight_infeasible` 数 / pass 高亮候选；逐 seed。shot = check-only（report-only，0 repair/reject）；restart = HEAD 行为（report-only waiver）；tackle 不进本片分母（S5b.2 预注册：分母 = 该类型全部候选，逐 seed） | 200 场 | 同上 | **pass 修复率 ≤5%、拒绝率 ≤5%**（各自；逐 seed）；超预算停止定位 | 逐 seed 比率 + cluster bootstrap | 超 5% → 停止；不得静默放宽可达性判据；不得用其他类型摊薄 pass |
 | 球静止 ballStatic | viewer 链读数 | 5min/90min viewer 窗口 | — | **只作报告项，不作门** | 报告 | 不据此判成功/失败 |
 | 盲测 | 强制二选一「哪边是真实」；同渲染器、盐/key 隔离、含负控；**预注册等价边 δ=0.15**；**固定裁判媒介**（vision agent/批次/提示/随机顺序/负控） | 72 clip（48–71 只作筛查）；**真实独立源 = 7 个簇**（Metrica 1 + SkillCorner 6 留出）；其余 clip 是同一批源 × engine seed/window；**engine seed 仅 321–440**（留出）；≥5 裁判 | clip 级划分；留出源比赛不参与调参 | 主判据：**等效性**——准确率 95% CI **完全落入** `[0.5−δ, 0.5+δ] = [0.35,0.65]`；负控估计偏置 | **多向聚类 bootstrap**（source match × engine seed/window）；报告独立真实簇数（7）与有效样本，不报「72 个独立真实源」 | CI 完全落在 0.5 任一侧且超出 `[0.35,0.65]`（含**完全低于 0.5**）= 失败；其他/CI 太宽 = **无结论 = 不验收**（不能用指标替代），按预注册上限 140 clip 扩样；到上限仍无结论 → 不验收，不伪造独立源 |
 

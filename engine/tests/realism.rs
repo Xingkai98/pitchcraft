@@ -1865,7 +1865,13 @@ fn l2_sent_off_kickoff_seeds() {
     // 按**同一判据**在最终树并行重扫 seed 1..=300（`SCAN_START`/`SCAN_END`），命中
     // **82（1817.00 < 3179.5）/ 84（319.50 < 1167.0）/ 164（1658.50，无进球）/
     // 237（268.50 < 4574.5）**。**换样本，不换判据。**
-    for seed in [82u64, 84, 164, 237] {
+    // S5b-a2 重采（2026-12-11，tackle 回退 HEAD + B1 decision 守卫 + B5/B6 check-only
+    // 改流）：V5 样本 12/20/46/50 失效（seed 12 已无红牌）。按**同一判据**（红牌先于
+    // 进球，或该场无进球时红牌仍有效；罚下零参与/开球无自传）重扫 release seed 1..=300
+    // （`s3c_scan_sent_off_kickoff_seeds`，日志 `/tmp/s5b_a2_sentoff_scan.log`，
+    // 本仓内不可自证），命中 **10（3128.50，无进球）/ 39（1176.50 < 3465.5）/
+    // 54（178.00 < 1586.0）/ 70（362.50，无进球）**。**换样本，不换判据。**
+    for seed in [10u64, 39, 54, 70] {
         let st = aggregate(seed);
         assert!(st.n_foul_red > 0, "seed {} 应含红牌（定向 seed 失效？）", seed);
         assert_eq!(

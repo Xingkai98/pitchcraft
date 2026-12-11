@@ -132,8 +132,14 @@ const CANARY_SEEDS: [u64; 13] = [1, 5, 9, 15, 24, 33, 36, 86, 97, 100, 120, 157,
 /// （事实是 `ContestEnd(MatchEnd)`）重扫 release seed 1..=300，命中 **24 / 26 / 40**
 /// （各 1 条）；追加 24、26、40（**同时保留旧 seed，样本只增不减**）。
 /// **换的是样本，不是判据。**
-const CONTEST_SEEDS: [u64; 22] = [
-    1, 5, 15, 33, 86, 97, 100, 120, 157, 317, 37, 41, 66, 106, 107, 7, 9, 18, 38, 24, 26, 40,
+///
+/// **S5b-a2 重采（2026-12-11，tackle 回退 HEAD + B1/B5/B6 改流）**：22 seed 上
+/// `match_end` 收束再次降为 **0**（`{"pickup": 2909}`）。按同一判据重扫 release
+/// seed 1..=150（`observed` @ DUR，扫 `ContestEnd(MatchEnd)`），命中 **seed 6**
+/// （1 条）；追加 6（同时保留旧 seed，样本只增不减）。**换的是样本，不是判据。**
+/// 扫描日志 `/tmp/s5b_a2_contest_me_1_150.log`（本仓内不可自证）。
+const CONTEST_SEEDS: [u64; 23] = [
+    1, 5, 15, 33, 86, 97, 100, 120, 157, 317, 37, 41, 66, 106, 107, 7, 9, 18, 38, 24, 26, 40, 6,
 ];
 
 /// 与 `tests/realism.rs::GOLDEN_SEEDS` **必须一致**的 canary seed 集；对应哪个 golden 目录由
@@ -1041,11 +1047,16 @@ fn kickoff_flight_basis_separates_first_kickoff_from_a_goal_restart() {
 /// 即 10 Hz 密度覆盖了 `fact → decision` 之间的时间，绑定不能等 decision 边界才发生
 /// （Stage-2 修复前它绑到 decision 边界 beat，跳过了中间的 10 Hz beat）。
 ///
-/// 防空转：seed 5 的恢复事实必须**严格落在两个段边界之间**（`fact_t < ev_t`），
+/// 防空转：恢复事实必须**严格落在两个段边界之间**（`fact_t < ev_t`），
 /// 否则本测试没有覆盖密度分支。
+///
+/// S5b-V5 重采（2026-12-11，shot check-only 改变事件流）：原 seed 5 在本流不再产
+/// `deterministic_flight_end` 事实（防空转断言红）。按**同一判据**重扫 release
+/// seed 1..=200（扫描读数 `/tmp/s5b_detfe_scan.log`，本仓内不可自证），seed 1 有
+/// 6 条事实且 6 条都是 mid-window；换 seed **5 → 1**。**换样本，不换判据。**
 #[test]
 fn deterministic_flight_end_fact_binds_to_first_10hz_beat() {
-    let dm = observed(5);
+    let dm = observed(1);
     let mut checked = 0usize;
     let mut mid_window = 0usize;
     for f in &dm.control_facts {
@@ -1080,10 +1091,10 @@ fn deterministic_flight_end_fact_binds_to_first_10hz_beat() {
         }
         checked += 1;
     }
-    assert!(checked > 0, "seed 5 应有 deterministic_flight_end 事实（防空转）");
+    assert!(checked > 0, "seed 1 应有 deterministic_flight_end 事实（防空转）");
     assert!(
         mid_window > 0,
-        "seed 5 的恢复事实应严格落在两个段边界之间（否则 10 Hz 密度分支空转）"
+        "seed 1 的恢复事实应严格落在两个段边界之间（否则 10 Hz 密度分支空转）"
     );
 }
 
@@ -1170,9 +1181,19 @@ fn event_indexes_are_non_empty_monotonic_and_in_range() {
     // （1..=300）、形态③ 4（1..=100）。取 [406,3,4]（计数 1/1/1），102/238 与全部旧候选
     // 保留作跨环境 fallback。**换样本，不换判据。**
     // 扫描日志 `/tmp/s41_p15form_{1_100,101_200,201_300,301_400,401_600}.log`（本仓内不可自证）。
+    // S5b-a2 重采（2026-12-11，tackle 回退 HEAD + B1 decision 守卫 + B5/B6 check-only
+    // 改流）：V5 第一梯队 [13,199,551] 在本流两种形态全 0（episode 0 / restart 未 taken 1 /
+    // restart 已 taken 0）。按同一三形态判据重扫 release seed 61..=600（1..=60 的 gap 扫描
+    // 未跑完，未用于选种）：形态① 151/543/550/564、形态② 122/124/231/243/360/464/546/562/
+    // 572/579、形态③ 229/307/383/446/548。取 [151,122,229]（均不在 canary，计数 1/1/1）
+    // 作第一梯队，V5 候选与旧候选保留作跨环境 fallback。**换样本，不换判据。**
+    // 扫描日志 `/tmp/s5b_a2_p15_scan_61_200.log`、`..._201_400.log`、`..._401_600.log`
+    // （本仓内不可自证；扫描代码为本文件 ignored 的
+    // `s3c_scan_truncation_and_gap_candidates`）。
     const FORM_SEED_CANDIDATES: &[u64] = &[
-        406, 3, 4, 102, 238, 394, 56, 85, 62, 119, 311, 374, 77, 33, 60, 110, 618, 149, 79, 28,
-        16, 17, 26,
+        151, 122, 229, 543, 550, 564, 124, 231, 243, 360, 464, 546, 562, 572, 579, 307, 383, 446,
+        548, 13, 199, 551, 137, 322, 256, 451, 331, 566, 371, 399, 457, 342, 406, 3, 4, 102, 238,
+        394, 56, 85, 62, 119, 311, 374, 77, 33, 60, 110, 618, 149, 79, 28, 16, 17, 26,
     ];
     let mut form_seeds: Vec<u64> = Vec::new();
     let mut have = (false, false, false);
@@ -1371,7 +1392,35 @@ fn gap_is_a_classified_outcome_not_a_failure() {
     // 5@4774.16、6@3979.11、7@1109.17/1478.61/3510.26（各 gap=1 且全为
     // full_time_during_ball_in_flight）。旧候选保留作跨环境 fallback。
     // **换样本，不换判据。** 日志 `/tmp/s41_p15_trunc_scan.log`（本仓内不可自证）。
+    // S5b-a2 重采（2026-12-11，tackle 回退 HEAD + B1 decision 守卫 + B5/B6 check-only
+    // 改流）：V5 候选全部失效（classified < 2）。按同一判据（`open_play_resumed_t` − 0.05s）
+    // 重扫 release seed 1..=57（扫描在 seed 57 后段被停止；已产 68 条命中，
+    // 各 gaps=1 且 all_full_time=true）：1@910.15、2@48.52、4@5050.15、7@368.64/4790.29、
+    // 9@897.15/2249.28/4018.77、11@723.29、12@3954.11、13@3542.17、16@1493.65/5389.94、
+    // 17@980.27/4132.66、18@2515.15/…、19@1376.17/…、20@3475.60/…、23@1831.80/… 等。
+    // 取前若干作第一梯队，V5/旧候选保留作 fallback。**换样本，不换判据。**
+    // 扫描日志 `/tmp/s5b_a2_p15_scan_1_200.log`（本仓内不可自证）。
     for (seed, dur) in [
+        (1u64, 910.15),
+        (2u64, 48.52),
+        (4u64, 5050.15),
+        (7u64, 368.64),
+        (9u64, 897.15),
+        (11u64, 723.29),
+        (12u64, 3954.11),
+        (13u64, 3542.17),
+        (16u64, 1493.65),
+        (17u64, 980.27),
+        (1u64, 291.16),
+        (1u64, 3349.27),
+        (2u64, 97.63),
+        (3u64, 1125.27),
+        (4u64, 2380.71),
+        (6u64, 3924.75),
+        (9u64, 3587.65),
+        (11u64, 1277.16),
+        (14u64, 2572.77),
+        (15u64, 2135.76),
         (1u64, 1819.16),
         (1u64, 2324.54),
         (1u64, 2628.14),
@@ -1504,7 +1553,19 @@ fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
     // （1@1819.16/2324.54/2628.14/4109.75、2@48.52/166.66、3@2187.77、4@398.63、
     // 5@4774.16、6@3979.11、7@1109.17/1478.61/3510.26，各 1 条 full_time gap）；
     // 旧候选保留作跨环境 fallback。**换样本，不换判据。**
-    let truncated: [(u64, f64); 21] = [
+    // S5b-V5 重采（2026-12-11）：同 `gap_is_a_classified_outcome_not_a_failure` 的
+    // 本次扫描（`/tmp/s5b_p15_scan.log`）；旧表保留作 fallback。换样本，不换判据。
+    let truncated: [(u64, f64); 31] = [
+        (1, 291.16),
+        (1, 3349.27),
+        (2, 97.63),
+        (3, 1125.27),
+        (4, 2380.71),
+        (6, 3924.75),
+        (9, 3587.65),
+        (11, 1277.16),
+        (14, 2572.77),
+        (15, 2135.76),
         (1, 1819.16),
         (1, 2324.54),
         (1, 2628.14),

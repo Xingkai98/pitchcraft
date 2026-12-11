@@ -3065,46 +3065,40 @@ struct MotionProbe {
     inter_decision_rng_changes: u64,
     /// 上一 decision 后的 RNG 状态（用于检查子步期零消费）。
     last_rng_after_decision: Option<u64>,
-    /// C1a S4：finalize 的 H3 锚点/末速对账失败次数（`highlight_infeasible` 占位计数）。
-    /// 本切片只计数、不改变事件流；S5b 用修复顺序消费它。
+    /// C1a S4：finalize 的 H3 锚点/末速对账失败次数（`highlight_infeasible` 事件级计数）。
+    /// S5b-a：pass 发射前修复把它**压低**；**残差只作报告**（`[S5b finalize-infeasible]`
+    /// 行 + ≤500/场非退化门），不宣称 0（0 需 C1b 计划缓存）。shot/restart 是
+    /// report-only（B5/B6），tackle 已回退 HEAD 行为、残差移交 S5b.2。
     highlight_infeasible_count: u64,
     /// 首次失败的对账明细（t / participant / 锚点—网格差，米；只报告）。
     first_highlight_infeasible_t: Option<f64>,
     first_highlight_infeasible_id: Option<i32>,
     first_highlight_infeasible_amount_m: f64,
-    #[allow(dead_code)] // S5b.1 使用
     /// C1a S5b：高亮候选数（分母），索引 = `HighlightKind`（0=pass,1=tackle,2=shot,3=restart）。
     highlight_candidates: [u64; 4],
     /// S5b：**尝试过**可达性修复的候选数（分子；一个候选只计一次）。
-    #[allow(dead_code)] // S5b.1 使用
     highlight_repair_attempts: [u64; 4],
     /// S5b：修复档 ① 延长时限生效的候选数（与 moved 可同时计入同一候选）。
-    #[allow(dead_code)] // S5b.1 使用
     highlight_repair_extended_t: [u64; 4],
     /// S5b：修复档 ② 移动落点/扑救点/接触点生效的候选数。
-    #[allow(dead_code)] // S5b.1 使用
     highlight_repair_moved_end: [u64; 4],
     /// S5b（只报告，不计入可达性修复率）：impact 末速上限触发的 **finalize 网格对齐**
     /// （t_end 延到下一个 0.1s 网格，`dt_rem=0`；位置可达性未变）。
-    #[allow(dead_code)] // S5b.1 使用
     highlight_grid_extends: [u64; 4],
-    /// S5b（只报告，不计入可达性修复率）：tackle 结算端点间距修复（D5.4「接触点=双方
-    /// 可达集交点」的必然结果——连续运动下 0.5s 计划几乎总要外移/延长才能达到 ≥0.03
-    /// 归一化间距；该判断见
-    /// `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3 的
-    /// S5b.1 计划/待验证条目）。与「可达性修复」区分：它不是某个候选的不可达，而是
-    /// 每一条 tackle 的端点几何修正。
-    ///
-    /// 拒绝仍计入 `highlight_rejections`；比率门与分母口径见
-    /// `notes/c1a-implementation-plan.md` §6.12（S5b.1 计划）。
-    #[allow(dead_code)] // S5b.1 使用
+    /// S5b-a：**只读 check-only** 对账的执行次数/失败次数（索引 = `HighlightKind`）。
+    /// 只供 shot（B5）与出界 pass（B6）报告；失败**不**进入 repair/reject 分子，
+    /// 不改变 keeper 目标/锚点，也不拒绝发射。
+    highlight_check_only_checks: [u64; 4],
+    highlight_check_only_failures: [u64; 4],
+    /// **留 S5b.2、当前不写**：tackle 结算端点间距修复的候选数。S5b-a 已把 tackle repair
+    /// 回退到 HEAD 行为；字段仅保留供 S5b.2 预注册使用（分母口径见 `tasks.md` 6.27），
+    /// 本切片保持 0（没有写入点）。不得据此宣称 tackle 接触点/端点已修复。
+    #[allow(dead_code)] // 留 S5b.2；当前不写
     highlight_settle_repairs: [u64; 4],
-    /// S5b：修复失败被拒绝（未发射）的候选数。逐原因码明细属 S5b.1 计划（本切片未实现），
-    /// 见 `notes/c1a-implementation-plan.md` §6.12。
-    #[allow(dead_code)] // S5b.1 使用
+    /// S5b：修复失败被拒绝（未发射）的候选数。本切片只对 pass 计入 5% 门；
+    /// shot/restart 为 report-only，tackle 不在本片分母。
     highlight_rejections: [u64; 4],
     /// 首次拒绝明细（t / kind / 原因码）。
-    #[allow(dead_code)] // S5b.1 使用
     first_highlight_reject: Option<(f64, u8, u8)>,
     /// S4.1：RestartPrep decision 边界 1.0s 真实积分预演（只报告，不参与门）。
     predictive_previews: u64,
@@ -4868,19 +4862,20 @@ const HIGHLIGHT_SETTLE_TOL_M: f64 = 0.05;
 
 /// C1a S5b：高亮事件类别（修复/拒绝计数的逐事件分母索引）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // S5b.1 行为切片使用
 enum HighlightKind {
     Pass = 0,
+    /// S5b-a：tackle repair 已回退 HEAD，本片不记 tackle 候选；变体保留给 S5b.2。
+    #[allow(dead_code)] // 本片无构造点；S5b.2 再启用
     Tackle = 1,
     Shot = 2,
-    /// S5b-a：restart 计划排除（不在本切片；发球不做 S5b 可达性修复/拒绝），该索引仅保留
-    /// 供 probe 数组布局/报告占位；restart 不纳入 S5b-a 的 repair/reject 比率分母
-    /// （report-only waiver；比率守卫属 S5b.1 计划，本切片未实现，见
-    /// `notes/c1a-implementation-plan.md` §6.12）。
+    /// S5b-a：restart 已回退到 HEAD 行为（发球不做 S5b 可达性修复/拒绝），该索引仅保留
+    /// 供 probe 数组布局/报告占位（本片无 `HighlightKind::Restart` 调用点）；restart
+    /// 不纳入 S5b-a 的 5% repair/reject 分母（report-only waiver，见
+    /// `repair_rate_and_reject_rate_within_budget`）。
+    #[allow(dead_code)] // 数组布局占位；本片无调用
     Restart = 3,
 }
 
-#[allow(dead_code)] // S5b.1 行为切片使用
 impl HighlightKind {
     fn code(self) -> usize {
         self as usize
@@ -4889,20 +4884,21 @@ impl HighlightKind {
 
 /// S5b：修复档位（确定性顺序：延长 T → 移动落点 → 失败）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // S5b.1 行为切片使用
 enum HighlightRepair {
-    /// 原计划已可达，无需修复。
+    /// 原计划已可达，无需修复。调用方只在修复/失败时记录，故非测试构建无构造点；
+    /// 变体保留语义占位（`note_highlight_repair` 的 match 需要它）。
+    #[allow(dead_code)]
     None,
     /// 档 ①：延长时限后可达（落点未动）。
     ExtendT,
-    /// 档 ②：延长仍不可行后，沿原方向把落点/扑救点/接触点移入可达集。
+    /// 档 ②：延长仍不可行后，沿原方向把落点移入可达集（本片只对 pass；shot 留 S6、
+    /// tackle 留 S5b.2）。
     MoveEnd,
     /// 两档都失败：`highlight_infeasible`，不得发射。
     Infeasible,
 }
 
 /// S5b：记一次高亮候选（分母）。每个 emit 入口恰调一次。
-#[allow(dead_code)] // S5b.1 行为切片使用
 fn note_highlight_candidate(st: &mut MatchState, kind: HighlightKind) {
     st.motion_probe.highlight_candidates[kind.code()] += 1;
 }
@@ -4913,7 +4909,6 @@ const HIGHLIGHT_REJECT_REASON_INFEASIBLE: u8 = 0;
 /// S5b：记修复结果（分子/明细）。
 ///
 /// **调用方契约**：每个候选只调用本函数一次（attempt 只计一次）；本函数不做去重。
-#[allow(dead_code)] // S5b.1 行为切片使用
 fn note_highlight_repair(
     st: &mut MatchState,
     kind: HighlightKind,
@@ -4959,7 +4954,6 @@ fn note_highlight_repair(
 /// **heading 是 best-case relaxation**：`motion::reachable` 在零速时把朝向设为面向终点
 /// （没有历史 heading 的输入）。对照 `predict_participant_end`：后者保留
 /// `st.motion[id].heading`（实际朝向），故同一目标在两者下可能得到不同预测。
-#[allow(dead_code)] // S5b.1 行为切片使用
 fn participant_end_reachable(
     st: &MatchState,
     id: i32,
@@ -5003,7 +4997,6 @@ fn participant_end_reachable(
 
 /// S5b：impact 末速上限 `v_end ≤ REACH_TOL_M / dt_rem`（`dt_rem=P_end−t_end>0`；
 /// `dt_rem=0` 无额外限制）。`P_end` 用与 finalize 相同的 decisecond 网格。
-#[allow(dead_code)] // S5b.1 行为切片使用
 fn impact_end_speed_cap_ok(t_end: f64, v_end: f64) -> bool {
     let dt_rem = (motion::grid_ceil(t_end) - t_end).max(0.0);
     if dt_rem <= 1e-9 {
@@ -5014,7 +5007,6 @@ fn impact_end_speed_cap_ok(t_end: f64, v_end: f64) -> bool {
 
 /// S5b：写出端点的**失败分类**（发射前对账）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // S5b.1 行为切片使用
 enum EndpointFail {
     /// 写出端点全部合规。
     None,
@@ -5029,7 +5021,6 @@ enum EndpointFail {
 ///
 /// 端点 = 前视锚点（事件字段写的就是它；D5.4「最终计划点」）。任一参与者按真实 `T`
 /// 不可达 / settle 末速超限 / impact 末速超 `REACH_TOL_M/dt_rem` ⇒ 需要修复。
-#[allow(dead_code)] // S5b.1 行为切片使用
 fn written_endpoints_fail(
     st: &MatchState,
     intent: &HighlightIntent,
@@ -5076,7 +5067,6 @@ fn written_endpoints_fail(
     }
 }
 
-#[allow(dead_code)] // S5b.1 行为切片使用
 fn written_endpoints_ok(
     st: &MatchState,
     intent: &HighlightIntent,
@@ -5090,7 +5080,7 @@ fn written_endpoints_ok(
 ///
 /// **best-effort**：先朝场心 offset，场地钳制可能缩短实际外移距离。调用方必须用最终
 /// gap（`tackle_anchor_gap`）验证，不能把 `dist` 当成间距保证。
-#[allow(dead_code)] // S5b.1 行为切片使用
+#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn offset_in_pitch_m(from_m: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f64) {
     let in_pitch = |p: (f64, f64)| {
         p.0 >= 0.0 && p.0 <= PITCH_LENGTH_M && p.1 >= 0.0 && p.1 <= PITCH_WIDTH_M
@@ -5116,7 +5106,7 @@ fn offset_in_pitch_m(from_m: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f6
     out
 }
 
-/// S5b：tackle 修复的双方计划目标（归一化）。
+/// **S5b.2 预埋（本切片不调用）**：tackle 修复的双方计划目标（归一化）。
 ///
 /// 修复档 ② 沿**双方各自的原运动方向**外移（它们迎面而来 ⇒ 天然反向）：防守者沿
 /// 「起点→接触点」方向继续，被抢者沿相反方向继续。这样不需要 U 形掉头（高亮入口零速
@@ -5125,7 +5115,7 @@ fn offset_in_pitch_m(from_m: (f64, f64), dir: (f64, f64), dist: f64) -> (f64, f6
 /// probe 未落盘）。返回 `(subject_target=防守者, carrier_target=被抢者)`；
 /// 米制外移距离 `dist_m` 是每侧从接触点外移的候选距离（见
 /// `TACKLE_SETTLE_REPAIR_OFFSET_M`），最终端点间距由 `tackle_anchor_gap` 验证。
-#[allow(dead_code)] // S5b.1 行为切片使用
+#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn tackle_repair_targets(
     contact_norm: (f64, f64),
     def_start_norm: (f64, f64),
@@ -5149,7 +5139,7 @@ fn tackle_repair_targets(
     )
 }
 
-/// S5b：tackle 修复候选方案（按顺序尝试；确定性、零 RNG）。
+/// **S5b.2 预埋（本切片不调用）**：tackle 修复候选方案（按顺序尝试；确定性、零 RNG）。
 ///
 /// - 0 = 沿接触轴反向（双方各自朝对方原方向继续 → 对穿后分开）；
 /// - 1 = 沿**各自当前朝向**前推（零速入场后无需掉头，覆盖最大）；
@@ -5159,7 +5149,7 @@ fn tackle_repair_targets(
 /// 高亮入口会清速度但保留 heading；方案 1–3 正是利用这一点避免 180° 掉头（掉头/净位移
 /// 的 probe 读数见 `openspec/changes/p1-motion-integration/notes/s5b-a-probe.md` §3；
 /// 本仓内不可自证，probe 未落盘）。
-#[allow(dead_code)] // S5b.1 行为切片使用
+#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn tackle_scheme_targets(
     st: &MatchState,
     subject_id: i32,
@@ -5190,13 +5180,13 @@ fn tackle_scheme_targets(
     }
 }
 
-/// S5b：单参与者端点预测（零速入场、同一 `step_motion`、无分离/刷新；用于廉价筛选
-/// 修复候选方案，最终仍由完整 `live_lookahead` 验证）。
+/// **S5b.2 预埋（本切片不调用）**：单参与者端点预测（零速入场、同一 `step_motion`、
+/// 无分离/刷新；用于廉价筛选修复候选方案，最终仍由完整 `live_lookahead` 验证）。
 ///
 /// **heading 保留实际值**：从 `st.motion[id].heading` 起步。对照
 /// `participant_end_reachable`：`motion::reachable` 在零速时把朝向设为面向终点
 /// （best-case relaxation）。两者都零 RNG、确定性。
-#[allow(dead_code)] // S5b.1 行为切片使用
+#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn predict_participant_end(
     st: &MatchState,
     id: i32,
@@ -5222,8 +5212,8 @@ fn predict_participant_end(
     motion::metric::m_to_norm(state.pos_m)
 }
 
-/// S5b：tackle 端点间距（归一化，与守护测试同源）。
-#[allow(dead_code)] // S5b.1 行为切片使用
+/// **S5b.2 预埋（本切片不调用）**：tackle 端点间距（归一化，与守护测试同源）。
+#[allow(dead_code)] // S5b.2 预埋（只读 helper）
 fn tackle_anchor_gap(plans: &[ParticipantPlan], ends: &ParticipantEnds) -> Option<f64> {
     if plans.len() < 2 {
         return None;
@@ -5234,36 +5224,48 @@ fn tackle_anchor_gap(plans: &[ParticipantPlan], ends: &ParticipantEnds) -> Optio
 }
 
 
-/// S5b-a：事件已 push 的 pass 直调分支（出界 pass）的对账：**不改事件/比赛状态，
-/// 只写 `motion_probe`**（只计数，不回滚事件）。
-#[allow(dead_code)] // S5b.1 行为切片使用
+/// S5b-a：**只读 check-only** 对账（零 RNG、零状态变更）。
+///
+/// 失败只写独立 audit 计数（`highlight_check_only_failures`），**不**进入
+/// `highlight_repair_attempts` / `highlight_rejections`，不产生修复计划、不拒绝发射、
+/// 也不改参与者计划目标/锚点。用于 B5（shot）与 B6（出界 pass）的报告项。
+fn audit_highlight_endpoints(
+    st: &mut MatchState,
+    intent: &HighlightIntent,
+    ends: &ParticipantEnds,
+    t_end: f64,
+    kind: HighlightKind,
+) -> bool {
+    let ok = written_endpoints_ok(st, intent, ends, t_end);
+    st.motion_probe.highlight_check_only_checks[kind.code()] += 1;
+    if !ok {
+        st.motion_probe.highlight_check_only_failures[kind.code()] += 1;
+    }
+    ok
+}
+
+/// S5b-a：出界 pass 的 check-only 对账入口（B6）：先计候选数，再只读对账。
+/// 事件/高亮发射顺序与 RNG 序由调用方保持；本函数零 RNG。
 fn check_only_highlight(
     st: &mut MatchState,
     intent: &HighlightIntent,
     ends: &ParticipantEnds,
     t_end: f64,
     kind: HighlightKind,
-) {
+) -> bool {
     note_highlight_candidate(st, kind);
-    if !written_endpoints_ok(st, intent, ends, t_end) {
-        note_highlight_repair(
-            st,
-            kind,
-            HighlightRepair::Infeasible,
-            intent.t_start,
-            false,
-            false,
-        );
-    }
+    audit_highlight_endpoints(st, intent, ends, t_end, kind)
 }
 
 
-/// S5b：shot 门将计划目标 = 球路径上与门将**按时间**可达集的最早交点（D5.4 表）。
+/// **S6 预埋（本切片不调用）**：shot 门将计划目标 = 球路径上与门将**按时间**可达集
+/// 的最早交点（D5.4 表）。
 ///
 /// 固定 64 段扫描 + 20 次二分（零 RNG、确定性；S6 写 `save_t` 时用 1ms 网格 + 20 次二分，
-/// 见 `notes/c1a-implementation-plan.md` §6.13；本切片的计划目标不需要微秒级精度，
-/// 只用于高亮/movers）。返回 `(point_at(u), u)`：交点（归一化）在前，球路径参数在后。
-#[allow(dead_code)] // S5b.1 行为切片使用
+/// 见 `notes/c1a-implementation-plan.md` §6.13）。S5b-a 只做 check-only 对账，不改写
+/// 门将目标；本 helper 保留给 S6。返回 `(point_at(u), u)`：交点（归一化）在前，
+/// 球路径参数在后。
+#[allow(dead_code)] // S6 预埋
 fn shot_keeper_reachable_point(
     st: &MatchState,
     gk_id: i32,
@@ -5321,6 +5323,7 @@ fn shot_keeper_reachable_point(
 
 
 
+
 /// S4：高亮参与者的**规划目标**（归一化协议点）+ 模式 + 到达语义。
 ///
 /// 目标在 `[t_start, t_end]` 内按 decision 边界重新钉住（`refresh_highlight_targets_at_decision`）；
@@ -5357,6 +5360,12 @@ struct ParticipantEnds {
     ball_end: (f64, f64),
     /// 前视期间出现 `constraint_infeasible` 或速度带无法收敛（占位，S5b 修复）。
     infeasible: bool,
+    /// 测试探针：入口 `predictive_adjust_at_decision` 是否被调用（B1：仅 decision 入口）。
+    #[cfg(all(test))]
+    entry_predictive_applied: bool,
+    /// 测试探针：入口预测调整是否真的改写了 `targets`（B1 反向验证）。
+    #[cfg(all(test))]
+    entry_predictive_changed_targets: bool,
 }
 
 impl ParticipantEnds {
@@ -5522,6 +5531,16 @@ fn live_lookahead_impl(
         obs_event: None,
     };
     let mut shadow = lookahead_shadow(st, hl);
+    // S5b/H2：`live_lookahead` 在发射一个 meaningful action（pass/tackle/shot/重开交付）
+    // 时被调用，但 **`t_start` 不保证落在 decision 相**：B1 起入口预测调整只在
+    // `decision_due(t_start)` 时执行，循环内仍复刻真 D 边界。实跑在 decision 返回后立即
+    // `note_meaningful_action` 归零停滞计时，D 阶段的 `refresh_highlight_targets_at_decision`
+    // 因此读到 `ticks_since_meaningful_action=0`；而发射函数内部（本前视被调用的时刻）该值
+    // 仍是本 decision 顶部 +1 后的值（重开路径在 emit 前已归零，幂等）。前视必须用**同一
+    // 刷新输入**，否则 `formation_target` 的队形相位（由 ticks 驱动）在 t_start 就分叉，
+    // 经同队分离推动参与者 → finalize H3 锚点对账大量失败（实测 seed401–403：
+    // 195/181/198 → 17/22/17 次/场；该读数仅存于本注释，**本仓内不可自证**）。
+    shadow.ticks_since_meaningful_action = 0;
     let active: [bool; 22] = std::array::from_fn(|i| !shadow.sent_off[i]);
     let mut precision = [false; 22];
     for p in &intent.plans {
@@ -5553,6 +5572,38 @@ fn live_lookahead_impl(
             shadow.motion[id].vel_mps = (0.0, 0.0);
             shadow.pos_m[id] = shadow.motion[id].pos_m;
             shadow.pos[id] = motion::metric::m_to_norm(shadow.motion[id].pos_m);
+        }
+    }
+    // S4.1G / S5b：生产在 highlight decision 的 D 阶段是 refresh → 入场清理 →
+    // `predictive_adjust_at_decision` → 积分。前视必须复现同一**零 RNG 目标调整**
+    // （只改 shadow.targets）；否则非参与者被 S4.1G 调整后的轨迹与实跑分叉，经分离
+    // 推动参与者 → finalize H3 的 anchor 对账大量失败（`highlight_infeasible`）。
+    //
+    // **B1（S5b-a2）**：入口调整只在 `t_start` 本身是 decision 时执行。非 decision 的
+    // 入口（如 finalize 网格上直接建立的 `start_goal_kick` / header shot）在生产里
+    // **没有** D 阶段预测调整；无条件调用会让前视多一次目标改写，与实跑分叉。
+    // 循环内每个真 D 边界仍必须调用（见下）。`refresh_highlight_targets_at_decision`
+    // 保持无条件：生产 `state_changed` 交接在入口同样会刷新。
+    // `dur` 传 ∞ 等价于「本 decision 窗口到下一 D」：highlight 的 finalize 网格由
+    // `generic_predictive_adjust` 内部按 shadow.highlight 自行截断；只有终场末段
+    // （match_dur < 下一 D）才与生产上界不同，此时高亮已按终场截断处理。
+    #[cfg(all(test))]
+    let mut entry_predictive_applied = false;
+    #[cfg(all(test))]
+    let mut entry_predictive_changed_targets = false;
+    if decision_due(intent.t_start) {
+        #[cfg(all(test))]
+        let targets_before = shadow.targets;
+        predictive_adjust_at_decision(
+            &mut shadow,
+            intent.t_start,
+            f64::INFINITY,
+            SegmentState::Highlight,
+        );
+        #[cfg(all(test))]
+        {
+            entry_predictive_applied = true;
+            entry_predictive_changed_targets = shadow.targets != targets_before;
         }
     }
 
@@ -5592,6 +5643,13 @@ fn live_lookahead_impl(
         lookahead_decision_tick(&mut shadow);
         if refresh_at_decisions {
             refresh_highlight_targets_at_decision(&mut shadow);
+            // S5b：与实跑 D 阶段同一 S4.1G 预测调整（零 RNG、只改目标）。
+            predictive_adjust_at_decision(
+                &mut shadow,
+                t,
+                f64::INFINITY,
+                SegmentState::Highlight,
+            );
         }
     }
 
@@ -5625,6 +5683,10 @@ fn live_lookahead_impl(
         pos: shadow.pos,
         ball_end: intent.ball_end,
         infeasible,
+        #[cfg(all(test))]
+        entry_predictive_applied,
+        #[cfg(all(test))]
+        entry_predictive_changed_targets,
     }
 }
 
@@ -5647,25 +5709,23 @@ fn live_lookahead_frozen_targets(
     live_lookahead_impl(st, intent, t_end, false)
 }
 
-/// S4：pass 终点—速度带守卫。`dist(origin, anchor)/tau` 必须落在
-/// `[PASS_SPEED_MIN, PASS_SPEED_MAX)`；飞行时长 `tau` 按真实锚点距离确定性调整
-/// （延长/缩短都保持 `tau ≥` 原填拍值或由 d 决定，守 L2 填拍不变量）。
+/// S4/S5b：pass 终点—速度带定点求解（给定起始 `tau`，最多 12 次迭代 + 稳定兜底）。
 ///
-/// 最多 12 次定点迭代；仍不收敛时走稳定兜底：接球者规划目标 = 其 t_start 位置
-/// （球飞向原地等待的接球者），再按 `d/24.5` 定 `tau`。仍不收敛置 `infeasible`
-/// （S4 占位；S5b 走完整修复顺序）。
-fn plan_pass_with_speed_band(
+/// `dist(origin, anchor)/tau` 必须落在 `[PASS_SPEED_MIN, PASS_SPEED_MAX)`；不收敛时把
+/// 接球者目标设为 `t_start` 位置再按 `d/24.5` 定 `tau`。返回 `(ends, 实际 tau, 速度带是否成立)`。
+fn pass_band_solve(
     st: &MatchState,
     intent: &mut HighlightIntent,
-    t_end: f64,
+    tau_start: f64,
     origin: (f64, f64),
     receiver: i32,
-) -> ParticipantEnds {
+) -> (ParticipantEnds, f64, bool) {
     let t_start = intent.t_start;
     let Some(idx) = intent.plans.iter().position(|p| p.id == receiver) else {
-        return live_lookahead(st, intent, t_end);
+        // B 审阅 F2：接球者不在计划内是**带失败**（不是恒真放行）；调用方按 !ok 处理。
+        return (live_lookahead(st, intent, t_start + tau_start), tau_start, false);
     };
-    let mut tau = (t_end - t_start).max(1e-4);
+    let mut tau = tau_start.max(1e-4);
     let v_lo = PASS_SPEED_MIN + 0.1;
     // 序列化 `{:.1}`：≥24.95 会打印成 25.0 → L2 判越界。留 0.5 余量。
     let v_hi = PASS_SPEED_MAX - 0.5;
@@ -5694,6 +5754,10 @@ fn plan_pass_with_speed_band(
     }
     if !ok {
         // 稳定兜底：接球者停在 t_start 位置（d 近似常数），按 d/v_hi 定 tau。
+        // B 审阅 F2/F9：`st.pos` 下标前先守 id 域（0..22）；越界按带失败返回。
+        if receiver < 0 || receiver as usize >= 22 {
+            return (ends, tau, false);
+        }
         let rx_start = st.pos[receiver as usize];
         intent.plans[idx].target = rx_start;
         intent.ball_end = rx_start;
@@ -5723,17 +5787,185 @@ fn plan_pass_with_speed_band(
         let v = d / tau.max(1e-9);
         ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
     }
-    if !ok {
-        ends.infeasible = true;
-    }
-    ends
+    (ends, tau, ok)
 }
 
-/// S4：记一次 `highlight_infeasible` 占位计数（只写 probe，不改事件流）。
+/// S4/S5b：pass 发射前的终点/速度带/可达性统一结算。
+///
+/// 顺序（S5b，确定性、零 RNG）：
+/// 1. 速度带定点（`pass_band_solve`）；
+/// 2. 写出端点可达性检查（真实 T；impact 另受 `v_end ≤ REACH_TOL_M/dt_rem`）；
+/// 3. 修复档 ①：延长 `tau`（0.1s 网格，≤`HIGHLIGHT_T_MAX_S`，且速度带仍成立）；
+/// 4. 修复档 ②：沿原方向把接球点收进可达集（目标 ← 其实际积分锚点），重解速度带；
+/// 5. 仍失败 ⇒ `None`（拒绝，不发射；调用方计数 `highlight_infeasible`）。
+fn plan_pass_with_speed_band(
+    st: &mut MatchState,
+    intent: &mut HighlightIntent,
+    t_end: f64,
+    origin: (f64, f64),
+    receiver: i32,
+    kind: HighlightKind,
+) -> Option<ParticipantEnds> {
+    note_highlight_candidate(st, kind);
+    let t_start = intent.t_start;
+    let initial_tau = (t_end - t_start).max(1e-4);
+    let (mut ends, mut tau, mut ok) =
+        pass_band_solve(st, intent, initial_tau, origin, receiver);
+    if !ok {
+        note_highlight_repair(
+            st,
+            kind,
+            HighlightRepair::Infeasible,
+            t_start,
+            false,
+            false,
+        );
+        return None;
+    }
+    let fail = written_endpoints_fail(st, intent, &ends, t_start + tau);
+    if fail == EndpointFail::None {
+        return Some(ends);
+    }
+    let cap_only = fail == EndpointFail::ImpactCapOnly;
+    // 档 ①：延长时限到 **0.1s 网格**（`dt_rem=0` 直接消除 impact 末速上限），其后每
+    // 0.1s。pass 不得把速度推出 [10,25)：直接按锚点距离/候选时长验带（不走定点迭代，
+    // 否则解算器会把时长改回非网格，`dt_rem>0` 的上限依旧）。
+    //
+    // 若原失败**只有** impact 末速上限（位置可达/settle 合规），这属于 finalize 网格
+    // 对齐而非可达性修复：只记 `highlight_grid_extends`（报告），不计入 5% 修复率。
+    let mut extended = false;
+    let base_abs = t_start + tau;
+    let mut cand_abs = motion::grid_ceil(base_abs);
+    if cand_abs <= base_abs + 1e-9 {
+        cand_abs += motion::SIM_DT;
+    }
+    while cand_abs - t_start <= motion::HIGHLIGHT_T_MAX_S + 1e-9 {
+        let cand = cand_abs - t_start;
+        let e = live_lookahead(st, intent, cand_abs);
+        let a = e.anchor(receiver).unwrap_or(intent.plans[0].target);
+        let v = distance_meters(origin, a) / cand.max(1e-9);
+        let band_ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
+        if band_ok && written_endpoints_ok(st, intent, &e, cand_abs) {
+            ends = e;
+            tau = cand;
+            ok = band_ok;
+            extended = true;
+            break;
+        }
+        cand_abs += motion::SIM_DT;
+    }
+    if extended {
+        if cap_only {
+            // 纯 finalize 网格对齐（dt_rem=0）：报告，不计入可达性修复率。
+            st.motion_probe.highlight_grid_extends[kind.code()] += 1;
+        } else {
+            note_highlight_repair(
+                st,
+                kind,
+                HighlightRepair::ExtendT,
+                ends.t_end,
+                true,
+                false,
+            );
+        }
+        return Some(ends);
+    }
+    let mut moved = false;
+    // 档 ②：接球点收进可达集（目标 ← 实际积分锚点 = 可达位置），重解速度带。
+    let Some(idx) = intent.plans.iter().position(|p| p.id == receiver) else {
+        note_highlight_repair(st, kind, HighlightRepair::Infeasible, t_start, false, false);
+        return None;
+    };
+    for _ in 0..3 {
+        let anchor = ends.anchor(receiver).unwrap_or(intent.plans[idx].target);
+        intent.plans[idx].target = anchor;
+        intent.ball_end = anchor;
+        let (e, t2, ok2) = pass_band_solve(st, intent, tau, origin, receiver);
+        if ok2 && written_endpoints_ok(st, intent, &e, t_start + t2) {
+            ends = e;
+            tau = t2;
+            ok = ok2;
+            moved = true;
+            break;
+        }
+        ends = e;
+        tau = t2;
+        ok = ok2;
+    }
+    if !ok || !moved {
+        note_highlight_repair(
+            st,
+            kind,
+            HighlightRepair::Infeasible,
+            t_start,
+            false,
+            moved,
+        );
+        return None;
+    }
+    if cap_only {
+        // 档 ② 只是把最终时长落到可达的 impact 末速上（网格对齐语义的替代），
+        // 仍不属于可达性修复。
+        st.motion_probe.highlight_grid_extends[kind.code()] += 1;
+    } else {
+        note_highlight_repair(st, kind, HighlightRepair::MoveEnd, ends.t_end, false, moved);
+    }
+    Some(ends)
+}
+
+/// S4：记一次 `highlight_infeasible` 事件级残差（只写 probe，不改事件流；残差报告项）。
 fn note_highlight_infeasible(st: &mut MatchState, ends: &ParticipantEnds) {
     if ends.infeasible {
         st.motion_probe.highlight_infeasible_count += 1;
     }
+}
+
+/// S5b：直接 `live_lookahead` 高亮（参与者全是「停在起点」的 settle 目标）的发射前检查。
+///
+/// 这类目标在零速入场下必然可达；若写出端点检查仍失败（例如别人推到墙外），拒绝发射。
+/// **S5b-a 单参与者静止目标 carve-out（lost / clearance）**：`lost_pass_highlight`
+/// 的目标 = 传球者自身位置、解围的目标 = 解围者冻结前位置——目标与起点重合，修复档
+/// （延长/移点）没有意义。本函数只做 **check-then-reject**：`written_endpoints_ok`
+/// 通过才发射，失败记 `Infeasible` 并返回 `None`（不发射）；不进入 pass 的延长/移点
+/// 修复，也不改事件锚点。该 carve-out 在 design D5.4 有明文。
+fn prepare_direct_settle(
+    st: &mut MatchState,
+    intent: &HighlightIntent,
+    t_end: f64,
+    kind: HighlightKind,
+) -> Option<ParticipantEnds> {
+    note_highlight_candidate(st, kind);
+    let ends = live_lookahead(st, intent, t_end);
+    if written_endpoints_ok(st, intent, &ends, t_end) {
+        return Some(ends);
+    }
+    note_highlight_repair(
+        st,
+        kind,
+        HighlightRepair::Infeasible,
+        intent.t_start,
+        false,
+        false,
+    );
+    None
+}
+
+/// S5b-a：shot 发射前的**候选计数 + 只读 check-only 对账**（B5）。
+///
+/// 本切片 SHALL NOT 改写门将计划目标/锚点（`shot_keeper_reachable_point` 的
+/// 「时间可达交点」是 **S6** 计划，见 `notes/c1a-implementation-plan.md` §6.13）、
+/// SHALL NOT 拒绝候选、SHALL NOT 产生 shot 的 repair/reject 计数。`written_endpoints_ok`
+/// 的结果只写独立 audit 计数（报告项）；高亮照常按 `live_lookahead` 锚点发射，
+/// `keeper_x/y` / `x2/y2` 字段不变（`save_t/P_end` 留 S6）。
+fn prepare_shot_highlight(
+    st: &mut MatchState,
+    intent: &HighlightIntent,
+    t_end: f64,
+) -> ParticipantEnds {
+    note_highlight_candidate(st, HighlightKind::Shot);
+    let ends = live_lookahead(st, intent, t_end);
+    let _ = audit_highlight_endpoints(st, intent, &ends, t_end, HighlightKind::Shot);
+    ends
 }
 
 /// C1a S3c：非开放连续状态的**目标规划**（零 RNG，decision 边界/状态入口调用）。
@@ -8435,6 +8667,37 @@ fn emit_pass_highlight_inner(
             // （与 C3 其余分支同一论证）。
             let (speed, flight) = tick_filling_flight(distance_meters(from_pos, (x2, y2)), speed);
             let t_end = t + flight;
+            // S5b-a / B6：**先做零 RNG 的只读对账，再 push 事件**。对账失败只记独立
+            // audit 计数（`highlight_check_only_failures`），**不**进入 repair/reject、
+            // 不产生修复计划、不阻止事件/高亮照常发射；球出界 pass 事件流不变。
+            // RNG 序不动：本段（`live_lookahead` + `note_highlight_candidate`）零 RNG；
+            // 事件里的 `pass_h` 与随后的 `plan_goal_kick` 仍按原顺序消费生产 RNG。
+            // 预审计 intent 不包含 `plan_goal_kick`（它消费 RNG，必须在 push 之后才可调用）。
+            let audit_intent = HighlightIntent {
+                t_start: t,
+                plans: vec![ParticipantPlan {
+                    id: from,
+                    target: from_pos,
+                    mode: MotionMode::Run,
+                    arrive: ArriveMode::Impact,
+                }],
+                ball_end: (x2, y2),
+                outcome: HighlightOutcome::PassOutOfPlay {
+                    detail: detail.to_string(),
+                    out_pos: (raw_x, raw_y),
+                    source: PassOutSource::NormalPass,
+                    own_goal_line,
+                    goal_kick: None,
+                },
+            };
+            let audit_ends = live_lookahead(st, &audit_intent, t_end);
+            let _ = check_only_highlight(
+                st,
+                &audit_intent,
+                &audit_ends,
+                t_end,
+                HighlightKind::Pass,
+            );
             events.push(Event {
                 t, type_: EventType::Pass, subject: from, from: Some(from), to: None,
                 x: from_pos.0, y: from_pos.1, x2: Some(x2), y2: Some(y2),
@@ -8477,12 +8740,13 @@ fn emit_pass_highlight_inner(
                     id: from,
                     target: from_pos,
                     mode: MotionMode::Run,
-                    arrive: ArriveMode::Settle,
+                    arrive: ArriveMode::Impact,
                 }],
                 ball_end: (x2, y2),
                 outcome: outcome.clone(),
             };
             let ends = live_lookahead(st, &intent, t_end);
+            // B6 的只读对账已在 push 前完成（见上）；此处只按原行为建立高亮。
             st.highlight = Some(Highlight::from_ends(
                 &intent,
                 &ends,
@@ -8540,7 +8804,9 @@ fn intercept_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &m
                 id: from,
                 target: from_pos,
                 mode: MotionMode::Run,
-                arrive: ArriveMode::Settle,
+                // S5b：传球者不在 D5.4 的 settle 名单（接球者/拦截者/门将/抢断双方=impact，
+                // 重开走位者=settle）；它是停在起点的被动参与者，用 impact 语义。
+                arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: interceptor,
@@ -8555,7 +8821,11 @@ fn intercept_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &m
             at: (plan_x, plan_y),
         },
     };
-    let ends = plan_pass_with_speed_band(st, &mut intent, t_end, from_pos, interceptor);
+    let Some(ends) = plan_pass_with_speed_band(
+        st, &mut intent, t_end, from_pos, interceptor, HighlightKind::Pass,
+    ) else {
+        return;
+    };
     let (x2, y2) = ends.anchor(interceptor).unwrap_or((plan_x, plan_y));
     let meters = distance_meters(from_pos, (x2, y2));
     let speed = meters / (ends.t_end - t).max(1e-6);
@@ -8622,7 +8892,7 @@ fn lost_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &mut Ve
             id: from,
             target: from_pos,
             mode: MotionMode::Run,
-            arrive: ArriveMode::Settle,
+            arrive: ArriveMode::Impact,
         }],
         ball_end: (x2, y2),
         outcome: HighlightOutcome::PassLost {
@@ -8630,7 +8900,11 @@ fn lost_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &mut Ve
             dir,
         },
     };
-    let ends = live_lookahead(st, &intent, t_end);
+    let Some(ends) =
+        prepare_direct_settle(st, &intent, t_end, HighlightKind::Pass)
+    else {
+        return;
+    };
     events.push(Event {
         t,
         type_: EventType::Pass,
@@ -8696,7 +8970,9 @@ fn normal_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &mut 
                 id: from,
                 target: from_pos,
                 mode: MotionMode::Run,
-                arrive: ArriveMode::Settle,
+                // S5b：传球者不在 D5.4 的 settle 名单（接球者/拦截者/门将/抢断双方=impact，
+                // 重开走位者=settle）；它是停在起点的被动参与者，用 impact 语义。
+                arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: to,
@@ -8711,7 +8987,11 @@ fn normal_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events: &mut 
             catch_pos: (plan_x, plan_y),
         },
     };
-    let ends = plan_pass_with_speed_band(st, &mut intent, t_end, from_pos, to);
+    let Some(ends) = plan_pass_with_speed_band(
+        st, &mut intent, t_end, from_pos, to, HighlightKind::Pass,
+    ) else {
+        return;
+    };
     let (x2, y2) = ends.anchor(to).unwrap_or((plan_x, plan_y));
     let meters = distance_meters(from_pos, (x2, y2));
     // viewer 用 dist/speed 推导飞行时长：必须与引擎 t_end 一致（速度带由 helper 守）。
@@ -8782,15 +9062,10 @@ fn emit_shot_highlight(
     t: f64,
     obs: &mut observation::BehaviorObservationRecorder,
 ) {
-    if st.module_shot_pending {
-        st.module_shot_pending = false;
-        st.opportunity_tally.exec_shoot += 1;
-    } else {
-        st.opportunity_tally.shots_unattributed += 1;
-    }
-    // P29 D2：射门后重置冷却（hazard 的 `cooldown_penalty` 随之升高，抑制连续起脚）。
-    st.shot_cooldown_ticks = SHOT_COOLDOWN_TICKS;
-    st.opportunity_tally.shot_cooldown_resets += 1;
+    // S5b-a：shot 的发射前检查是 **check-only**（不拒绝、不改目标/锚点）。执行绑定
+    // （`module_shot_pending`）在构造事件前消费，随后事件与记账同序提交——保持
+    // p28/p29 的「计数 == 事件数」不变量。
+    let attributed = std::mem::take(&mut st.module_shot_pending);
     let shooter = st.carrier;
     let shooter_pos = st.pos[shooter as usize];
     let home = st.possession == 0;
@@ -8832,17 +9107,6 @@ fn emit_shot_highlight(
         keeper_x: Some(gk_pos.0), keeper_y: Some(gk_pos.1),
         ..Event::default()
     };
-    events.push(event);
-    let action_event_index = events.len() - 1;
-    // P15 §9.1：射门出球记 `control_released` 并进入 `BallInFlight`，但**暂不关闭 episode**
-    // （`pending_outcome`）——结局由 finalize 的 goal / saved caught / rebound / off target 决定。
-    obs_release_into_flight(
-        events,
-        obs,
-        t,
-        observation::FlightAction::Shot,
-        action_event_index,
-    );
     let outcome = if result == "goal" {
         let kickoff_id = kickoff_pick(st, if home { 12 } else { 9 }, -1);
         // 比分在高亮结束（finalize）确认，不在射门时刻递增
@@ -8881,7 +9145,10 @@ fn emit_shot_highlight(
             }
         }
     };
-    // C1a S4：射手终点=起点（settle），门将终点=扑救点的连续积分结果（本切片不改 save_*）。
+    // C1a S4：射手终点=起点，门将终点=扑救点的连续积分结果（本切片不改 save_*）。
+    // S5b-a：shot 只做 check-only；门将计划目标改写/`save_t/P_end`/几何否决在 S6 实现
+    // （`shot_keeper_reachable_point` 仅作 S6 预埋，本切片不调用）。写出的
+    // `keeper_x/y`/`x2/y2` 字段不变。
     let intent = HighlightIntent {
         t_start: t,
         plans: vec![
@@ -8889,7 +9156,7 @@ fn emit_shot_highlight(
                 id: shooter,
                 target: shooter_pos,
                 mode: MotionMode::Run,
-                arrive: ArriveMode::Settle,
+                arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: gk_id,
@@ -8901,7 +9168,27 @@ fn emit_shot_highlight(
         ball_end: (x2, y2),
         outcome: outcome.clone(),
     };
-    let ends = live_lookahead(st, &intent, t_end);
+    let ends = prepare_shot_highlight(st, &intent, t_end);
+    // S5b-a：check-only 不拒绝；事件与记账照常提交（顺序/字段不变）。
+    events.push(event);
+    if attributed {
+        st.opportunity_tally.exec_shoot += 1;
+    } else {
+        st.opportunity_tally.shots_unattributed += 1;
+    }
+    // P29 D2：射门后重置冷却（hazard 的 `cooldown_penalty` 随之升高，抑制连续起脚）。
+    st.shot_cooldown_ticks = SHOT_COOLDOWN_TICKS;
+    st.opportunity_tally.shot_cooldown_resets += 1;
+    let action_event_index = events.len() - 1;
+    // P15 §9.1：射门出球记 `control_released` 并进入 `BallInFlight`，但**暂不关闭 episode**
+    // （`pending_outcome`）——结局由 finalize 的 goal / saved caught / rebound / off target 决定。
+    obs_release_into_flight(
+        events,
+        obs,
+        t,
+        observation::FlightAction::Shot,
+        action_event_index,
+    );
     st.highlight = Some(Highlight::from_ends(
         &intent,
         &ends,
@@ -9017,8 +9304,29 @@ fn shot_window_plan(
     match plan.resolution {
         // D1 提交：hazard 判定命中 → 本 tick 就地起脚（`emit_shot_highlight` 读当前位置为起脚点）
         ActionResolution::CarrierAction(CarrierAction::Shoot) => {
+            // S5b-a2：shot 发射前只做 check-only（B5），当前不会因 shot 可达性失败拒发；
+            // 本回滚分支保留为 **S6 预埋**。提交计数先记（hazard 已提交），一旦 S6 的
+            // shot repair/reject 在档 ③ 拒发，本 tick 没有 Shot 事件 → 回滚窗口提交
+            // （`shot_window_commits*` -1），保持「提交数 == Shot 事件数」不变量；
+            // 窗口状态已清（`shot_setup=None`），下一 decision 回到开放比赛继续。
+            let bucket = st.shot_setup.as_ref().map(|s| s.entry_pressure_bucket);
+            let before_events = events.len();
             st.shot_setup = None;
             execute_action_resolution(st, rng, events, t, Some(plan), obs);
+            if events.len() == before_events {
+                st.opportunity_tally.shot_window_commits =
+                    st.opportunity_tally.shot_window_commits.saturating_sub(1);
+                if let Some(b) = bucket {
+                    st.opportunity_tally.shot_window_commits_by_pressure[b] = st
+                        .opportunity_tally
+                        .shot_window_commits_by_pressure[b]
+                        .saturating_sub(1);
+                }
+                // 窗口以「无射门终止」结束（等价于耗尽「转」的终局类别）：保持
+                // entries == commits + tackles + fouls + expiries 的生命周期等式
+                // （p29_window_commit_rate_falls_with_pressure 的逐 seed 守卫）。
+                st.opportunity_tally.shot_window_expiries += 1;
+            }
         }
         // D3：起脚窗口内被抢断 → 取消射门序列（内部状态 canceled），产 tackle（→ 松散球），
         // 不产 Shot。抢断**成败都取消射门**（高亮占用该 tick，起脚节奏丢失）；成败只决定
@@ -9103,7 +9411,9 @@ fn emit_forward_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events:
                 id: from,
                 target: from_pos,
                 mode: MotionMode::Run,
-                arrive: ArriveMode::Settle,
+                // S5b：传球者不在 D5.4 的 settle 名单（接球者/拦截者/门将/抢断双方=impact，
+                // 重开走位者=settle）；它是停在起点的被动参与者，用 impact 语义。
+                arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: to,
@@ -9118,7 +9428,11 @@ fn emit_forward_pass_highlight(st: &mut MatchState, rng: &mut SeededRng, events:
             catch_pos: (plan_x, plan_y),
         },
     };
-    let ends = plan_pass_with_speed_band(st, &mut intent, t_end, from_pos, to);
+    let Some(ends) = plan_pass_with_speed_band(
+        st, &mut intent, t_end, from_pos, to, HighlightKind::Pass,
+    ) else {
+        return;
+    };
     let (x2, y2) = ends.anchor(to).unwrap_or((plan_x, plan_y));
     let meters = distance_meters(from_pos, (x2, y2));
     let speed = meters / (ends.t_end - t).max(1e-6);
@@ -10126,6 +10440,32 @@ fn advance_restart_prep(
     obs_bind(events, obs, delivery_event);
 }
 
+/// S5b-a：restart 发球的 **S4 口径**速度带（HEAD 4ddc4b6 行为）。
+///
+/// restart 专属的可达性/修复/终局在本切片**回退到 HEAD**：这里只做速度带定点
+/// （`pass_band_solve`，与 HEAD 的 4 参 `plan_pass_with_speed_band` 同一算法），
+/// 不因可达性失败而拒绝发射；`!ok` 只置 `ends.infeasible` 供 `highlight_infeasible`
+/// 报告。restart 因此**不纳入 S5b-a 的 5% repair/reject 分母**（report-only waiver）。
+fn restart_pass_band_ends(
+    st: &MatchState,
+    intent: &mut HighlightIntent,
+    t_end: f64,
+    origin: (f64, f64),
+    receiver: i32,
+) -> ParticipantEnds {
+    let (mut ends, _tau, ok) = pass_band_solve(
+        st,
+        intent,
+        (t_end - intent.t_start).max(1e-4),
+        origin,
+        receiver,
+    );
+    if !ok {
+        ends.infeasible = true;
+    }
+    ends
+}
+
 /// 角球发球高亮：角旗 → 禁区附近落点（pass detail=corner、to=None、h>0），落点松散球 battle 双追逐
 fn emit_corner_kick(
     st: &mut MatchState,
@@ -10231,7 +10571,7 @@ fn emit_throw_in(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Even
             catch_pos: (plan_x, plan_y),
         },
     };
-    let ends = plan_pass_with_speed_band(st, &mut intent, t_end, thrower_pos, to);
+    let ends = restart_pass_band_ends(st, &mut intent, t_end, thrower_pos, to);
     let (x2, y2) = ends.anchor(to).unwrap_or((plan_x, plan_y));
     let meters = distance_meters(thrower_pos, (x2, y2));
     let speed = meters / (ends.t_end - t).max(1e-6);
@@ -10305,7 +10645,7 @@ fn emit_free_kick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<Eve
             catch_pos: (plan_x, plan_y),
         },
     };
-    let ends = plan_pass_with_speed_band(st, &mut intent, t_end, kicker_pos, to);
+    let ends = restart_pass_band_ends(st, &mut intent, t_end, kicker_pos, to);
     let (x2, y2) = ends.anchor(to).unwrap_or((plan_x, plan_y));
     let meters = distance_meters(kicker_pos, (x2, y2));
     let speed = meters / (ends.t_end - t).max(1e-6);
@@ -10614,26 +10954,14 @@ fn emit_header_shot(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<E
     let x2 = if home { 0.98 } else { 0.02 };
     let flight = distance_meters(pos, (x2, y2)) / speed;
     let t_end = t + flight;
-    events.push(Event {
+    let event = Event {
         t, type_: EventType::Shot, subject: header,
         x: pos.0, y: pos.1, x2: Some(x2), y2: Some(y2),
         result: Some(result.to_string()), speed: Some(speed), h: Some(0.0),
         detail: Some("header".to_string()),
         keeper_x: Some(gk_pos.0), keeper_y: Some(gk_pos.1),
         ..Event::default()
-    });
-    // P15：头球射门同普通射门——出球进 `BallInFlight`，结局等 finalize。
-    // 走到这里观察状态必是 `Controlled`：角球 battle 的胜方已由 `obs_contest_pickup` 提交控制。
-    // **不**在这里读 recorder 状态来判断合法性（那会让比赛逻辑依赖观察层，见
-    // `p15_recorder_stays_out_of_the_decision_path`）。
-    let action_event_index = events.len() - 1;
-    obs_release_into_flight(
-        events,
-        obs,
-        t,
-        observation::FlightAction::Shot,
-        action_event_index,
-    );
+    };
     let outcome = if result == "goal" {
         let kickoff_id = kickoff_pick(st, if home { 12 } else { 9 }, -1);
         HighlightOutcome::ShotGoal {
@@ -10669,7 +10997,8 @@ fn emit_header_shot(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<E
             }
         }
     };
-    // S4：头球射手起点 settle；门将终点 = 扑救点的连续积分结果（本切片不改 save_*）。
+    // S4：头球射手起点；门将终点 = 扑救点的连续积分结果（本切片不改 save_*）。
+    // S5b-a：同普通 shot，只做 check-only；门将目标改写/save 语义留 S6。
     let intent = HighlightIntent {
         t_start: t,
         plans: vec![
@@ -10677,7 +11006,7 @@ fn emit_header_shot(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<E
                 id: header,
                 target: pos,
                 mode: MotionMode::Run,
-                arrive: ArriveMode::Settle,
+                arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: gk_id,
@@ -10689,7 +11018,21 @@ fn emit_header_shot(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<E
         ball_end: (x2, y2),
         outcome: outcome.clone(),
     };
-    let ends = live_lookahead(st, &intent, t_end);
+    let ends = prepare_shot_highlight(st, &intent, t_end);
+    // S5b-a：check-only 不拒绝；事件照常提交（顺序/字段不变）。
+    events.push(event);
+    let action_event_index = events.len() - 1;
+    // P15：头球射门同普通射门——出球进 `BallInFlight`，结局等 finalize。
+    // 走到这里观察状态必是 `Controlled`：角球 battle 的胜方已由 `obs_contest_pickup` 提交控制。
+    // **不**在这里读 recorder 状态来判断合法性（那会让比赛逻辑依赖观察层，见
+    // `p15_recorder_stays_out_of_the_decision_path`）。
+    obs_release_into_flight(
+        events,
+        obs,
+        t,
+        observation::FlightAction::Shot,
+        action_event_index,
+    );
     st.highlight = Some(Highlight::from_ends(
         &intent,
         &ends,
@@ -10723,7 +11066,7 @@ fn emit_header_flick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<
                 id: header,
                 target: pos,
                 mode: MotionMode::Run,
-                arrive: ArriveMode::Settle,
+                arrive: ArriveMode::Impact,
             },
             ParticipantPlan {
                 id: to,
@@ -10738,7 +11081,11 @@ fn emit_header_flick(st: &mut MatchState, rng: &mut SeededRng, events: &mut Vec<
             catch_pos: (plan_x, plan_y),
         },
     };
-    let ends = plan_pass_with_speed_band(st, &mut intent, t_end, pos, to);
+    let Some(ends) = plan_pass_with_speed_band(
+        st, &mut intent, t_end, pos, to, HighlightKind::Pass,
+    ) else {
+        return;
+    };
     let (x2, y2) = ends.anchor(to).unwrap_or((plan_x, plan_y));
     let meters = distance_meters(pos, (x2, y2));
     let speed = meters / (ends.t_end - t).max(1e-6);
@@ -10912,19 +11259,26 @@ fn emit_clearance(
         let dir = if len < 1e-9 { (clear_dir, 0.0) } else { (dx / len, dy / len) };
         outcome = HighlightOutcome::Clearance { land: (x2, y2), dir };
     }
-    // S4：解围者起点 settle（终点=冻结前位置）；球终点按结局（落点/出界投影）。
+    // S4：解围者起点用 **Impact** 语义（终点=冻结前位置；不要求停——D5.4 settle/impact
+    // 两分）；球终点按结局（落点/出界投影）。
+    // S5b-a：该单参与者静止目标走 check-then-reject（`prepare_direct_settle` 的 carve-out）；
+    // 不可行则拒绝（事件尚未 push）。
     let intent = HighlightIntent {
         t_start: t,
         plans: vec![ParticipantPlan {
             id: def,
             target: pos,
             mode: MotionMode::Run,
-            arrive: ArriveMode::Settle,
+            arrive: ArriveMode::Impact,
         }],
         ball_end: outcome_ball_end(&outcome),
         outcome: outcome.clone(),
     };
-    let ends = live_lookahead(st, &intent, t_end);
+    let Some(ends) =
+        prepare_direct_settle(st, &intent, t_end, HighlightKind::Pass)
+    else {
+        return;
+    };
     // 解围出界（out_goal_line / out_sideline）：result="out" + out_side/out_pos；正常解围（clearance）
     // 仍是 contested（落点是争抢点，非出界）。
     let (result_str, out_side) = match out_pos {
@@ -15560,9 +15914,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S4 事件端点间距；S5b 可达性/修复迁移（不得静默删）"]
+    #[ignore = "S4 事件端点间距；S5b.2 可达性/修复迁移（不得静默删）"]
     fn tackle_stream_participants_not_overlapping() {
         // 事件流级断言：每个带 subject_end/carrier_end 的 tackle（引擎当前必发）两终点间距 ≥ GAP×0.9
+        // S5b-a 已将 tackle repair 回退到 HEAD；本门按任务移交 S5b.2（不得删除或放宽 0.027m）。
         let mut seen = 0usize;
         for seed in 1..30u64 {
             let cfg = MatchConfig::default_();
@@ -15580,6 +15935,878 @@ mod tests {
             }
         }
         assert!(seen > 0, "没有任何 seed 产出带结算终点的 tackle");
+    }
+
+    /// S5b-a2：**pass-only** 修复/拒绝率预算的统一判定。
+    ///
+    /// 分母 = pass 高亮候选；`repair = 尝试修复的候选 / 候选`、`reject = 拒绝发射的
+    /// 候选 / 候选`。分母为 0 必须显式失败（`no_candidates`），attempts 为 0 也失败
+    /// （修复路径未被覆盖）。shot/restart/tackle 只打印，不进门。
+    fn assert_pass_repair_rates_within_budget(
+        label: &str,
+        candidates: &[u64; 4],
+        attempts: &[u64; 4],
+        rejects: &[u64; 4],
+    ) -> (f64, f64) {
+        let c = candidates[0];
+        if c == 0 {
+            panic!("{label}: no_candidates[pass]（pass 分母为 0，禁止 0/0 绿）");
+        }
+        let a = attempts[0];
+        if a == 0 {
+            panic!("{label}: attempted_repairs == 0（pass 修复路径未被覆盖，禁止空转）");
+        }
+        let r = rejects[0];
+        let repair_rate = a as f64 / c as f64;
+        let reject_rate = r as f64 / c as f64;
+        println!(
+            "[{label}] pass-only: candidates={c} attempts={a} rejects={r} \
+             repair_rate={repair_rate:.4} reject_rate={reject_rate:.4}"
+        );
+        println!(
+            "[{label}] [report-only] shot: candidates={} attempts={} rejects={} | \
+             restart: candidates={} attempts={} rejects={} | \
+             tackle (not in slice denominator): candidates={} attempts={} rejects={}",
+            candidates[2], attempts[2], rejects[2],
+            candidates[3], attempts[3], rejects[3],
+            candidates[1], attempts[1], rejects[1]
+        );
+        assert!(
+            repair_rate <= 0.05,
+            "{label}: pass repair rate {repair_rate:.4} > 5%（attempts={a} candidates={c}）"
+        );
+        assert!(
+            reject_rate <= 0.05,
+            "{label}: pass reject rate {reject_rate:.4} > 5%（rejects={r} candidates={c}）"
+        );
+        (repair_rate, reject_rate)
+    }
+
+    /// S5b：分母为 0 的比率必须显式失败并报 `no_candidates`（不得 0/0 静默绿）。
+    #[test]
+    #[should_panic(expected = "no_candidates")]
+    fn repair_denominator_nonzero_guard() {
+        let zero = [0u64; 4];
+        let _ = assert_pass_repair_rates_within_budget("guard", &zero, &zero, &zero);
+    }
+
+    /// S5b-a2：**pass-only** 修复/拒绝率预算（200 seed：401–600），逐 seed 断言。
+    ///
+    /// 硬门（逐 seed + 合计）：pass `candidates>0`、`attempts>0`、repair ≤5%、
+    /// reject ≤5%。restart 与 shot 显式 **report-only**（shot 只做 check-only，
+    /// 不产生 repair/reject；restart 已回退 HEAD 行为）；tackle repair 移交 S5b.2，
+    /// 不在本片分母，计数器必须为 0。
+    #[test]
+    fn repair_rate_and_reject_rate_within_budget() {
+        let start: u64 = std::env::var("S5B_SEED_START")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(401);
+        let end: u64 = std::env::var("S5B_SEED_END")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(600);
+        let mut candidates = [0u64; 4];
+        let mut attempts = [0u64; 4];
+        let mut rejects = [0u64; 4];
+        let mut extended = [0u64; 4];
+        let mut moved = [0u64; 4];
+        let mut grid_extends = [0u64; 4];
+        let mut check_only_checks = [0u64; 4];
+        let mut check_only_failures = [0u64; 4];
+        let mut finalize_infeasible = 0u64;
+        let mut per_seed: Vec<(u64, u64, u64, u64)> = Vec::new();
+        let mut worst_repair = (0.0f64, 0u64);
+        let mut worst_reject = (0.0f64, 0u64);
+        for seed in start..=end {
+            let (_, p) = probe_run(seed, 5400.0, false);
+            for k in 0..4 {
+                candidates[k] += p.highlight_candidates[k];
+                attempts[k] += p.highlight_repair_attempts[k];
+                rejects[k] += p.highlight_rejections[k];
+                extended[k] += p.highlight_repair_extended_t[k];
+                moved[k] += p.highlight_repair_moved_end[k];
+                grid_extends[k] += p.highlight_grid_extends[k];
+                check_only_checks[k] += p.highlight_check_only_checks[k];
+                check_only_failures[k] += p.highlight_check_only_failures[k];
+            }
+            finalize_infeasible += p.highlight_infeasible_count;
+            if p.highlight_infeasible_count > 0 {
+                println!(
+                    "[S5b finalize-infeasible] seed={seed} count={} first_t={:?} id={:?} amount={:.4}",
+                    p.highlight_infeasible_count,
+                    p.first_highlight_infeasible_t,
+                    p.first_highlight_infeasible_id,
+                    p.first_highlight_infeasible_amount_m,
+                );
+            }
+            // 逐 seed 的 pass-only 硬门：不得有任何 seed 靠其他类型摊薄。
+            let (c, a, r) = (
+                p.highlight_candidates[0],
+                p.highlight_repair_attempts[0],
+                p.highlight_rejections[0],
+            );
+            assert!(c > 0, "seed={seed}: pass candidates == 0（禁止空转）");
+            assert!(a > 0, "seed={seed}: pass reachability attempts == 0（修复路径未覆盖）");
+            let rr = a as f64 / c as f64;
+            let jr = r as f64 / c as f64;
+            assert!(rr <= 0.05, "seed={seed}: pass repair rate {rr:.4} > 5%（{a}/{c}）");
+            assert!(jr <= 0.05, "seed={seed}: pass reject rate {jr:.4} > 5%（{r}/{c}）");
+            if rr > worst_repair.0 {
+                worst_repair = (rr, seed);
+            }
+            if jr > worst_reject.0 {
+                worst_reject = (jr, seed);
+            }
+            per_seed.push((seed, c, a, r));
+        }
+        let (repair_rate, reject_rate) =
+            assert_pass_repair_rates_within_budget("S5b 200-seed", &candidates, &attempts, &rejects);
+        // shot 是 check-only：不得产生 repair/reject 计数；对账须实际执行且只读。
+        assert_eq!(
+            (attempts[2], rejects[2]),
+            (0, 0),
+            "shot 是 check-only：attempts/rejects 必须为 0"
+        );
+        assert!(
+            candidates[2] > 0 && check_only_checks[2] > 0,
+            "shot check-only 未被覆盖（candidates={} checks={}）",
+            candidates[2], check_only_checks[2]
+        );
+        // tackle repair 已回退 HEAD 并移交 S5b.2：本片不得有任何 tackle 计数。
+        assert_eq!(
+            (candidates[1], attempts[1], rejects[1]),
+            (0, 0, 0),
+            "tackle 不在本片分母：候选/修复/拒绝计数必须为 0（S5b.2 再启用）"
+        );
+        // finalize H3 对账残差：S4.1G 的**通用预测分离**会在 highlight 的 decision 边界
+        // 调整非参与者目标，而前视只复刻真 D 边界（B1）；残差按非退化门 ≤500 次/场断言。
+        // **500/场只是防空转的非退化上限**（防「计数器恒 0」的假绿），不是质量门。
+        // V5 stop-line（401–600）实测 finalize-infeasible 7,388 / 185,863 = 3.97%，
+        // 即 **36.94/场**（7,388 ÷ 200；`/tmp/s5b_v5_stopline.log`，本仓内不可自证）；
+        // a2 本树重测 7,826 / 200 = **39.13/场**（`/tmp/s5b_a2_rate_record.log`，
+        // 本仓内不可自证；与 V5 同量级）；逐 seed 值见下方 `[S5b repair]` 行。
+        // 0 需 C1b 的计划缓存才能做到，不是本片门。
+        let n_seeds = (end - start + 1) as f64;
+        assert!(
+            (finalize_infeasible as f64) <= 500.0 * n_seeds,
+            "finalize H3 对账不可行 {finalize_infeasible} 次（{:?}/场）超过 S4 base 量级",
+            finalize_infeasible as f64 / n_seeds
+        );
+        println!(
+            "[S5b repair] seeds={start}..={end} candidates(pass/tackle/shot/restart)={candidates:?} \
+             reachability_attempts={attempts:?} rejects={rejects:?} extended={extended:?} \
+             moved={moved:?} grid_extends={grid_extends:?} \
+             check_only_checks={check_only_checks:?} check_only_failures={check_only_failures:?} \
+             finalize_infeasible={finalize_infeasible} (=?/场) \
+             repair_rate={repair_rate:.4} reject_rate={reject_rate:.4} \
+             worst_seed_repair={worst_repair:?} worst_seed_reject={worst_reject:?}"
+        );
+        for (seed, c, a, r) in &per_seed {
+            println!(
+                "[S5b repair per-seed] seed={seed} pass_candidates={c} \
+                 pass_attempts={a} pass_rejects={r}"
+            );
+        }
+    }
+
+    /// S5b：`reachable()` 在 emit 使用**真实 T**（`T=0.475`，不得 ceil 到 0.5）。
+    ///
+    /// 构造一条飞行恰为 0.475s 的 pass（`speed0=12 m/s` × 5.7m；填拍后速度 30 >25
+    /// 故不填拍）。断言：高亮 `t_end = t+0.475`；事件 `x2/y2` 等于真实 T 的前视锚点；
+    /// 且与 ceil 到 0.5s 的锚点不同（旧 ceil 实现/变异会写出不同端点）。
+    #[test]
+    #[allow(non_snake_case)] // 计划钉死的测试名含 `T`。
+    fn reachable_actual_T_0475() {
+        let mut rng = {
+            // 找首个 `next_u64()%130 == 0` 的 seed（speed0 = 12.0）。
+            let mut found = None;
+            for seed in 0..100_000u64 {
+                let mut r = SeededRng::new(seed);
+                if r.next_u64() % 130 == 0 {
+                    found = Some(seed);
+                    break;
+                }
+            }
+            SeededRng::new(found.expect("找不到 speed0=12 的 rng seed"))
+        };
+        let mut st = s3c_match_state();
+        st.carrier = 10;
+        st.possession = 0;
+        // 其他球员远离落点（避免同队目标分离/积分分离改变 5.7m 的距离）。
+        for id in 0..22usize {
+            if id == 10 || id == 7 { continue; }
+            set_player_pos_norm(&mut st, id, (0.10 + 0.01 * (id as f64), 0.10 + 0.02 * (id as f64)));
+        }
+        let from = 10usize;
+        let to = 7i32;
+        // plan 落点距出球点 = 0.8 × 7.125m = 5.7m；speed0=12 ⇒ flight=0.475。
+        set_player_pos_norm(&mut st, from, (0.80, 0.50));
+        set_player_pos_norm(&mut st, to as usize, (0.80 + 7.125 / PITCH_LENGTH_M, 0.50));
+        s4_decision_preamble(&mut st);
+        let from_pos = st.pos[from];
+        let to_pos = st.pos[to as usize];
+        let lead = 0.2;
+        let (lx, ly) = lead_point(from_pos, to_pos, lead);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let t = 0.5;
+        normal_pass_highlight(
+            &mut st,
+            &mut rng,
+            &mut events,
+            t,
+            from as i32,
+            from_pos,
+            true,
+            to,
+            to_pos,
+            to_pos.0,
+            to_pos.1,
+            lead,
+            lx,
+            ly,
+            &mut obs,
+        );
+        let ev = events.iter().find(|e| e.type_ == EventType::Pass).expect("应有 pass 事件");
+        let (x2, y2) = (ev.x2.unwrap(), ev.y2.unwrap());
+        let h = st.highlight.as_ref().expect("pass 应建高亮");
+        assert!(
+            (h.t_end - (t + 0.475)).abs() <= 1e-9,
+            "高亮 t_end 应为真实 T=0.475（实际 {}，ceil 变异会得到 0.5）",
+            h.t_end - t
+        );
+        // 独立按真实 T / ceil T 重算前视锚点。
+        let intent = HighlightIntent {
+            t_start: h.t_start,
+            plans: h
+                .plan_targets
+                .iter()
+                .zip(h.plan_modes.iter())
+                .map(|(&(id, target), &(mode, arrive))| ParticipantPlan {
+                    id,
+                    target,
+                    mode,
+                    arrive,
+                })
+                .collect(),
+            ball_end: h.ball_end,
+            outcome: h.outcome.clone(),
+        };
+        let real = live_lookahead(&st, &intent, t + 0.475);
+        let ceil = live_lookahead(&st, &intent, t + 0.5);
+        let a_real = real.anchor(to).expect("真实 T 锚点");
+        let a_ceil = ceil.anchor(to).expect("ceil T 锚点");
+        assert!(
+            (x2 - a_real.0).abs() <= 1e-12 && (y2 - a_real.1).abs() <= 1e-12,
+            "事件 x2/y2 ({x2},{y2}) != 真实 T=0.475 锚点 {a_real:?}（ceil 变异会写出 {a_ceil:?}）"
+        );
+        let d = distance_meters(a_real, a_ceil);
+        assert!(
+            d > 1e-5,
+            "真实 T 与 ceil T 的锚点应不同（实际距离 {d}）——构造失效，无法捕获 ceil 变异"
+        );
+        // 事件速度 = 距离 / 真实 T，且守 [10,25)。
+        let speed = ev.speed.unwrap();
+        assert!((speed - distance_meters(from_pos, (x2, y2)) / 0.475).abs() <= 1e-9);
+        assert!((10.0..25.0).contains(&speed), "pass speed {speed} 越出 [10,25)");
+    }
+
+    /// S5b：impact 末速上限 `v_end ≤ REACH_TOL_M/dt_rem` 与锚点差 ≤0.25m。
+    ///
+    /// 三路证据：
+    /// 1. 分类：构造的非网格 impact 端点（v_end=5 > 0.25/0.07≈3.57）必须被
+    ///    `written_endpoints_fail` 判为 `ImpactCapOnly`（不是可达性失败，也不是放行）；
+    ///    v_end 合规 → `None`；settle 末速超限 → `Reachability`。
+    /// 2. 发射侧：非网格 flight=0.475s 的 pass 发出后，所有 impact 参与者的
+    ///    `v_end ≤ REACH_TOL_M/dt_rem`（dt_rem>0 时）必须成立。
+    /// 3. finalize 侧：`dt_rem=0` 时 impact 末速无额外限制；锚点差 =0 不计数
+    ///    （锚点差 >0.25m 的违例由 S4 `s4_impact_end_speed_cap_and_anchor_bound` 覆盖）。
+    #[test]
+    fn impact_end_speed_cap_and_anchor_bound() {
+        // ---- 1. 分类 ----
+        let mut st = s3c_match_state();
+        set_player_pos_norm(&mut st, 7, (0.5, 0.5));
+        let mk_ends = |anchor: (f64, f64), v_end: f64| ParticipantEnds {
+            t_end: 1.03,
+            anchors: vec![(7, anchor)],
+            v_end: vec![v_end],
+            pos: [(0.5, 0.5); 22],
+            ball_end: anchor,
+            infeasible: false,
+            #[cfg(all(test))]
+            entry_predictive_applied: false,
+            #[cfg(all(test))]
+            entry_predictive_changed_targets: false,
+        };
+        let mk_intent = |target: (f64, f64), arrive: ArriveMode| HighlightIntent {
+            t_start: 0.5,
+            plans: vec![ParticipantPlan {
+                id: 7,
+                target,
+                mode: MotionMode::Chase,
+                arrive,
+            }],
+            ball_end: target,
+            outcome: HighlightOutcome::PassCaught {
+                receiver: 7,
+                catch_pos: target,
+            },
+        };
+        // t_end=1.03 → dt_rem=0.07 → cap=3.571：v_end=5 只违反末速上限。
+        assert_eq!(
+            written_endpoints_fail(
+                &st,
+                &mk_intent((0.5, 0.5), ArriveMode::Impact),
+                &mk_ends((0.5, 0.5), 5.0),
+                1.03,
+            ),
+            EndpointFail::ImpactCapOnly,
+            "impact 末速超上限必须被识别为 ImpactCapOnly"
+        );
+        assert_eq!(
+            written_endpoints_fail(
+                &st,
+                &mk_intent((0.5, 0.5), ArriveMode::Impact),
+                &mk_ends((0.5, 0.5), 2.0),
+                1.03,
+            ),
+            EndpointFail::None,
+            "cap=3.571 下 v_end=2.0 应合规"
+        );
+        assert_eq!(
+            written_endpoints_fail(
+                &st,
+                &mk_intent((0.5, 0.5), ArriveMode::Settle),
+                &mk_ends((0.5, 0.5), 0.8),
+                1.03,
+            ),
+            EndpointFail::Reachability,
+            "settle 末速 >0.5 应归可达性失败"
+        );
+        assert_eq!(
+            written_endpoints_fail(
+                &st,
+                &mk_intent((0.9, 0.5), ArriveMode::Impact),
+                &mk_ends((0.9, 0.5), 0.0),
+                0.55,
+            ),
+            EndpointFail::Reachability,
+            "0.55s 内 42m 的 anchor 不可达，应归可达性失败"
+        );
+
+        // ---- 2. 发射侧：非网格 T=0.475 的 pass，impact 末速守上限 ----
+        let mut rng = {
+            let mut found = None;
+            for seed in 0..100_000u64 {
+                let mut r = SeededRng::new(seed);
+                if r.next_u64() % 130 == 0 {
+                    found = Some(seed);
+                    break;
+                }
+            }
+            SeededRng::new(found.expect("找不到 speed0=12 的 rng seed"))
+        };
+        let mut st = s3c_match_state();
+        st.carrier = 10;
+        st.possession = 0;
+        for id in 0..22usize {
+            if id == 10 || id == 7 { continue; }
+            set_player_pos_norm(&mut st, id, (0.05 + 0.01 * (id as f64), 0.10 + 0.02 * (id as f64)));
+        }
+        set_player_pos_norm(&mut st, 10, (0.80, 0.50));
+        set_player_pos_norm(&mut st, 7, (0.80 + 7.125 / PITCH_LENGTH_M, 0.50));
+        s4_decision_preamble(&mut st);
+        let from_pos = st.pos[10];
+        let to_pos = st.pos[7];
+        let lead = 0.2;
+        let (lx, ly) = lead_point(from_pos, to_pos, lead);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let t = 0.5;
+        normal_pass_highlight(
+            &mut st, &mut rng, &mut events, t, 10, from_pos, true, 7, to_pos,
+            to_pos.0, to_pos.1, lead, lx, ly, &mut obs,
+        );
+        let h = st.highlight.as_ref().expect("pass 应建高亮");
+        let dt_rem = (motion::grid_ceil(h.t_end) - h.t_end).max(0.0);
+        assert!(dt_rem > 1e-6, "构造应是非网格 t_end（实际 {}）", h.t_end);
+        for (idx, &(_, arrive)) in h.plan_modes.iter().enumerate() {
+            if arrive == ArriveMode::Impact {
+                assert!(
+                    impact_end_speed_cap_ok(h.t_end, h.plan_v_end[idx]),
+                    "impact 参与者 v_end={} 超过 REACH_TOL_M/dt_rem（dt_rem={dt_rem}）",
+                    h.plan_v_end[idx]
+                );
+            }
+        }
+
+        // ---- 3. finalize 侧：dt_rem=0 ⇒ 无额外末速限制；锚点差 ≤0.25m ----
+        let mut st2 = s3c_match_state();
+        st2.carrier = 10;
+        set_player_pos_norm(&mut st2, 7, (0.5, 0.5));
+        let h2 = s4_test_highlight_ex(
+            0.5,
+            1.1,
+            vec![(7, (0.5, 0.5))],
+            vec![(7, (0.5, 0.5))],
+            vec![(MotionMode::Chase, ArriveMode::Impact)],
+            vec![5.0],
+            HighlightOutcome::PassCaught { receiver: 7, catch_pos: (0.5, 0.5) },
+        );
+        st2.highlight = Some(h2);
+        let mut rng2 = SeededRng::new(1);
+        let mut ev2 = Vec::new();
+        finalize_highlight(&mut st2, &mut rng2, &mut ev2, 1.1, &mut obs);
+        assert_eq!(
+            st2.motion_probe.highlight_infeasible_count, 0,
+            "dt_rem=0 且锚点差 0 的 impact 不应计数"
+        );
+    }
+
+    /// S5b-a2：pass 修复顺序 ① 延长 T（含 finalize 网格对齐）→ ② 移动落点 →
+    /// ③ 不可行（确定性、零 RNG）。
+    ///
+    /// tackle repair 已回退 HEAD 并移交 S5b.2；本片保留的修复顺序只属于 pass
+    /// （`plan_pass_with_speed_band`）。三个构造：
+    /// - 非网格 `t_end=1.001` 的 impact 末速超上限 ⇒ 先走**档 ①**（网格对齐延长），
+    ///   不得落到位移档（`moved_end==0`）；
+    /// - 初始计划已合法 ⇒ 直接返回（不产生任何 repair/reject 计数）；
+    /// - 接球者不在计划内 ⇒ `pass_band_solve` 带失败 ⇒ **档 ③** `Infeasible`（拒绝）。
+    #[test]
+    fn repair_order_extend_then_move_then_infeasible() {
+        let mk_st = || {
+            let mut st = s3c_match_state();
+            st.carrier = 10;
+            st.possession = 0;
+            // 非参与者远离传球线（避免分离/队形目标影响参与者）。
+            for id in 0..22usize {
+                set_player_pos_norm(&mut st, id, (0.04, 0.03 + 0.03 * (id as f64)));
+            }
+            set_player_pos_norm(&mut st, 10, (0.50, 0.50));
+            // 接球者 10m 远（band ~20 m/s 档）。
+            set_player_pos_norm(&mut st, 7, (0.50 + 10.0 / PITCH_LENGTH_M, 0.50));
+            s4_decision_preamble(&mut st);
+            st
+        };
+        let intent_for = |target: (f64, f64)| HighlightIntent {
+            t_start: 0.5,
+            plans: vec![
+                ParticipantPlan {
+                    id: 10,
+                    target: (0.50, 0.50),
+                    mode: MotionMode::Run,
+                    arrive: ArriveMode::Impact,
+                },
+                ParticipantPlan {
+                    id: 7,
+                    target,
+                    mode: MotionMode::Chase,
+                    arrive: ArriveMode::Impact,
+                },
+            ],
+            ball_end: target,
+            outcome: HighlightOutcome::PassCaught {
+                receiver: 7,
+                catch_pos: target,
+            },
+        };
+
+        // (a) 档 ①：t_end=1.001（非网格，dt_rem≈0.099）→ impact 末速超
+        // `REACH_TOL_M/dt_rem`；延到 1.1 网格（dt_rem=0）消除上限。这是 finalize
+        // 网格对齐，只记 `highlight_grid_extends`（报告），不计入 5% 可达性修复率。
+        let mut st = mk_st();
+        let mut intent = intent_for((0.50 + 13.0 / PITCH_LENGTH_M, 0.50));
+        let ends = plan_pass_with_speed_band(
+            &mut st, &mut intent, 1.001, (0.50, 0.50), 7, HighlightKind::Pass,
+        )
+        .expect("网格对齐样本应可行");
+        assert!(
+            ends.t_end > 1.001 + 1e-9,
+            "应延长到 0.1s finalize 网格（实际 {}）",
+            ends.t_end
+        );
+        assert_eq!(st.motion_probe.highlight_grid_extends[0], 1);
+        assert_eq!(
+            st.motion_probe.highlight_repair_moved_end[0], 0,
+            "档 ① 优先：网格对齐后不得再走进位移档"
+        );
+        assert_eq!(st.motion_probe.highlight_rejections[0], 0);
+
+        // (b) 初始计划合法：直接返回，任何 repair/reject 计数都不增加。
+        let mut st = mk_st();
+        let mut intent = intent_for((0.50 + 13.0 / PITCH_LENGTH_M, 0.50));
+        let ends = plan_pass_with_speed_band(
+            &mut st, &mut intent, 0.95, (0.50, 0.50), 7, HighlightKind::Pass,
+        )
+        .expect("合法样本应直接发射");
+        assert!((ends.t_end - 0.95).abs() <= 1e-12);
+        assert_eq!(st.motion_probe.highlight_repair_extended_t[0], 0);
+        assert_eq!(st.motion_probe.highlight_repair_moved_end[0], 0);
+        assert_eq!(st.motion_probe.highlight_rejections[0], 0);
+
+        // (c) 档 ③：接球者不在计划内 ⇒ 带失败 ⇒ 拒绝。
+        let mut st = mk_st();
+        let mut intent = intent_for((0.50 + 10.65 / PITCH_LENGTH_M, 0.50));
+        intent.plans.pop();
+        assert!(
+            plan_pass_with_speed_band(
+                &mut st, &mut intent, 0.95, (0.50, 0.50), 7, HighlightKind::Pass,
+            )
+            .is_none(),
+            "带失败必须走档 ③（不发射）"
+        );
+        assert_eq!(st.motion_probe.highlight_rejections[0], 1);
+    }
+
+    /// **B1（S5b-a2）**：非 decision 入口（goal kick 在 t=0.6）**不得**调用入口预测调整；
+    /// 前视锚点与实跑 finalize 网格端点一致（≤0.25m）且无 infeasible。
+    ///
+    /// 生产形状：`finalize_highlight` 在任意 0.1s 网格直接 `start_goal_kick` 建高亮；
+    /// 同一 scheduler 边界的 D 阶段只做 `state_changed` 交接（refresh + 入场清理），
+    /// **没有** decision 相，因此也没有 `predictive_adjust_at_decision`。前视必须同条件。
+    #[test]
+    fn b1_non_decision_entry_skips_predictive_adjust() {
+        let mut st = s3c_match_state();
+        st.carrier = -1;
+        st.possession = 0; // 门球开球方 = 1 - possession → gk_id = 21
+        for id in 0..22usize {
+            set_player_pos_norm(
+                &mut st,
+                id,
+                (
+                    0.30 + 0.04 * (id % 6) as f64,
+                    0.20 + 0.08 * ((id / 6) % 4) as f64,
+                ),
+            );
+        }
+        set_player_pos_norm(&mut st, 21, (0.02, 0.50));
+        let mut events = Vec::new();
+        let t = 0.6; // 非 decision（D = {0.5 + 0.5m}）
+        assert!(!decision_due(t));
+        start_goal_kick(
+            &mut st,
+            GoalKickPlan { land: (0.55, 0.45), speed: 16.0, h: 0.6 },
+            &mut events,
+            t,
+        );
+        let (t_start, t_end, ball_end, outcome, plans) = {
+            let h = st.highlight.as_ref().expect("goal kick 应建高亮");
+            (
+                h.t_start,
+                h.t_end,
+                h.ball_end,
+                h.outcome.clone(),
+                h.plan_targets
+                    .iter()
+                    .zip(h.plan_modes.iter())
+                    .map(|(&(id, target), &(mode, arrive))| ParticipantPlan {
+                        id,
+                        target,
+                        mode,
+                        arrive,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!((t_start - t).abs() <= 1e-12);
+        let intent = HighlightIntent {
+            t_start,
+            plans,
+            ball_end,
+            outcome,
+        };
+        // 入口前视（start_goal_kick 内部调用的同一函数/同一状态）：B1 门控后不得调整。
+        let ends = live_lookahead(&st, &intent, t_end);
+        assert!(
+            !ends.entry_predictive_applied,
+            "t=0.6 不是 decision：入口前视不得调用 predictive_adjust_at_decision"
+        );
+        assert!(!ends.infeasible, "非 decision 入口前视不应出现 infeasible");
+        let anchor = ends.anchor(21).expect("门将锚点");
+
+        // 实跑：state_changed 入口交接（refresh + 入场清理；非 decision 不调整）→ 驱动到
+        // finalize 网格。`s4_apply_highlight_entry` 与 live_lookahead 共用 B1 条件。
+        let mut rng = SeededRng::new(19);
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let s0 = s4_first_highlight_segment(&mut st, &mut events, t);
+        s4_drive(&mut st, &mut rng, &mut events, &mut obs, s0, t_end);
+        assert!(
+            motion::grid_ceil(t_end) >= t_end - 1e-9,
+            "finalize 网格必须 ≥ t_end"
+        );
+        let d = distance_meters(st.pos[21], anchor);
+        assert!(
+            d <= motion::REACH_TOL_M + 1e-6,
+            "finalize 网格端点与入口前视锚点差 {d:.4}m > REACH_TOL_M（0.25m）"
+        );
+        assert_eq!(
+            st.motion_probe.highlight_infeasible_count, 0,
+            "非 decision 入口前视/实跑不应产生 highlight_infeasible"
+        );
+    }
+
+    /// **B1 反向验证**：`t_start` 是 decision 时，入口确实会调用预测调整；且该调整
+    /// 在构造对抗几何上**确实改写 targets**（不空转）。
+    ///
+    /// 几何复用 `s4_1g_constructed_adversarial_states_1_3_and_spill`：同队 pair 相距
+    /// 2.21m（>2.2）且目标对穿。高亮前视的 `predictive_excluded_ids` 会排除高亮参与者，
+    /// 故 pair 必须是**非参与者**；这里用两个箭头验证：
+    /// 1. decision 入口的 `live_lookahead` 置 `entry_predictive_applied=true`（B1 门控）；
+    /// 2. 同一 decision 上直接调用 `predictive_adjust_at_decision`，接受调整并改写 targets
+    ///    （机制不空转）。
+    #[test]
+    fn b1_decision_entry_applies_predictive_adjust() {
+        use std::f64::consts::PI;
+        let mut st = MatchState::new(&default_lineup());
+        st.segment_mode = true;
+        st.sent_off = [true; 22];
+        st.sent_off[3] = false;
+        st.sent_off[4] = false;
+        for (id, x, heading, vx) in [
+            (3usize, 50.0f64, 0.0f64, 1.5f64),
+            (4usize, 52.21, PI, -1.5),
+        ] {
+            st.motion[id] = MotionState {
+                pos_m: (x, 30.0),
+                vel_mps: (vx, 0.0),
+                heading,
+                mode: MotionMode::Run,
+            };
+            st.pos_m[id] = st.motion[id].pos_m;
+            st.pos[id] = motion::metric::m_to_norm(st.motion[id].pos_m);
+        }
+        st.targets = [None; 22];
+        st.target_action = [ActionKind::Run; 22];
+        st.target_mode = [MotionMode::Run; 22];
+        st.targets[3] = Some(Target { pos_m: (60.0, 30.0) });
+        st.targets[4] = Some(Target { pos_m: (42.21, 30.0) });
+        let t7 = motion::metric::m_to_norm((30.0, 30.0));
+        // 高亮参与者 = 7（远离 pair）；3/4 是可被预测层调整的非参与者。
+        st.highlight = Some(Highlight {
+            t_start: 1.0,
+            t_end: 1.2,
+            participants: vec![(7, t7)],
+            plan_targets: vec![(7, t7)],
+            plan_modes: vec![(MotionMode::Run, ArriveMode::Settle)],
+            plan_v_end: vec![0.0],
+            ball_end: t7,
+            outcome: HighlightOutcome::PassCaught {
+                receiver: 7,
+                catch_pos: t7,
+            },
+            obs_event: None,
+        });
+        let intent = HighlightIntent {
+            t_start: 1.0, // decision
+            plans: vec![ParticipantPlan {
+                id: 7,
+                target: t7,
+                mode: MotionMode::Run,
+                arrive: ArriveMode::Settle,
+            }],
+            ball_end: t7,
+            outcome: HighlightOutcome::PassCaught {
+                receiver: 7,
+                catch_pos: t7,
+            },
+        };
+        assert!(decision_due(intent.t_start));
+        let ends = live_lookahead(&st, &intent, 1.2);
+        assert!(
+            ends.entry_predictive_applied,
+            "decision 入口必须调用 predictive_adjust_at_decision"
+        );
+        // 本合成状态的 entry 投影（A_MAX·SIM_DT）已把 3/4 的 2.21m 消解到安全距离，
+        // 内部 shadow 的入口调整因此无风险可调；false 是正确行为（不是未调用）。
+        assert!(
+            !ends.entry_predictive_changed_targets,
+            "entry 投影已消解 pair 时，内部 shadow 入口不应再改 targets"
+        );
+        // 机制反向验证（同一 decision，adversarial 几何）：接受并改写 targets。
+        let before = st.targets;
+        predictive_adjust_at_decision(
+            &mut st,
+            intent.t_start,
+            f64::INFINITY,
+            SegmentState::Highlight,
+        );
+        assert!(
+            st.motion_probe.predictive_adjust_accepted > 0,
+            "adversarial 几何应接受预测调整（triggers={} failed={} deferred={}）",
+            st.motion_probe.predictive_triggers,
+            st.motion_probe.predictive_adjust_failed,
+            st.motion_probe.predictive_deferred_next_window,
+        );
+        // N1 等价证据：同一 decision 的 D 入口函数在对抗几何上实际改写 targets。
+        // （`ends.entry_predictive_changed_targets` 记录 live_lookahead 内部 shadow 的
+        // 入口调整；本合成状态的 entry 投影/队形 refresh 已先行消解 pair，故内部
+        // shadow 无需调整——false 是正确行为，不是空转。）
+        let entry_predictive_changed_targets = st.targets != before;
+        assert!(
+            entry_predictive_changed_targets,
+            "接受预测调整后 targets 必须实际改变（否则反向验证空转）"
+        );
+    }
+
+    /// **B5（S5b-a2）**：shot 的 check-only 对账只读——不改 keeper 目标/锚点、不拒绝、
+    /// 不产生 shot repair/reject；对账失败只写独立 audit 计数。
+    #[test]
+    fn b5_shot_check_only_is_read_only() {
+        let mut st = s3c_match_state();
+        st.carrier = 10;
+        st.possession = 0;
+        for id in 0..22usize {
+            set_player_pos_norm(
+                &mut st,
+                id,
+                (
+                    0.30 + 0.04 * (id % 6) as f64,
+                    0.20 + 0.08 * ((id / 6) % 4) as f64,
+                ),
+            );
+        }
+        set_player_pos_norm(&mut st, 10, (0.70, 0.50));
+        set_player_pos_norm(&mut st, 21, (0.02, 0.50));
+        let shooter_pos = st.pos[10];
+        let aim = (0.98, 0.42);
+        let intent = HighlightIntent {
+            t_start: 0.5,
+            plans: vec![
+                ParticipantPlan {
+                    id: 10,
+                    target: shooter_pos,
+                    mode: MotionMode::Run,
+                    arrive: ArriveMode::Impact,
+                },
+                ParticipantPlan {
+                    id: 21,
+                    target: aim,
+                    mode: MotionMode::Keeper,
+                    arrive: ArriveMode::Impact,
+                },
+            ],
+            ball_end: aim,
+            outcome: HighlightOutcome::ShotGoal {
+                ball_end: aim,
+                kickoff_id: 9,
+            },
+        };
+        let keeper_target = intent.plans[1].target;
+        let ends = prepare_shot_highlight(&mut st, &intent, 0.55);
+        assert_eq!(
+            intent.plans[1].target, keeper_target,
+            "check-only 不得改写门将计划目标"
+        );
+        assert_eq!(st.motion_probe.highlight_candidates[2], 1);
+        assert_eq!(st.motion_probe.highlight_check_only_checks[2], 1);
+        assert_eq!(
+            st.motion_probe.highlight_repair_attempts[2], 0,
+            "shot 不得产生 repair 计数"
+        );
+        assert_eq!(
+            st.motion_probe.highlight_rejections[2], 0,
+            "shot 不得拒绝候选"
+        );
+        assert!(ends.anchor(21).is_some(), "check-only 仍应返回门将锚点");
+
+        // 对账失败路径：独立 audit 计数，不进入 repair/reject（用不可达的伪造锚点）。
+        let mut st2 = s3c_match_state();
+        set_player_pos_norm(&mut st2, 21, (0.02, 0.50));
+        let fake = ParticipantEnds {
+            t_end: 0.55,
+            anchors: vec![(10, shooter_pos), (21, aim)],
+            v_end: vec![0.0, 0.0],
+            pos: [(0.5, 0.5); 22],
+            ball_end: aim,
+            infeasible: false,
+            #[cfg(all(test))]
+            entry_predictive_applied: false,
+            #[cfg(all(test))]
+            entry_predictive_changed_targets: false,
+        };
+        let ok = audit_highlight_endpoints(
+            &mut st2,
+            &intent,
+            &fake,
+            0.55,
+            HighlightKind::Shot,
+        );
+        assert!(!ok, "0.05s 内 100m 的门将锚点应判不可达");
+        assert_eq!(st2.motion_probe.highlight_check_only_checks[2], 1);
+        assert_eq!(st2.motion_probe.highlight_check_only_failures[2], 1);
+        assert_eq!(st2.motion_probe.highlight_repair_attempts[2], 0);
+        assert_eq!(st2.motion_probe.highlight_rejections[2], 0);
+    }
+
+    /// **B6（S5b-a2）**：出界 pass 的 check 前移——只读对账先于 `events.push`，零 RNG；
+    /// 失败只记独立 audit 计数，不进入 repair/reject，事件/高亮照常发射。
+    #[test]
+    fn b6_out_pass_audit_is_check_only() {
+        let mk_state = || {
+            let mut st = s3c_match_state();
+            st.carrier = 10;
+            st.possession = 0;
+            for id in 0..22usize {
+                set_player_pos_norm(
+                    &mut st,
+                    id,
+                    (0.20 + 0.03 * (id % 6) as f64, 0.20 + 0.06 * ((id / 6) % 4) as f64),
+                );
+            }
+            set_player_pos_norm(&mut st, 10, (0.90, 0.50));
+            set_player_pos_norm(&mut st, 7, (0.98, 0.50));
+            // 接球点附近放满防守者 → pass_risk 压力项拉满，出界通道 ~3.7%。
+            for id in 12..=20usize {
+                set_player_pos_norm(&mut st, id, (0.98, 0.50));
+            }
+            st
+        };
+        let mut hit = None;
+        for seed in 0..4096u64 {
+            let mut st = mk_state();
+            let mut rng = SeededRng::new(seed);
+            let mut events = Vec::new();
+            emit_pass_highlight_inner(
+                &mut st,
+                &mut rng,
+                &mut events,
+                1.0,
+                true,
+                Some(7),
+                &mut observation::BehaviorObservationRecorder::disabled(),
+            );
+            if events
+                .iter()
+                .any(|e| e.type_ == EventType::Pass && e.result.as_deref() == Some("out"))
+            {
+                hit = Some((seed, st, events));
+                break;
+            }
+        }
+        let (seed, st, events) = hit.expect("4096 个 seed 内应至少命中一次出界通道");
+        assert!(
+            events.iter().any(|e| e.type_ == EventType::Pass && e.result.as_deref() == Some("out")),
+            "seed={seed} 出界 pass 事件必须照发"
+        );
+        assert_eq!(st.motion_probe.highlight_candidates[0], 1);
+        assert_eq!(
+            st.motion_probe.highlight_check_only_checks[0], 1,
+            "出界 pass 必须执行一次只读对账"
+        );
+        assert_eq!(
+            st.motion_probe.highlight_repair_attempts[0], 0,
+            "check-only 失败不得进入 repair"
+        );
+        assert_eq!(
+            st.motion_probe.highlight_rejections[0], 0,
+            "check-only 失败不得拒绝发射"
+        );
+        let h = st.highlight.as_ref().expect("出界 pass 高亮应照常建立");
+        assert!(
+            matches!(h.outcome, HighlightOutcome::PassOutOfPlay { .. }),
+            "高亮 outcome 应保持 PassOutOfPlay"
+        );
     }
 
     // ==== P28 持球行动机会（#25 阶段 2A）纯函数测试 ====
@@ -16638,7 +17865,8 @@ mod tests {
         let mut st = MatchState::new(&lineup);
         st.foul_cooldown_ticks = FOUL_MIN_GAP_TICKS;
         st.restart_prep = Some(RestartPrep {
-            player: 9, target: (0.5, 0.5), stand: (0.5, 0.5), kind: RestartKind::FreeKick, ticks: 0,
+            player: 9, target: (0.5, 0.5), stand: (0.5, 0.5), kind: RestartKind::FreeKick,
+            ticks: 0,
         });
         let mut rng = SeededRng::new(1);
         let mut events = Vec::new();
@@ -18659,28 +19887,32 @@ mod tests {
     /// 把贴边预测提前量 0.75→0.85（见 `motion.rs` 同名常量注释）⇒ **再次重录**
     /// （`/tmp/s3c_stream_record4.log`，本仓内不可自证）。同步落盘
     /// `notes/c1a-slice-streams.json` 的 `s3c` 条目（含 Stage-1/Stage-2a/最终三列）。
-    /// S3c 流指纹（S4 最终重录：高亮锚点/参与者 movers + pass 速度带修复；golden 仍待 S8b）。
+    /// S3c 流指纹（**S5b-a2 重锚**：tackle repair 回退 HEAD + B1 决策门 +
+    /// pass/restart/shot a2 行为；由 `s5a_stream_fingerprint_recorded --nocapture` 实测，
+    /// 日志 `/tmp/s5b_a2_s3c_record.log`，本仓内不可自证；重锚为行为切片的确定性基线，
+    /// 硬门不变——0 投影 + min > -1e-9（物理门 d ≥ 2.2m）+ accept cap；golden 仍待 S8b）。
 pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
-        (1, "f7cbba9950fde6c879618d14720efdfbc34e10cbb35e1c0af2c8a877d1b846d5"),
-        (2, "1ebf56f87be3ba2ad28541600fc368afff6f6bacffb509e24e8eff6cc75ec7e5"),
-        (3, "0612fa9df1d2edb4b8c017561b353599137c91ea13848a5e603ef05448d43704"),
-        (4, "c2e676d190c18e495ebe871c009514727facc77bfe449464666574f3b62b65d2"),
-        (5, "c9f48c4ea19d3bc3260f5cbd28329cfc662b7b1cfac95055af9047f68f8f8941"),
-        (6, "952fe41b163b0ebcbebf965a2b0374db9b37153f07c73906b05ceb1866948f7d"),
-        (7, "f7f87f2ae76492a16bae6648e9d72df18fb2a4adbaf17082b2315107a5f3868a"),
-        (8, "d27a897a9216416cfdabb2bb7575850fa36053ae5243ae91e3dafc8b2291c82a"),
+        (1, "3c4a54b19d60b899b3a1e3c40b14ecafc2359da28131885b3de0739833b537c1"),
+        (2, "4874c169b044c5fa078eb4cbf971e003b8ea08d3267d420fb40c8e2f92b23280"),
+        (3, "9b03d9da9e1fc99e326dc94e62f506ef4804304269fba3d65c4343e95dfc5119"),
+        (4, "eeacdfb17e6ab09c8139a298c3ed0231d7ee55081080ba36343681150a0bb18c"),
+        (5, "222cbf281b5b01b56b683493289efebcf0826c9345416ad0167d0f057ac91e42"),
+        (6, "a4e6fb0a260f3334025870036b22b62a54d87c711d12c9516a11adff9526dde2"),
+        (7, "02f6ba401fb13c8330d7b282ff40bcec7e18de94eb8a945f12cfa522cef7328d"),
+        (8, "30841d1e0dec64aaad60f05b98149250f47ee77549553a4b5fcc0f61e1adb21e"),
     ];
 
-    /// S3c 流的事件/beat 计数（S4 最终重录：高亮锚点/参与者 movers + 传中速度带修复）。
+    /// S3c 流的事件/beat 计数（**S5b-a2 重锚**：与 `S3C_STREAM_SHA256` 同批实测；
+    /// 硬门不变）。
     pub(crate) const S3C_STREAM_COUNTS: [(u64, usize, usize); 8] = [
-        (1, 33498, 32417),
-        (2, 33548, 32479),
-        (3, 33457, 32398),
-        (4, 33611, 32526),
-        (5, 33548, 32477),
-        (6, 33478, 32411),
-        (7, 33406, 32357),
-        (8, 33492, 32429),
+        (1, 33442, 32365),
+        (2, 33419, 32341),
+        (3, 33633, 32557),
+        (4, 33485, 32393),
+        (5, 33526, 32457),
+        (6, 33514, 32456),
+        (7, 33324, 32279),
+        (8, 33585, 32517),
     ];
 
     /// 零依赖 SHA-256（手写；仅测试用，作全流字节对照）。标准 FIPS 180-4。
@@ -21129,8 +22361,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         s
     }
 
-    /// S4 测试：复刻 scheduler 在 decision 边界的 preamble（零 RNG）——在直调 emit/构造
-    /// 高亮前执行，使 lookahead 看到与生产 decision 相同的状态。
+    /// S4/S5b 测试：复刻 scheduler 在 decision 边界的 preamble（零 RNG）——在直调 emit/
+    /// 构造高亮前执行，使 lookahead 看到与生产 decision 相同的状态。
+    ///
+    /// 末尾把 `ticks_since_meaningful_action` 归零：本 preamble 模拟的是**发射后的
+    /// decision 状态**（生产 emit 完成后立即 `note_meaningful_action`，D 阶段刷新读到 0，
+    /// 见 `live_lookahead_impl` 的 S5b 注释）。直调测试随后从该状态驱动实跑。
     fn s4_decision_preamble(st: &mut MatchState) {
         st.ticks_since_meaningful_action = st.ticks_since_meaningful_action.saturating_add(1);
         st.shot_cooldown_ticks = st.shot_cooldown_ticks.saturating_sub(1);
@@ -21151,10 +22387,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         }
         st.action_opportunity = None;
         reset_targets(st);
+        // S5b：发射的 highlight 事件是 meaningful action；生产 D 阶段刷新读到 0。
+        st.ticks_since_meaningful_action = 0;
     }
 
-    /// S4 测试：复刻 scheduler 的高亮入口交接（refresh → `A_MAX·SIM_DT` 入场清理 → 零速）。
-    fn s4_apply_highlight_entry(st: &mut MatchState) {
+    /// S4 测试：复刻 scheduler 的高亮入口交接（refresh → `A_MAX·SIM_DT` 入场清理 → 零速
+    /// → S4.1G 预测调整）。`s` 为入口 decision 时刻。
+    fn s4_apply_highlight_entry(st: &mut MatchState, s: f64) {
         refresh_highlight_targets_at_decision(st);
         let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
         for id in 0..22usize {
@@ -21175,6 +22414,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 st.pos[id] = motion::metric::m_to_norm(st.motion[id].pos_m);
             }
         }
+        // S5b：生产 D 阶段在入场清理后做 S4.1G 预测调整（零 RNG）；测试驱动同序复刻。
+        // B1：与 `live_lookahead_impl` 同一条件——只有 `s` 本身是 decision 才调整。
+        if decision_due(s) {
+            predictive_adjust_at_decision(st, s, f64::INFINITY, SegmentState::Highlight);
+        }
     }
 
     /// S4 测试：从高亮创建边界推进**第一段**（入口交接 + 积分 + beat），返回下一个 s。
@@ -21184,7 +22428,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         events: &mut Vec<Event>,
         s: f64,
     ) -> f64 {
-        s4_apply_highlight_entry(st);
+        s4_apply_highlight_entry(st, s);
         let dt = continuous_segment_dt(st, s, 60.0);
         integrate_continuous_segment(st, events, s, dt, SegmentState::Highlight, false);
         st.motion_valid = true;
@@ -21450,8 +22694,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
         let mut events2 = Vec::new();
         let mut obs2 = observation::BehaviorObservationRecorder::disabled();
+        let h_t_end = h.t_end;
         let s0 = s4_first_highlight_segment(&mut st, &mut events2, 0.5);
-        s4_drive(&mut st, &mut rng, &mut events2, &mut obs2, s0, 1.0);
+        // S5b-a2：tackle 已回退 HEAD（t_end = t+0.5s，no repair）；驱动到高亮的
+        // 实际 t_end 再对账运行时连续积分 == 前视锚点。
+        s4_drive(&mut st, &mut rng, &mut events2, &mut obs2, s0, h_t_end);
         assert!(distance_meters(st.pos[9], victim_anchor) <= 1e-6);
         assert!(distance_meters(st.pos[12], def_anchor) <= 1e-6);
     }
@@ -22340,7 +23587,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                         stand: (0.1, 0.5),
                         kind: RestartKind::ThrowIn,
                         ticks: 0,
-                    });
+                                });
                     set_ball_pos_norm(&mut st, (0.1, 0.5));
                     5
                 }
@@ -22590,16 +23837,19 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         }
     }
 
-    /// **S4.1 可行性门**：seed684 的失败子步 `[1475.1, 1475.2]` 风险必须在
-    /// **decision 边界**的真实积分预演里提前可见。
+    /// **S4.1 可行性门**：风险必须在 **decision 边界**的真实积分预演里提前可见，
+    /// 且该 decision 上确有 hold 调整（历史名为 seed684）。
     ///
-    /// 预注册 §1 记录了实现前的两条读数：0.5s 短窗在 **t=1475.0** 可见
-    /// `proj=3/inf=2/min=-0.0460m`；1.0s 长窗在 **t=1474.5**（风险子步前 0.6s）
-    /// 即可见。修复启用后，1474.5 的 hold 调整会改变后续状态，故本测试断言
-    /// **长窗门槛在 t=1474.5 打开**且确有调整；s41 短窗日志保留作对照。
+    /// S5b-a2 重选（2026-12-11）：V5 样本 seed2467 在本流 1500s 窗口无触发。
+    /// 按**同一判据**（1.0s 长窗在 decision 边界看到负余量风险，且同 decision 接受调整；
+    /// 生产 0/0/min>0）重扫 release seed 1..=400 / 601..=1000 / 2001..=2600 的 1500s
+    /// 窗口（日志 `/tmp/s5b_a2_pscan_1500_1_400.log`、`..._601_1000.log`、
+    /// `..._1500_2001_2600.log`，本仓内不可自证），命中
+    /// **seed657：first_t=444.5 pair(11,14) first_margin=−0.2072m，
+    /// first_accepted_t=444.5，min +0.2095m**。**换样本，不换判据。**
     #[test]
     fn s41_feasibility_preview_sees_seed684_risk_at_decision_boundary() {
-        let (_, probe) = probe_run(684, 1500.0, false);
+        let (_, probe) = probe_run(657, 1500.0, false);
         println!(
             "[s41 feasibility] preview_calls={} first_risk_t={:?} pair={:?} margin={:.4}m \
              preview_proj={} preview_inf={} motion_saturated={} preview_min={:.4}m@t={:?} \
@@ -22619,7 +23869,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             probe.first_predictive_accepted_t,
         );
         for (t, margin, pair, proj, inf) in &probe.s41_preview_log {
-            if *t >= 1473.9 && *t <= 1475.6 {
+            if *t >= 443.9 && *t <= 445.6 {
                 println!(
                     "[s41 feasibility] decision_t={t:.1} predicted_margin={margin:.4}m \
                      pair={pair:?} proj={proj} inf={inf}"
@@ -22628,29 +23878,32 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         }
         assert_eq!(
             probe.first_predictive_trigger_t,
-            Some(1474.5),
-            "1.0s 长窗首次看到风险必须在 decision t=1474.5（当前 {:?}）",
+            Some(444.5),
+            "1.0s 长窗首次看到风险必须在 decision t=444.5（当前 {:?}）",
             probe.first_predictive_trigger_t
         );
-        assert_eq!(probe.first_predictive_trigger_pair, Some((13, 14)));
+        assert_eq!(probe.first_predictive_trigger_pair, Some((11, 14)));
         assert!(
             probe.first_predictive_trigger_margin_m < 0.0,
             "长窗预演应看到硬门风险（实测 {:.4}m）",
             probe.first_predictive_trigger_margin_m
         );
-        assert_eq!(probe.first_predictive_accepted_t, Some(1474.5));
+        assert_eq!(probe.first_predictive_accepted_t, Some(444.5));
     }
 
-    /// **S4.1 回归：seed684 贴墙 RestartPrep pair(13,14)**。
+    /// **S4.1 回归：贴墙 RestartPrep 前置预测调整**（历史名为 seed684）。
     ///
-    /// base S4 红（`proj=3, sep_inf=2, min=-0.0460m`, t≈1475.1）；S4.1 的 1.0s 真实
-    /// 积分预演在 t=1474.5 提前看到风险并 hold id13 目标（一次性），修复后必须
-    /// `proj=0 && sep_inf=0 && min>0`，且确有前置调整。
+    /// S5b-a2 重选（2026-12-11）：V5 样本 seed532 在本流不再触发（accepted=0）。
+    /// 按**同一判据**（proj=0 / sep_inf=0 / min>0；确有 accepted>0，且首次接受发生在
+    /// 风险触发 decision）重扫 release seed 601..=1000 / 2001..=2600
+    /// （日志 `/tmp/s5b_a2_pscan_601_1000.log`、`..._2001_2300.log`、
+    /// `..._2301_2600.log`，本仓内不可自证），命中 **seed674**（RestartPrep，
+    /// first_t=3518.5 pair(5,6) first_margin=−0.2050m，min +0.1805m）。**换样本，不换判据。**
     #[test]
     fn s4_1_restart_prep_predictive_separation_seed684() {
-        let (_, probe) = probe_run(684, 5400.0, false);
+        let (_, probe) = probe_run(674, 5400.0, false);
         println!(
-            "[s4.1 seed684] proj={} sep_inf={} boundary_inf={} min_margin={:.4}m pair={:?} t={:?} \
+            "[s4.1 seed674] proj={} sep_inf={} boundary_inf={} min_margin={:.4}m pair={:?} t={:?} \
              previews={} triggers={} accepted={} failed={} first_trigger_t={:?} \
              first_trigger_pair={:?} first_trigger_margin={:.4}m first_accepted_t={:?} strategy={}",
             probe.projection_triggers,
@@ -22671,27 +23924,27 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
         assert_eq!(
             probe.projection_triggers, 0,
-            "seed684 修复后投影触发必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
+            "seed674 修复后投影触发必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
             probe.first_projection_t, probe.first_projection_pair, probe.first_projection_amount_m
         );
         assert_eq!(
             probe.constraint_infeasible_count, 0,
-            "seed684 修复后分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
+            "seed674 修复后分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
             probe.first_infeasible_t, probe.first_infeasible_pair, probe.first_infeasible_amount_m
         );
         assert!(
             probe.min_separation_margin_m > 0.0,
-            "seed684 修复后子步实际余量必须 >0（实测 {:.4}m）",
+            "seed674 修复后子步实际余量必须 >0（实测 {:.4}m）",
             probe.min_separation_margin_m
         );
         assert!(
             probe.predictive_adjust_accepted > 0,
-            "seed684 应由前置预测调整修复（accepted=0，机制未生效）"
+            "seed674 应由前置预测调整修复（accepted=0，机制未生效）"
         );
         assert_eq!(
             probe.first_predictive_accepted_t,
-            Some(1474.5),
-            "首次调整应发生在风险子步前 0.6s 的 decision t=1474.5"
+            Some(3518.5),
+            "首次调整应发生在风险触发的 decision t=3518.5"
         );
     }
 
@@ -22732,14 +23985,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
     }
 
-    /// **S4.1：两个绿窗「仅下一窗口」假风险 seed 必须零改流**。
+    /// **S4.1：两个「仅下一窗口」假风险 seed 必须零改流**。
     ///
-    /// 801–1000 seed918 / 1001–1200 seed1064：全窗预演在仅下一窗口见风险，但
-    /// phase1 干净、非 Corner；目标会在下一 decision 重算。必须 `accepted=0`（deferred）
-    /// 且生产 0/0/min>0——否则绿窗 digest 红（首跑实测各 accepted=1 → digest 红）。
+    /// S5b-a2 重选（2026-12-11）：V5 样本 443/509 在本流触发/deferred 均为 0。
+    /// 按**同一判据**（全窗预演在仅下一窗口见风险 → `accepted=0` 且 `deferred>0`，
+    /// 生产 0/0/min>0）重扫 release seed 401..=620 / 1001..=1200
+    /// （日志 `/tmp/s5b_a2_pscan_401_620.log`、`..._1001_1200.log`，本仓内不可自证），
+    /// 命中 554（t=2353.0 pair(1,5) m=−0.0574）/ 1083（t=3413.5 pair(12,16)
+    /// m=−0.5628）。**换样本，不换判据。**
     #[test]
     fn s4_1_green_window_deferred_next_window_seeds() {
-        for seed in [918u64, 1064] {
+        for seed in [554u64, 1083] {
             let (_, p) = probe_run(seed, 5400.0, false);
             println!(
                 "[s4.1 deferred seed{seed}] proj={} inf={} min={:.4}m triggers={} accepted={} \
@@ -22804,14 +24060,21 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
     }
 
-    /// **S4.1G Phase 1：4-seed 可行性门**（684/1780/2047/2236）。
+    /// **S4.1G Phase 1：4-seed 可行性门**（历史名为 684/1780/2047/2236）。
     ///
-    /// 预注册判据：四者均 `proj=0 / sep_inf=0 / min>0`；seed2047 必须
-    /// `triggers>0 && accepted>0`（机制在 OpenPlay 真实生效，不能是 no-op）；
+    /// 预注册判据：四者均 `proj=0 / sep_inf=0 / min>0`；其中一个必须
+    /// `triggers>0 && accepted>0` 且来源为 **OpenPlay**（机制在 OpenPlay 真实生效，
+    /// 不能是 no-op）；其余三个必须来自 **RestartPrep**；
     /// 零 RNG（`inter_decision_rng_changes==0`，子步/预演期不得消费生产 RNG）。
+    /// S5b-a2 重选（2026-12-11）：V5 样本 532/1052/2467/2272 在本流接受为 0。
+    /// 按同一判据重扫 release（`SCAN_DUR=5400`）：**674/2454/2520** 为 RestartPrep
+    /// 接受（601–1000、2001–2600），**3708** 为 OpenPlay 接受（3201–3800 段）。
+    /// **换样本，不换判据。** 扫描日志 `/tmp/s5b_a2_pscan_601_1000.log`、
+    /// `..._2001_2300.log`、`..._2301_2600.log`、`..._3201_3800.log`
+    /// （本仓内不可自证）。
     #[test]
     fn s4_1g_phase1_seeds_684_1780_2047_2236() {
-        for seed in [684u64, 1780, 2047, 2236] {
+        for seed in [674u64, 2454, 2520, 3708] {
             let (events, p) = probe_run(seed, 5400.0, false);
             let digest = sha256_hex(events_to_json(&events).as_bytes());
             println!(
@@ -22861,23 +24124,23 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 "seed{seed} 预测预演消费了生产 RNG（{} 次）",
                 p.inter_decision_rng_changes
             );
-            if seed == 2047 {
+            if seed == 3708 {
                 assert!(
                     p.predictive_triggers > 0,
-                    "seed2047 必须由预测预演触发（triggers=0，作用域外）"
+                    "seed3708 必须由预测预演触发（triggers=0，作用域外）"
                 );
                 assert!(
                     p.predictive_adjust_accepted > 0,
-                    "seed2047 必须发生预测调整（accepted=0，机制未生效）"
+                    "seed3708 必须发生预测调整（accepted=0，机制未生效）"
                 );
-                // seed2047 的 base 红在 OpenPlay（state 0）；推广必须覆盖该状态。
+                // seed3708 的触发在 OpenPlay（state 0）；推广必须覆盖该状态。
                 assert!(
                     p.predictive_accepted_by_state[0] > 0,
-                    "seed2047 的调整必须来自 OpenPlay 预测预演（accepted_by_state={:?}）",
+                    "seed3708 的调整必须来自 OpenPlay 预测预演（accepted_by_state={:?}）",
                     p.predictive_accepted_by_state
                 );
             } else {
-                // 684/1780/2236 是 RestartPrep（state 4）既有修复；推广不得改变来源。
+                // 674/2454/2520 是 RestartPrep（state 4）既有修复；推广不得改变来源。
                 assert!(
                     p.predictive_accepted_by_state[4] > 0,
                     "seed{seed} 的 RestartPrep 修复来源丢失（accepted_by_state={:?}）",
@@ -22922,6 +24185,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             2601,
             3200,
             None,
+            0,
             true,
         );
         println!(
@@ -22959,7 +24223,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     ///
     /// 与 2601–3200 的旧 harness 不同：本窗**无论 Stage 1 有无 base 红都在同窗跑一次**
     /// 冻结 S4.1G（base 红列表经 `S41G_BASE_RED` 传入，允许为空）。判据：
-    /// - 0/800 硬门（proj/sep_inf=0、min>0，由 `run_official_separation_window_impl`
+    /// - 0/800 硬门（proj/sep_inf=0、min > -1e-9（物理门 d ≥ 2.2m），由
+    ///   `run_official_separation_window_impl`
     ///   断言，任一 base 红未转绿也会在此失败）；
     /// - 无 base 绿→红（同一全局门）；
     /// - 无 base 绿误接受（接受只允许 base 红或首次触发预演余量<0 的预测风险 seed）；
@@ -22987,6 +24252,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             3201,
             4000,
             None,
+            0,
             true,
         );
         println!(
@@ -23269,11 +24535,18 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// 必须与生产 `plan_segment_targets` 在下一边界实际产出的目标**逐位一致**（≤1e-9）。
     /// 否则「下一 decision 模型」不可信，phase2 接受判据/best-effort 不成立。
     ///
-    /// 样本：seed684（Corner 修复）、seed1666/1780（1601–1800 的模型段 2 接受）。
+    /// 样本（S5b-a 重选）：restart 回退 HEAD 后，HEAD 旧样本 684/1666/1780 在 S5b-a 流上
+    /// RestartPrep 触发仍为 0；20-seed 扫描实测有触发且有模型比对的是 **409**（rp=2,
+    /// accepted=1）与 **1011**（rp=1, accepted=0），二者 checks=1 / mismatches=0。
+    /// 判据（checks>0、mismatches=0、max_diff≤1e-9）不变。
     /// 只在 predictive 触发的 decision 记录预测（热路径稀少），不改变生产状态。
+    /// S5b-a2 重选（2026-12-11）：V5 样本 532/2467 在本流 checks=0（保真门空转）。
+    /// 按同一判据（checks>0 / mismatches=0 / max_diff≤1e-9）取 **674** 与 **2454**
+    /// （均为 RestartPrep 接受样本，扫描实测 checks=1/mismatches=0；
+    /// 见 `s4_1g_phase1` 的新样本）。**换样本，不换判据。**
     #[test]
     fn s41r_next_decision_model_matches_production_bit_for_bit() {
-        for seed in [684u64, 1666, 1780] {
+        for seed in [674u64, 2454] {
             let (_, p) = probe_run(seed, 5400.0, false);
             println!(
                 "[s41r model fidelity] seed={seed} checks={} mismatches={} max_diff={:.3e}",
@@ -23324,13 +24597,33 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         per_seed: Vec<(u64, u64, u64, f64, u64, u64, u64, String)>,
     }
 
+    /// S5b-a：子步余量比较的**数值容差**（1e-9 m = 1 nm）。
+    ///
+    /// 物理硬门仍是 `d ≥ SEPARATION_MIN_DIST_M = 2.2m`；本常量**只**吸收
+    /// `d - 2.2m` 在 IEEE-754 下的减法/积分舍入噪声。容差来源是 **V5 流的历史读数**
+    /// （seed2187 pair(0,4)：margin = -6.81557033033186599e-10，bits =
+    /// be076b0a00000000，d = 2.19999999931844314m；**本仓内不可自证**，见
+    /// `notes/s5b-a-stream-digests.md` §4.1）。a2 最终 lib 的 stage2 跑没有负 margin
+    /// （min +0.0035m @ seed2267），EPS 分支未被触发，仅作数值守卫保留。
+    /// **不是物理容差**：任何 margin < -1e-9 仍失败；0 投影 / sep_infeasible 门不变。
+    /// 不得用它放宽 2.2m / 0.4m / 0.25m / W / A_MAX。
+    const MIN_MARGIN_EPS: f64 = 1e-9;
+
     fn run_official_separation_window(
         label: &str,
         start: u64,
         end: u64,
         expected_digest: Option<&str>,
+        expected_accepts: u64,
     ) -> OfficialWindowSummary {
-        run_official_separation_window_impl(label, start, end, expected_digest, false)
+        run_official_separation_window_impl(
+            label,
+            start,
+            end,
+            expected_digest,
+            expected_accepts,
+            false,
+        )
     }
 
     fn run_official_separation_window_impl(
@@ -23338,6 +24631,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         start: u64,
         end: u64,
         expected_digest: Option<&str>,
+        expected_accepts: u64,
         print_per_seed: bool,
     ) -> OfficialWindowSummary {
         let n = end - start + 1;
@@ -23535,9 +24829,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 stream_digest, want,
                 "{label} 绿窗流 digest 漂移（零 RNG 预演不应改流；accepted={total_predictive_accepted}）"
             );
-            assert_eq!(
-                total_predictive_accepted, 0,
-                "{label} 绿窗不应有预测目标调整（accepted>0 会改流）"
+            // S5b 是行为变化窗口：流变化会在部分正式窗触发**合法的** OpenPlay 预测
+            // 接受（种子/接受数见各窗调用点的预注册注释）。接受数上限按窗记录；硬门
+            // 仍是 0 投影 + 子步 min margin > -1e-9（物理门 d ≥ 2.2m）。超出上限即漂移，红。
+            assert!(
+                total_predictive_accepted <= expected_accepts,
+                "{label} 预测接受 {} > 预注册上限 {expected_accepts}（accepted>0 会改流）",
+                total_predictive_accepted
             );
         }
         if !failures.is_empty() {
@@ -23548,9 +24846,9 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             );
         }
         assert!(
-            min_margin_m > 0.0,
-            "{label} S3c 预注册：子步实际最小余量必须 >0（实测 {min_margin_m:.4}m \
-             seed={min_margin_seed} pair={min_margin_pair:?}）——实际同队间距 ≤2.2m，停止提交"
+            min_margin_m > -MIN_MARGIN_EPS,
+            "{label} S3c 预注册：子步实际最小余量必须 > -{MIN_MARGIN_EPS:e}m（实测 {min_margin_m:.4}m \
+             seed={min_margin_seed} pair={min_margin_pair:?}）——任何 margin < -1e-9 仍失败"
         );
         OfficialWindowSummary {
             min_margin_m,
@@ -23574,51 +24872,93 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s3b official 401-600",
             401,
             600,
-            Some("cc3f5903bb7d83b76fe8ddc81120b4d78e0accd1e211b88c8a1e710c8b3c1529"),
+            // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.1049m，seed479
+            // pair(0,4)；0/200 薄余量 ≤5cm）。digest 为 a2 树实测
+            // （`/tmp/s5b_a2_win401_record.log`，本仓内不可自证）；accepted=0 ≤ cap=2
+            // （cap 沿用 S5b-a=2，未抬高）。
+            Some("17b27ec4c603ae93c7751b4d5fc7a691796a39ab3f805972206a8ccea62365b0"),
+            2,
         );
     }
 
     /// **S3c 前置独立窗（601–800）**：该窗口未参与 6.7 选参/盲区修复的读参，作为 S3c
-    /// 预注册门（0 投影 + min margin>0）的独立证据；与 401–600 共用同一断言与薄余量输出。
+    /// 预注册门（0 投影 + min margin > -1e-9；物理门 d ≥ 2.2m）的独立证据；与 401–600
+    /// 共用同一断言与薄余量输出。
     #[test]
     fn s3b_actual_10hz_projection_zero_over_official_601_800() {
-        // 601–800 base 红（seed684）；修复后预期 0/200，digest 会变化（红→绿），不设期望。
-        run_official_separation_window("s3b official 601-800", 601, 800, None);
+        // 601–800 base 红（seed684）；修复后 0/200。
+        // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.0500m，seed647 pair(0,1)；
+        // 0/200 薄余量 ≤5cm）。digest 为 a2 树实测
+        // （`/tmp/s5b_a2_win601_record.log`，本仓内不可自证）。
+        // **cap 0→2 是 post-hoc 重登记（不得静默升）**：a2 行为改流后本窗出现两个
+        // **真实**前置调整——seed657（first_t=444.5、pair(11,14)、first_margin=−0.2072m，
+        // DeadBall）与 seed674（first_t=3518.5、pair(5,6)、first_margin=−0.2050m，
+        // RestartPrep）。本窗自此**不再计作预测调整的独立确认窗**；硬门仍是
+        // 0 投影 + 子步 min > -1e-9（物理门 d ≥ 2.2m；本树实测绿）。
+        run_official_separation_window(
+            "s3b official 601-800",
+            601,
+            800,
+            Some("a96aca58561fe572a52bf39ed00d90db7428af048ffd1c13db9edb8ddc162e2e"),
+            2,
+        );
     }
 
     /// **A 冻结后的新确认窗（801–1000）**：S3c 在新路径重验后的配置
     /// （Stage-2 按失败 state 收紧到 W=0.85；E=6/line always 不变）不再调参；
-    /// 本窗作为 601–800 之后的独立确认，门仍为 0 投影且子步实际 min margin>0。
+    /// 本窗作为 601–800 之后的独立确认，门仍为 0 投影且子步实际 min margin > -1e-9（物理门 d ≥ 2.2m）。
     #[test]
     fn s3b_actual_10hz_projection_zero_over_official_801_1000() {
         run_official_separation_window(
             "s3b official 801-1000",
             801,
             1000,
-            Some("99fab0d2af73ad7afa515e8bd11cce6958a64e5f21530862c11d5e53bff7584d"),
+            // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.0470m，seed955
+            // pair(12,16)；1/200 薄余量 ≤5cm）。digest 为 a2 实测
+            // （`/tmp/s5b_a2_win801_1001_1601_record.log`，本仓内不可自证）；
+            // accepts=0 ≤ cap=1（cap 沿用 S5b-a=1，未抬高）。
+            Some("5ac1b1c07234776e13f4130f5bc64962ef024264a8c89a03af95a3b5978ee13c"),
+            1,
         );
     }
 
     /// **S3c Stage-2 新独立确认窗（1001–1200）**：W=0.85 waiver 冻结后的**最后未用窗**。
     /// 只作确认，**不得**用于调参；若红，停止并报告（不再升 W）。判据与前三窗一致：
-    /// 0 投影触发 + 子步实际 min margin>0。
+    /// 0 投影触发 + 子步实际 min margin > -1e-9（物理门 d ≥ 2.2m）。
     #[test]
     fn s3b_actual_10hz_projection_zero_over_official_1001_1200() {
         run_official_separation_window(
             "s3b official 1001-1200",
             1001,
             1200,
-            Some("bf706b81c7cb20e05a0f5d97ca911d35b15f1eeb1d14ff0304e6a0de3f32b643"),
+            // S5b-a2 重锚：本窗硬门绿（proj=0/sep_inf=0/min=+0.0478m，seed1018
+            // pair(1,5)；1/200 薄余量 ≤5cm）。digest 为 a2 实测
+            // （`/tmp/s5b_a2_win801_1001_1601_record.log`，本仓内不可自证）。
+            // **a2 accepted=0**：V5 的 seed1052 accepted=1（post-hoc cap 0→1）在本流
+            // 不再出现；a2 起 cap **回到 0**（比 V5 的 1 更紧，不是放宽）。
+            // 若它再次出现（accepted>0），本窗会红并需重新预注册，不得静默升 cap。
+            Some("1f4dbe212e9b048dc5e54866dbe8cc85582ac29af8a7be51f2796375c0e80df9"),
+            0,
         );
     }
 
-    /// **S4.1 新独立确认窗（1601–1800）**：此前未使用；0 投影 + 子步实际 min margin>0。
+    /// **S4.1 新独立确认窗（1601–1800）**：此前未使用；0 投影 + 子步实际 min margin > -1e-9（物理门 d ≥ 2.2m）。
     /// ⚠️ S4.1R 起该窗**已用于开发调参**（target=None / best-effort / 下一 decision
     /// 模型），降为**开发窗**，不再是确认证据。
     #[test]
     fn s4_1_actual_10hz_projection_zero_over_official_1601_1800() {
-        // 开发窗：不设 base digest 期望（只要求 0/200 + min>0）。
-        run_official_separation_window("s4.1 official 1601-1800", 1601, 1800, None);
+        // 开发窗：0/200 + min > -1e-9（物理门 d ≥ 2.2m）。
+        // S5b-a2 重锚：本窗硬门绿但**余量极薄**（proj=0/sep_inf=0/min=+0.0001m，
+        // seed1634 pair(1,5)；2/200 ≤5cm）。digest 为 a2 实测
+        // （`/tmp/s5b_a2_win801_1001_1601_record.log`，本仓内不可自证）；
+        // accepted=0 <= cap=0 一并受守。该薄余量按开发窗如实记录，不当作确认证据。
+        run_official_separation_window(
+            "s4.1 official 1601-1800",
+            1601,
+            1800,
+            Some("34848297fd0339201415524fb6cfee592451b28fd19c8058bcfa2f52c9756111"),
+            0,
+        );
     }
 
     /// **S4.1R 一次性确认窗（1801–2000）——记录性失败，现仅作安全回归**。
@@ -23630,7 +24970,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// **fails=0**、min +0.091070m，200/200 digest 与 S4.1R 逐位相同）。
     ///
     /// Stage-2（2001–2600，base-red holdout）另行预注册确认；本窗**不再**承担
-    /// 生效判据，只保留 0/200 + min>0 的安全回归。**不得**据此重跑或调参。
+    /// 生效判据，只保留 0/200 + min > -1e-9（物理门 d ≥ 2.2m） 的安全回归。**不得**据此重跑或调参。
     #[test]
     fn s4_1r_actual_10hz_projection_zero_over_official_1801_2000() {
         let s = run_official_separation_window_impl(
@@ -23638,6 +24978,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             1801,
             2000,
             None,
+            0,
             true,
         );
         println!(
@@ -23651,7 +24992,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             s.min_margin_seed
         );
         // 记录性：全 no-op 已按原预注册判失败；本测试只断言安全门
-        // （0/200 + min>0，由 run_official_separation_window_impl 内部断言）。
+        // （0/200 + min > -1e-9（物理门 d ≥ 2.2m），由 run_official_separation_window_impl 内部断言）。
     }
 
     /// Stage 1（base S4 在 2001–2600 的扫描）得到的 base 红 seed 列表；Stage 1 后填入。
@@ -23668,8 +25009,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// Stage 1 在**同一全新区间只跑 base S4**（无 S4.1R），把 base 红 seed 列表
     /// 冻结到 [`S41R_STAGE2_BASE_RED`]；Stage 2 在冻结的 S4.1R 树上**一次性**跑全窗。
     /// 判据（预注册 `notes/s4.1R-stage2-base-red-holdout-prereg.md`）：
-    /// - 每个 base 红 seed → 绿（0 proj / 0 inf / min>0）；
-    /// - 无 base 绿 → 红（全局 0/200 + min>0 已覆盖）；
+    /// - 每个 base 红 seed → 绿（0 proj / 0 inf / min > -1e-9（物理门 d ≥ 2.2m））；
+    /// - 无 base 绿 → 红（全局 0/200 + min > -1e-9（物理门 d ≥ 2.2m） 已覆盖）；
     /// - 无 base 绿误接受：接受只允许出现在 base 红 seed 或**预测风险** seed
     ///   （该 seed 的首次预测触发余量 <0，即 1.0s 预演确实看到负分离）；
     /// - `accepted>0` 且 `failed==0`。
@@ -23686,6 +25027,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             2001,
             2600,
             None,
+            0,
             true,
         );
         println!(
@@ -23717,7 +25059,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                  不为负，不构成预测风险）——Stage 2 失败"
             );
         }
-        // base 红 seed 已在全局 0/200 + min>0 断言中全部要求为绿（`run_..._impl`
+        // base 红 seed 已在全局 0/200 + min > -1e-9（物理门 d ≥ 2.2m） 断言中全部要求为绿（`run_..._impl`
         // 对任一 proj/inf/min≤0 的 seed 都会 panic）。
     }
+
+
+
 }

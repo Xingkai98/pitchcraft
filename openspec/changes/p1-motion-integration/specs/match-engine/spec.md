@@ -256,11 +256,34 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 - **WHEN** 门将在真实时限内到不了扑救点
 - **THEN** 扑救点 SHALL 前移到球路径上最早可达的交点，并写入 `save_x/save_y`；`save_t` 是该点的**精确时刻**（可非 0.1 网格），且 saved shot 的**调度 `t_end := save_t`**；`save_t→P_end=ceil(t_end/SIM_DT)·SIM_DT` 门将零速保持在扑救点、球停在扑救点，不发新事件/decision；**状态在 `P_end` 提交**；`x2/y2` 只是门线投影（L2），不是实际球路终点、不参与 `P_end`。若整条球路都不可达，结果 SHALL 改为 goal（几何否决）；**不得把原本 `off_target` 的 shot 改成 goal**；否决率报三个分母（全部 shot / 原 save / 尝试修复的 save）、逐 seed，超过**原 save 结果的 2%** 时停止并另立概率标定 change；挂 L1 射门结果分布的既有红非恶化门
 
-#### Scenario: 抢断接触点
+#### Scenario: S5b-a 范围内 shot 仅 check-only（repair 延至 S6）
+
+- **GIVEN** S5b-a 行为切片准备发射一条 shot 高亮
+- **WHEN** 事件发出前的可达性检查执行
+- **THEN** SHALL 只做候选计数与**只读 check-only** 对账（`written_endpoints_ok`）；
+  SHALL NOT 改写 keeper 目标/锚点、SHALL NOT 拒绝候选、SHALL NOT 产生 shot 的
+  repair/reject 计数；shot 的延长/移点/拒绝（含 `save_t/P_end` 与几何否决）在 **S6**
+  落地。其余要求（真实 T、settle/impact 两分、0 投影 + 子步 min>0）不变。
+
+#### Scenario: S5b-a 范围内 restart 回退 HEAD（report-only waiver）
+
+- **GIVEN** S5b-a 行为切片准备发射一条重开（kickoff / goal kick / throw-in / corner）
+  高亮
+- **WHEN** 事件发出前执行可达性检查
+- **THEN** SHALL 使用 HEAD `4ddc4b6` 的重开走位/发球行为（发球专属可达性修复不启用）；
+  重开候选/修复/拒绝**不纳入**本片 pass-only 5% 分母，只作 report-only 记录；发球仍按
+  原速度带/事件流发射。该 waiver 由 design §D9.1 明文豁免；重开专属修复的重新引入须由
+  后续预注册切片决定。
+
+#### Scenario: 抢断接触点（S5b.2 计划，本切片未实现）
 
 - **GIVEN** 一条 tackle 事件，双方在 `[T, T+DECISION_DT]` 内无法到达原接触点
-- **WHEN** 事件发出前
-- **THEN** 接触点 SHALL 改为双方可达集的确定性交点，并把改后的 `x2/y2` / `subject_end` / `carrier_end` 写入事件；无交点则置 `highlight_infeasible`
+- **WHEN** **S5b.2** 的可达性/修复机制实现后（本切片不实现）
+- **THEN** **计划**：接触点改为双方可达集的确定性交点，并把改后的 `x2/y2` /
+  `subject_end` / `carrier_end` 写入事件；无交点则置 `highlight_infeasible`。
+  **S5b-a/HEAD 当前行为**：`x2/y2` = `victim_pos`，`subject_end/carrier_end` = 前视
+  锚点，**不**移动接触点/端点、**不**拒绝发射；`tackle_stream_participants_not_overlapping`
+  保持 `#[ignore]`，**0.027m 判据不动**，待 S5b.2 恢复。不得把本 scenario 写成已完成。
 
 #### Scenario: 重开走位
 
