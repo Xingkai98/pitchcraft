@@ -497,6 +497,26 @@ const DEF_CONTACT_SCALE_M: f64 = 2.50;
 /// 跟防的距离衰减尺度（米）：`distance_fit` 在 `DEF_JOCKEY_IDEAL_M` 之外按此尺度线性衰减。
 /// 派生自 `FOUL_PRESS_DIST_M`，S3b 接触标定随其从 8m 收到 6.7m（jockey 的远距衰减略快）。
 const DEF_PRESS_SCALE_M: f64 = FOUL_PRESS_DIST_M;
+
+/// 生产恒等于 [`DEF_PRESS_SCALE_M`]。测试构建允许线程本地覆盖
+/// `foul_press_dist_m()`，以便在**不改变生产常量**的前提下复现 BUG-0001 的
+/// `6.1` 混沌流；非测试构建走 `const fn`，行为与直接读常量逐位等价。
+#[cfg(not(all(test)))]
+const fn foul_press_dist_m() -> f64 {
+    DEF_PRESS_SCALE_M
+}
+
+// 测试构建专用：线程本地覆盖犯规/跟防距离尺度。生产构建不存在此覆盖。
+#[cfg(all(test))]
+std::thread_local! {
+    static FOUL_PRESS_DIST_OVERRIDE_M: std::cell::Cell<Option<f64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test))]
+fn foul_press_dist_m() -> f64 {
+    FOUL_PRESS_DIST_OVERRIDE_M.with(|c| c.get()).unwrap_or(DEF_PRESS_SCALE_M)
+}
 /// 纵深领先的归一化尺度（米）：防守者领先持球者此距离 → `approach` 满、`bad_angle` 归 0。
 const DEF_APPROACH_SCALE_M: f64 = 6.0;
 /// 封堵因子的归零距离（米）：此距离以内 contain 不计分（那是 contact 动作的地盘）。
@@ -730,8 +750,52 @@ const _: () = assert!((TPF as f64) * DECISION_DT == 1.0);
 /// movers 位移阈值 = 静区（dead-zone），2.0m（移动 ⇔ 发 movers；P7 由 0.5m 放大）
 /// 松散球拾取半径（米）
 pub const PICKUP_RADIUS_METERS: f64 = 0.5;
-/// 松散球最长持续 tick 数；超时球 hold 等待（不瞬移）
+/// 松散球最长持续 tick 数；超时球 hold 等待（不瞬移）。
+///
+/// **只表示球停滚后的 hold**（legacy `advance_loose` 的逐拍路径）。C1a S3c 生产路径
+/// （`advance_loose_decision`）的 liveness 由 `LOOSE_LIVENESS_DECISIONS` 独立守护——
+/// 两者语义不同，不得合并。
 pub const LOOSE_MAX_TICKS: u32 = 2 * TPF;
+
+/// **Loose liveness guard**：连续多少个 decision 边界（0.5s/拍）仍未拾取，就强制由离球
+/// 最近的球员拾取。阈值由 **guard-off 自然 max-loose 扫描**推导（A 五窗 401–1800 +
+/// S3C 1–8 + 1–160，共 1160 seed；表见
+/// `docs/bugs/BUG-0001-seed7-61-loose-chase-deadlock.md`）：
+///
+/// - 自然 max = **3757 decisions = 1878.5s**（seed1133，A 1001–1200）；
+/// - 严格流中性阈值 3900（1950s）被否决：它使 seed7 的 deadlock 持续 ≥1950s，
+///   post-guard pass=622 < 700，无法满足原质量门；
+/// - **修 bug 优先路线**采用 **240 decisions = 120s**（备选 120 = 60s）：
+///   S3C 8-seed 自然 max 220 < 240 ⇒ 不触发、旧 pin 保持；A 五窗中自然 >240 的
+///   seed（424/762/968/1133/1728 等）会触发，这是修 bug 的**预期**流变化，
+///   按预注册纪律显式重锚 A digest/样本。60s（120）仍保留为备选回退值。
+///
+/// 60s / 120 decisions 的旧假设（「正常 loose 12–15s」）已被扫描证伪；
+/// 当前 240 不是「正常流上限」，而是「修 bug 优先」的产品选择，必须显式重锚。
+///
+/// 与 [`LOOSE_MAX_TICKS`] 的关系：后者只让**球**停止滚动并 hold，本上限独立按 decision
+/// 计数并在越限时结束 Loose 状态；两者不改彼此语义。
+const LOOSE_LIVENESS_DECISIONS: u32 = 120 * TPF;
+// 阈值语义必须保持 120s（240 decisions @2Hz）；改秒数时本断言会先红。
+const _: () = assert!(LOOSE_LIVENESS_DECISIONS as f64 * DECISION_DT == 120.0);
+
+#[cfg(not(all(test)))]
+const fn loose_liveness_limit() -> u32 {
+    LOOSE_LIVENESS_DECISIONS
+}
+
+// 测试构建专用：线程本地覆盖 liveness 上限（`u32::MAX` = 关闭 guard，用于同一源码树
+// 生成「无 guard」基线流做逐字节中性对照）。生产构建不存在此覆盖。
+#[cfg(all(test))]
+std::thread_local! {
+    static LOOSE_LIVENESS_LIMIT_OVERRIDE: std::cell::Cell<Option<u32>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test))]
+fn loose_liveness_limit() -> u32 {
+    LOOSE_LIVENESS_LIMIT_OVERRIDE.with(|c| c.get()).unwrap_or(LOOSE_LIVENESS_DECISIONS)
+}
 /// carrier 带球速度上限（m/s）：main 每拍位移 ≤ speed×DECISION_DT（2 Hz 下 = 2.5 m/拍）
 pub const CARRIER_SPEED_MS: f64 = 5.0;
 /// C1a S3b：beat 的 movers 位移阈值（米/段，design D5.1 `ε_move = 1e-3 m`）。
@@ -3135,6 +3199,11 @@ struct MotionProbe {
     decision_rng_after: Vec<(f64, u64)>,
     /// 相邻 decision 之间（子步/beat 发射期）RNG 状态发生变化的次数（必须为 0）。
     inter_decision_rng_changes: u64,
+    /// Loose liveness guard 触发次数（只写/报告；正常比赛应为 0）。
+    loose_liveness_forces: u64,
+    /// Loose 状态内观察到的最大 decision-age（`stale_ticks`；只写/报告，用于 guard-off
+    /// 自然 max 扫描与阈值推导）。
+    max_loose_stale_ticks: u32,
     /// 上一 decision 后的 RNG 状态（用于检查子步期零消费）。
     last_rng_after_decision: Option<u64>,
     /// C1a S4：finalize 的 H3 锚点/末速对账失败次数（`highlight_infeasible` 事件级计数）。
@@ -3952,6 +4021,10 @@ struct LooseBall {
     speed: f64,        // 当前滚动速度（m/s，每 tick 阻尼递减）
     chaser: i32,
     ticks: u32,
+    /// Decision 边界计数（`advance_loose_decision` 每拍 +1）。成功拾取 / 进入其它状态时
+    /// 随本结构体一起丢弃（=清零）。达到 `LOOSE_LIVENESS_DECISIONS` 后触发 liveness guard。
+    /// 与 `ticks`（球滚动超时，legacy 逐拍路径）语义不同。
+    stale_ticks: u32,
     battle: Option<(i32, i32)>, // (攻方 chaser, 防方 chaser)；None=普通松散球
 }
 
@@ -11543,7 +11616,7 @@ fn start_loose_ball(st: &mut MatchState, from: (f64, f64), dir: (f64, f64), winn
     } else {
         nearest_any(st, from)
     };
-    st.loose = Some(LooseBall { pos: from, dir, speed: 3.0, chaser, ticks: 0, battle: None });
+    st.loose = Some(LooseBall { pos: from, dir, speed: 3.0, chaser, ticks: 0, stale_ticks: 0, battle: None });
 }
 
 /// 开始角球落点 battle 松散球：攻防各 1 名（loose 启动时固定），双追逐争抢
@@ -11552,12 +11625,15 @@ fn start_battle_loose(st: &mut MatchState, from: (f64, f64), dir: (f64, f64)) {
     let atk_chaser = nearest_in_team(st, from, attacking);
     let def_chaser = nearest_in_team(st, from, 1 - attacking);
     st.loose = Some(LooseBall {
-        pos: from, dir, speed: 3.0, chaser: atk_chaser, ticks: 0,
+        pos: from, dir, speed: 3.0, chaser: atk_chaser, ticks: 0, stale_ticks: 0,
         battle: Some((atk_chaser, def_chaser)),
     });
 }
 
-/// 松散球 tick：球滚动（阻尼递减）→ 追逐者接近 → 拾取回 main / 继续 beat.ball
+/// 松散球 tick：球滚动（阻尼递减）→ 追逐者接近 → 拾取回 main / 继续 beat.ball。
+///
+/// **legacy 逐拍路径**（非 S3c 生产路径；生产走 `advance_loose_decision`）：本路径仍用
+/// `LOOSE_MAX_TICKS` 的球 hold 语义，不参与 decision-age liveness guard。
 fn advance_loose(
     st: &mut MatchState,
     rng: &mut SeededRng,
@@ -11697,35 +11773,67 @@ fn advance_loose_decision(
         let l = st.loose.as_ref().unwrap();
         (l.pos, l.chaser)
     };
+    // Loose liveness：每个 decision 边界计 1；成功拾取 / 状态切换时结构体丢弃即清零。
+    let stale_ticks = {
+        let l = st.loose.as_mut().unwrap();
+        l.stale_ticks = l.stale_ticks.saturating_add(1);
+        l.stale_ticks
+    };
+    st.motion_probe.max_loose_stale_ticks = st.motion_probe.max_loose_stale_ticks.max(stale_ticks);
+
+    // Loose liveness guard（BUG-0001）：连续 `LOOSE_LIVENESS_DECISIONS`（240 = 120s）
+    // 个 decision 仍无法拾取 → 由离球最近的球员强制拾取。阈值是「修 bug 优先」的
+    // 产品选择（自然 max 3757；见 `LOOSE_LIVENESS_DECISIONS` 文档与
+    // `docs/bugs/BUG-0001-seed7-61-loose-chase-deadlock.md` §9）。选择是确定性的
+    // （`nearest_any` 按 id 升序扫描、严格 `<` → 平局取小 id；罚下球员排除），不消费
+    // RNG，也不改球/人的位置预算——复用下面的**普通 pickup 分支**（球移到球员当前位置、
+    // 不瞬移球员）。guard 路径**不**走 battle 分支，因此也不消费 battle 的 RNG 掷点；
+    // 这是病态长停摆的 last-resort liveness 收口，不改正常争抢语义。
+    let liveness_force = stale_ticks >= loose_liveness_limit();
+    let chaser = if liveness_force {
+        st.motion_probe.loose_liveness_forces += 1;
+        let forced = nearest_any(st, loose_pos);
+        #[cfg(all(test))]
+        eprintln!(
+            "[loose-liveness] t={t:.2} stale={stale_ticks} forced_chaser={forced} \
+             ball=({:.4},{:.4})",
+            loose_pos.0, loose_pos.1
+        );
+        forced
+    } else {
+        chaser
+    };
     let d_m = motion::metric::distance_m(
         st.pos_m[chaser as usize],
         motion::metric::norm_to_m(loose_pos.0, loose_pos.1),
     );
-    if d_m > PICKUP_RADIUS_METERS + 1e-9 {
+    if !liveness_force && d_m > PICKUP_RADIUS_METERS + 1e-9 {
         return;
     }
     note_meaningful_action(st);
-    if let Some((atk_chaser, def_chaser)) = st.loose.as_ref().unwrap().battle {
-        let lp = st.loose.as_ref().unwrap().pos;
-        st.loose = None;
-        let roll = rng.next_u64() % 100;
-        let atk_home = st.possession == 0;
-        let attack_win = if atk_home { BATTLE_ATTACK_WIN_HOME } else { BATTLE_ATTACK_WIN_AWAY };
-        if roll < attack_win {
-            obs_contest_pickup(st, obs, t, atk_chaser, lp);
-            battle_attack_wins(st, rng, events, t, atk_chaser, lp, obs);
-        } else {
-            obs_contest_pickup(st, obs, t, def_chaser, lp);
-            battle_defend_wins(st, rng, events, t, def_chaser, lp, obs);
+    if !liveness_force {
+        if let Some((atk_chaser, def_chaser)) = st.loose.as_ref().unwrap().battle {
+            let lp = st.loose.as_ref().unwrap().pos;
+            st.loose = None;
+            let roll = rng.next_u64() % 100;
+            let atk_home = st.possession == 0;
+            let attack_win = if atk_home { BATTLE_ATTACK_WIN_HOME } else { BATTLE_ATTACK_WIN_AWAY };
+            if roll < attack_win {
+                obs_contest_pickup(st, obs, t, atk_chaser, lp);
+                battle_attack_wins(st, rng, events, t, atk_chaser, lp, obs);
+            } else {
+                obs_contest_pickup(st, obs, t, def_chaser, lp);
+                battle_defend_wins(st, rng, events, t, def_chaser, lp, obs);
+            }
+            let branch_event = obs_highlight_event(st);
+            if branch_event.is_some() {
+                obs_bind(events, obs, branch_event);
+            } else {
+                // 拿球组织分支：事件来源 = 本边界 scheduler 发的 main beat。
+                st.obs_bind_after_beat = 1;
+            }
+            return;
         }
-        let branch_event = obs_highlight_event(st);
-        if branch_event.is_some() {
-            obs_bind(events, obs, branch_event);
-        } else {
-            // 拿球组织分支：事件来源 = 本边界 scheduler 发的 main beat。
-            st.obs_bind_after_beat = 1;
-        }
-        return;
     }
     // 普通拾取：到点即获得控制；**不瞬移球员**（Stage-1：拾取位移必须可由上一段
     // mover.to 续接）。球移到拾取者当前位置（距离 ≤ PICKUP_RADIUS=0.5m），同队分离
@@ -13448,7 +13556,7 @@ impl DefensiveFeatures {
     /// 犯规的贴身度 ∈ [0,1]：≤0m 满、≥`FOUL_PRESS_DIST_M`(6.7m) 归 0。**宽尺度**——犯规是
     /// 缠斗动作，与犯规资格阈值同尺度（2C 打分阶段取代旧 `FOUL_OPEN_TICK_P` 概率）。
     fn foul_closeness(&self) -> f64 {
-        clamp01(1.0 - self.dist_m / FOUL_PRESS_DIST_M)
+        clamp01(1.0 - self.dist_m / foul_press_dist_m())
     }
 
     /// **无接触的远距逼抢** ∈ [0,1]（`score_contain` 的因子）：接触距离内为 0（那是 tackle/foul
@@ -13490,7 +13598,7 @@ impl DefensiveFeatures {
         } else if d <= DEF_JOCKEY_IDEAL_M {
             (d - DEF_JOCKEY_IDLE_MIN_M) / (DEF_JOCKEY_IDEAL_M - DEF_JOCKEY_IDLE_MIN_M)
         } else {
-            clamp01(1.0 - (d - DEF_JOCKEY_IDEAL_M) / DEF_PRESS_SCALE_M)
+            clamp01(1.0 - (d - DEF_JOCKEY_IDEAL_M) / foul_press_dist_m())
         }
     }
 }
@@ -13516,7 +13624,7 @@ fn score_tackle(f: &DefensiveFeatures) -> f64 {
 /// 犯规无 `bad_angle` 惩罚 —— 这正是「被过掉的防守者只能拉人」的机制来源（见
 /// `TACKLE_BAD_ANGLE_PENALTY`）。
 fn score_foul(f: &DefensiveFeatures) -> f64 {
-    if !f.foul_allowed || f.dist_m > FOUL_PRESS_DIST_M || f.foul_cd_ratio > 0.0 {
+    if !f.foul_allowed || f.dist_m > foul_press_dist_m() || f.foul_cd_ratio > 0.0 {
         return f64::NEG_INFINITY;
     }
     BASE_DEF_FOUL
@@ -23481,6 +23589,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             speed: 0.0,
             chaser: 7,
             ticks: 0,
+            stale_ticks: 0,
             battle: None,
         });
         let mut rng = SeededRng::new(2);
@@ -23930,6 +24039,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             speed: 0.0,
             chaser: 7,
             ticks: 0,
+            stale_ticks: 0,
             battle: None,
         });
         let mut rng = SeededRng::new(2);
@@ -25262,6 +25372,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                         speed: 3.0,
                         chaser: 9,
                         ticks: 0,
+                        stale_ticks: 0,
                         battle: None,
                     });
                     set_ball_pos_norm(&mut st, (0.5, 0.5));
@@ -26185,6 +26296,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                         speed: 0.0,
                         chaser: 5,
                         ticks: 0,
+                        stale_ticks: 0,
                         battle: None,
                     });
                 }
@@ -26719,7 +26831,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // **accepted=3 > a2 cap=2**：OpenPlay 2（seed574）+ RestartPrep 1（seed482）。
             // cap 2→3 是 **post-hoc 重登记**（不得静默升）；本窗自此不再计作预测调整的
             // 独立确认窗。硬门仍是 0 投影 + 子步 min > -1e-9（物理门 d≥2.2m）。
-            Some("29592c16d7f7b61b11bc69aac421523c506dd9642a3f2394d4703c7855f32cb2"),
+            // **BUG-0001 Loose liveness guard 重锚（2026-12-12，D=240/120s）**：
+            // seed424 自然 loose 296>240 触发 guard，事件流改变；安全读数不变
+            // （proj=0/sep_inf=0/min=+0.106027698m @seed529，accepted=3）。
+            // confirm: `/tmp/looseguard_A401_600_240_confirm.log`；重锚表见
+            // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
+            Some("d7f649537b359dcaf29f4b68e988812fa7b9aa4a28b7fa182469549942cab0bb"),
             3,
         );
     }
@@ -26742,7 +26859,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s3b official 601-800",
             601,
             800,
-            Some("e17b7190f3d8685e1940d37141007244b9805be6d1ed0742cff13edc966c9875"),
+            // **BUG-0001 Loose liveness guard 重锚（2026-12-12，D=240/120s）**：
+            // seed762 自然 loose 252>240 触发 guard；安全读数不变
+            // （proj=0/sep_inf=0/min=+0.102176271m @seed759，accepted=0）。
+            // confirm: `/tmp/looseguard_A601_800_240_confirm.log`；重锚表见
+            // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
+            Some("3f42cc9c1b4dbaa6c906bb9b463a9c9004f02da7121876f85baee9dc1b2082e9"),
             0,
         );
     }
@@ -26763,7 +26885,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // （Infeasible 语义改变流）。digest 为实现树实测
             // （`/tmp/s5b2b_A801_1000_record.log`，本仓内不可自证）。
             // **accepted=0 ⇒ cap 由 a2 的 1 收紧回 0**（不是放宽）。
-            Some("ad9a7ea466583c59fd7f674dfbf2b5d167e265d50ca2e2f6780be80b56356e8b"),
+            // **BUG-0001 Loose liveness guard 重锚（2026-12-12，D=240/120s）**：
+            // seed968 自然 loose 250>240 触发 guard；安全读数不变
+            // （proj=0/sep_inf=0/min=+0.107738652m @seed900，accepted=0）。
+            // confirm: `/tmp/looseguard_A801_1000_240_confirm.log`；重锚表见
+            // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
+            Some("ef38c61d147f1188bba9f92f88bd7651ce8d6904fcbb46a7ba6f5ddcefaecbe8"),
             0,
         );
     }
@@ -26782,7 +26909,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // 数值容差 > -1e-9，物理门仍是 d ≥ 2.2m；accepted=0，cap 保持 0），仅 digest
             // 变化（Infeasible 语义改变流）。digest 为实现树实测
             // （`/tmp/s5b2b_A1001_1200_record.log`，本仓内不可自证）。
-            Some("e24ead498624be6ec2779c6b5e3f80949ac6f760156c782c3c2c4a9ef78493cf"),
+            // **BUG-0001 Loose liveness guard 重锚（2026-12-12，D=240/120s）**：
+            // seed1050（291）与 seed1133（3757）自然 loose >240 触发 guard；
+            // 安全读数不变（proj=0/sep_inf=0；min=-3.553e-15 @seed1129 pair(0,4)，
+            // > -1e-9；accepted=0）。
+            // confirm: `/tmp/looseguard_A1001_1200_240_confirm.log`；重锚表见
+            // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
+            Some("8c07f674348296990c671a11c2d26f38eaf44d4886ea405fd313822fc09c8a55"),
             0,
         );
     }
@@ -26802,7 +26935,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "s4.1 official 1601-1800",
             1601,
             1800,
-            Some("feb9af67d9d813c2db576b7c62c7c7319eafac8494a44c6d0b7e3288e41918e7"),
+            // **BUG-0001 Loose liveness guard 重锚（2026-12-12，D=240/120s）**：
+            // seed1728 自然 loose 841>240 触发 guard；安全读数不变
+            // （proj=0/sep_inf=0；min=-8.438e-15 @seed1603、-5.773e-15 @seed1691，
+            // 均 > -1e-9；accepted=0）。
+            // confirm: `/tmp/looseguard_A1601_1800_240_confirm.log`；重锚表见
+            // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
+            Some("223b4ac0f0f43d20403d3119c09a28531a4fe184af2eae5062ddd209f14c44f6"),
             0,
         );
     }
@@ -26909,6 +27048,481 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         // 对任一 proj/inf/min≤0 的 seed 都会 panic）。
     }
 
+    // ===== BUG-0001：Loose liveness guard =====
+    //
+    // 生产常量 `FOUL_PRESS_DIST_M=6.7` 下，下面两条快速单测直接构造「边线 loose 球 +
+    // chaser 在 0.5m 拾取半径外」的几何——它与 seed7 @6.1 在 t=854.5 的失败采样同形
+    // （0.519m，比半径多 19mm）。必须先在**没有 guard**的树上红，再加 guard 转绿。
 
+    /// 构造 BUG-0001 的简化死锁几何：球停在右边线 `(0.76, 1.0)`，原 chaser 10 沿场内
+    /// `+x` 偏移 `chaser_offset_m`；其余球员都在默认站位，离球远得多。
+    fn loose_deadlock_state(chaser_offset_m: f64) -> MatchState {
+        let mut st = s3c_match_state();
+        st.carrier = -1;
+        let ball = (0.76, 1.0);
+        let ball_m = motion::metric::norm_to_m(ball.0, ball.1);
+        let chaser_m = (ball_m.0 + chaser_offset_m, ball_m.1);
+        set_player_pos_norm(&mut st, 10, motion::metric::m_to_norm(chaser_m));
+        set_ball_pos_norm(&mut st, ball);
+        st.loose = Some(LooseBall {
+            pos: ball,
+            dir: (1.0, 0.0),
+            speed: 0.0,
+            chaser: 10,
+            ticks: 0,
+            stale_ticks: 0,
+            battle: None,
+        });
+        st
+    }
 
+    /// 事件顶层 `t`（JSON 首字段；用于「第一个差异发生在 guard 时刻之后」的对照）。
+    fn test_event_t(e: &str) -> f64 {
+        let needle = "\"t\":";
+        let i = e.find(needle).expect("事件缺 t 字段");
+        let rest = &e[i + needle.len()..];
+        let end = rest.find(|c: char| c == ',' || c == '}').unwrap_or(rest.len());
+        rest[..end].trim().parse().unwrap_or(f64::NAN)
+    }
+
+    /// 最大非 beat 事件间隔（秒）。只作 liveness 报告，不参与引擎决策。
+    fn test_max_non_beat_gap(events: &[String]) -> f64 {
+        let mut last = 0.0f64;
+        let mut max_gap = 0.0f64;
+        for e in events {
+            if type_of(e) == "beat" {
+                continue;
+            }
+            let t = test_event_t(e);
+            if t >= last {
+                max_gap = max_gap.max(t - last);
+                last = t;
+            }
+        }
+        max_gap
+    }
+
+    /// **回归红/绿主测试（生产常量 6.7）**：阈值前一个 decision 不得强拾取；达到阈值
+    /// （240 decisions = 120s）必须由最近球员强制拾取。无 guard 时本测试在阈值拍处红
+    /// （Loose 仍存活）。
+    #[test]
+    fn loose_liveness_guard_forces_pickup_at_threshold() {
+        // 本回归门钉住当前产品阈值本身：改阈值必须同步本测试与重锚策略，不得静默漂移。
+        assert_eq!(
+            LOOSE_LIVENESS_DECISIONS, 240,
+            "阈值必须是 240 decisions = 120s（修 bug 优先路线；备选 120 = 60s）"
+        );
+        let mut st = loose_deadlock_state(0.519); // > 0.5m pickup radius
+        let mut rng = SeededRng::new(7);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let mut t = DECISION_DT;
+        for call in 1..=240 {
+            advance_loose_decision(&mut st, &mut rng, &mut events, t, &mut obs);
+            t += DECISION_DT;
+            if call < 240 {
+                assert!(st.loose.is_some(), "第 {call} 拍不应结束 Loose（<240）");
+                assert_eq!(st.carrier, -1, "第 {call} 拍不应产生 carrier");
+                assert_eq!(
+                    st.motion_probe.loose_liveness_forces, 0,
+                    "第 {call} 拍不应触发 liveness guard"
+                );
+            }
+        }
+        assert!(st.loose.is_none(), "第 240 拍（120s）必须强制结束 Loose");
+        assert_eq!(st.carrier, 10, "应强制拾取离球最近的球员（id 10）");
+        assert_eq!(st.possession, 0);
+        assert_eq!(st.motion_probe.loose_liveness_forces, 1);
+        assert_eq!(
+            st.ball_pos, st.pos[10],
+            "强制拾取复用普通 pickup 语义：球移到球员位置，不瞬移球员"
+        );
+    }
+
+    /// 平局规则：最近距离相同时取 **id 升序**。两个球员同位、都离球 0.6m，应在
+    /// guard 触发时选 id 9（`nearest_any` 的 `d < best_d` 严格比较保留先扫描到的小 id）。
+    #[test]
+    fn loose_liveness_force_pickup_breaks_ties_by_ascending_id() {
+        let mut st = s3c_match_state();
+        st.carrier = -1;
+        let ball = (0.9, 0.9);
+        let ball_m = motion::metric::norm_to_m(ball.0, ball.1);
+        let spot = motion::metric::m_to_norm((ball_m.0 - 0.6, ball_m.1));
+        set_player_pos_norm(&mut st, 9, spot);
+        set_player_pos_norm(&mut st, 10, spot);
+        set_ball_pos_norm(&mut st, ball);
+        st.loose = Some(LooseBall {
+            pos: ball,
+            dir: (0.0, 0.0),
+            speed: 0.0,
+            chaser: 10,
+            ticks: 0,
+            // 下一拍即达上限（239+1=240）：本测试只验证确定性选人。
+            stale_ticks: 239,
+            battle: None,
+        });
+        let mut rng = SeededRng::new(11);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        advance_loose_decision(&mut st, &mut rng, &mut events, DECISION_DT, &mut obs);
+        assert!(st.loose.is_none(), "达到上限应立即强制拾取");
+        assert_eq!(st.carrier, 9, "平局必须取 id 升序（9 < 10）");
+        assert_eq!(st.motion_probe.loose_liveness_forces, 1);
+    }
+
+    /// **健康反证**：正常 loose（chaser 已在 0.5m 内）第一拍就普通拾取，不得走 guard；
+    /// 也不能因「走了同一段代码」把 force 计数误加 1。
+    #[test]
+    fn loose_healthy_pickup_does_not_use_liveness_guard() {
+        let mut st = loose_deadlock_state(0.4); // < 0.5m：正常拾取
+        let mut rng = SeededRng::new(3);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        advance_loose_decision(&mut st, &mut rng, &mut events, DECISION_DT, &mut obs);
+        assert!(st.loose.is_none(), "0.4m 应在第一拍普通拾取");
+        assert_eq!(st.carrier, 10);
+        assert_eq!(
+            st.motion_probe.loose_liveness_forces, 0,
+            "健康 loose 不得计入 liveness force"
+        );
+        assert!(st.motion_probe.max_loose_stale_ticks <= 1);
+    }
+
+    /// **罚下球员排除反证**：最近球员已被罚下时，guard 必须跳到下一个 active 球员。
+    #[test]
+    fn loose_liveness_force_pickup_skips_sent_off_nearest() {
+        let mut st = s3c_match_state();
+        st.carrier = -1;
+        let ball = (0.5, 0.5);
+        let ball_m = motion::metric::norm_to_m(ball.0, ball.1);
+        // id9 更近（0.1m）但已罚下；id10 是最近的 active 球员（0.6m）。
+        set_player_pos_norm(
+            &mut st,
+            9,
+            motion::metric::m_to_norm((ball_m.0 + 0.1, ball_m.1)),
+        );
+        set_player_pos_norm(
+            &mut st,
+            10,
+            motion::metric::m_to_norm((ball_m.0 + 0.6, ball_m.1)),
+        );
+        st.sent_off[9] = true;
+        set_ball_pos_norm(&mut st, ball);
+        st.loose = Some(LooseBall {
+            pos: ball,
+            dir: (0.0, 0.0),
+            speed: 0.0,
+            chaser: 9,
+            ticks: 0,
+            stale_ticks: LOOSE_LIVENESS_DECISIONS - 1,
+            battle: None,
+        });
+        let mut rng = SeededRng::new(12);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        advance_loose_decision(&mut st, &mut rng, &mut events, DECISION_DT, &mut obs);
+        assert!(st.loose.is_none());
+        assert_eq!(
+            st.carrier, 10,
+            "guard 必须跳过罚下的最近球员 9，取 active 的 10"
+        );
+        assert_eq!(st.motion_probe.loose_liveness_forces, 1);
+    }
+
+    /// **battle loose 阈值反证**：battle loose 达到阈值时走 guard 的普通 pickup 分支，
+    /// 不消费 battle RNG、不要求 battle chaser 在 0.5m 内。
+    #[test]
+    fn loose_liveness_force_pickup_bypasses_battle_at_threshold() {
+        let mut st = s3c_match_state();
+        st.carrier = -1;
+        let ball = (0.5, 0.5);
+        let ball_m = motion::metric::norm_to_m(ball.0, ball.1);
+        // battle chasers 5/15 都在远处；active 最近的是 10（0.6m）。
+        set_player_pos_norm(
+            &mut st,
+            10,
+            motion::metric::m_to_norm((ball_m.0 + 0.6, ball_m.1)),
+        );
+        set_ball_pos_norm(&mut st, ball);
+        st.loose = Some(LooseBall {
+            pos: ball,
+            dir: (0.0, 0.0),
+            speed: 0.0,
+            chaser: 5,
+            ticks: 0,
+            stale_ticks: LOOSE_LIVENESS_DECISIONS - 1,
+            battle: Some((5, 15)),
+        });
+        let mut rng = SeededRng::new(13);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        advance_loose_decision(&mut st, &mut rng, &mut events, DECISION_DT, &mut obs);
+        assert!(st.loose.is_none());
+        assert_eq!(
+            st.carrier, 10,
+            "guard 应以最近 active 球员 10 普通拾取，而非 battle 胜者"
+        );
+        assert_eq!(st.possession, 0);
+        assert_eq!(st.motion_probe.loose_liveness_forces, 1);
+    }
+
+    /// 测试构建专用的线程本地覆盖（RAII）。生产构建没有这些覆盖。
+    fn with_foul_press_override<T>(v: f64, f: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                FOUL_PRESS_DIST_OVERRIDE_M.with(|c| c.set(None));
+            }
+        }
+        assert!(
+            FOUL_PRESS_DIST_OVERRIDE_M.with(|c| c.get()).is_none(),
+            "foul-press override 不得嵌套"
+        );
+        FOUL_PRESS_DIST_OVERRIDE_M.with(|c| c.set(Some(v)));
+        let _reset = Reset;
+        f()
+    }
+
+    fn with_loose_liveness_limit<T>(v: u32, f: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                LOOSE_LIVENESS_LIMIT_OVERRIDE.with(|c| c.set(None));
+            }
+        }
+        assert!(
+            LOOSE_LIVENESS_LIMIT_OVERRIDE.with(|c| c.get()).is_none(),
+            "loose-liveness override 不得嵌套"
+        );
+        LOOSE_LIVENESS_LIMIT_OVERRIDE.with(|c| c.set(Some(v)));
+        let _reset = Reset;
+        f()
+    }
+
+    /// BUG-0001 验证用：在**不改生产常量**的前提下以 `FOUL_PRESS_DIST_M=6.1` 跑一场，
+    /// 且可独立开关 guard（`u32::MAX` = 无 guard 基线）。线程本地覆盖，不污染并行测试。
+    fn run_bug0001_stream(seed: u64, liveness_limit: u32) -> (String, MotionProbe) {
+        let cfg = MatchConfig {
+            match_duration_seconds: 5400.0,
+            demo_mode: false,
+            model_version: MODEL_VERSION,
+        };
+        with_foul_press_override(6.1, || {
+            with_loose_liveness_limit(liveness_limit, || {
+                let mut obs = observation::BehaviorObservationRecorder::disabled();
+                let (events, probe) = match_events_with_probe(seed, cfg, &mut obs, false);
+                (events_to_json(&events), probe)
+            })
+        })
+    }
+
+    fn bug0001_counts(json: &str) -> (usize, usize) {
+        let events = json_events(json);
+        let pass = events.iter().filter(|e| type_of(e) == "pass").count();
+        let shot = events.iter().filter(|e| type_of(e) == "shot").count();
+        (pass, shot)
+    }
+
+    /// BUG-0001 重锚安全探针：重锚窗中接近 0 的 min separation margin（高精度）与
+    /// 投影/不可行读数。用于确认硬门 `proj=0 / sep_inf=0 / min_margin > -1e-9`
+    /// 不因 guard 触发而红。seed 固定为重锚窗口的三个近零余量 seed（无 debug env）。
+    #[test]
+    #[ignore = "BUG-0001 re-anchor safety probe; run --release --ignored explicitly"]
+    fn bug0001_probe_seed_margin() {
+        for &seed in &[1129u64, 1603, 1691] {
+            let (_, probe) = probe_run(seed, 5400.0, false);
+            println!(
+                "[BUG-0001 margin] seed={seed} min_margin_m={:.17e} proj={} sep_inf={} \
+                 forces={} max_loose_stale={}",
+                probe.min_separation_margin_m,
+                probe.projection_triggers,
+                probe.constraint_infeasible_count,
+                probe.loose_liveness_forces,
+                probe.max_loose_stale_ticks
+            );
+            assert_eq!(probe.projection_triggers, 0, "seed {seed}: proj != 0");
+            assert_eq!(
+                probe.constraint_infeasible_count, 0,
+                "seed {seed}: sep_inf != 0"
+            );
+            assert!(
+                probe.min_separation_margin_m > -1e-9,
+                "seed {seed}: min_margin={:.17e} <= -1e-9",
+                probe.min_separation_margin_m
+            );
+        }
+    }
+
+    /// BUG-0001 自然上限扫描（report-only）：**guard OFF**（`u32::MAX`）逐 seed 取
+    /// `max_loose_stale_ticks`，用于在**不改生产常量**的同一源码树上确定正常 6.7 流的
+    /// 自然 max-loose，再据此选择流中性阈值。
+    ///
+    /// 每 seed 输出 `[BUG-0001 natural] seed=N max_loose_stale=D seconds=S`；
+    /// 窗口汇总 `[BUG-0001 natural window] seeds=A-B max_stale=D seconds=S seed=N
+    /// over_60s=.. over_120s=.. over_300s=.. top5=[(stale,seed);5]`。
+    ///
+    /// 运行（两路）：
+    /// `LOOSEGUARD_SCAN_START=401 LOOSEGUARD_SCAN_END=600 cargo test --release --lib
+    ///  bug0001_natural_max_loose_scan -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore = "BUG-0001 natural-max scan; run --release --ignored explicitly"]
+    fn bug0001_natural_max_loose_scan() {
+        let start: u64 = std::env::var("LOOSEGUARD_SCAN_START")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(401);
+        let end: u64 = std::env::var("LOOSEGUARD_SCAN_END")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(600);
+        let mut max_stale = 0u32;
+        let mut max_stale_seed = start;
+        let mut over_60 = 0usize;
+        let mut over_120 = 0usize;
+        let mut over_300 = 0usize;
+        let mut all: Vec<(u32, u64)> = Vec::with_capacity((end - start + 1) as usize);
+        for seed in start..=end {
+            let (_, probe) =
+                with_loose_liveness_limit(u32::MAX, || probe_run(seed, 5400.0, false));
+            assert_eq!(
+                probe.loose_liveness_forces, 0,
+                "guard-off 扫描不得触发 guard（seed={seed}）"
+            );
+            let stale = probe.max_loose_stale_ticks;
+            if stale > max_stale {
+                max_stale = stale;
+                max_stale_seed = seed;
+            }
+            if stale > 120 {
+                over_60 += 1;
+            }
+            if stale > 240 {
+                over_120 += 1;
+            }
+            if stale > 600 {
+                over_300 += 1;
+            }
+            all.push((stale, seed));
+            println!(
+                "[BUG-0001 natural] seed={seed} max_loose_stale={stale} seconds={:.1}",
+                stale as f64 * DECISION_DT
+            );
+        }
+        all.sort_by(|a, b| b.cmp(a));
+        let top5: Vec<(u32, u64)> = all.iter().take(5).copied().collect();
+        println!(
+            "[BUG-0001 natural window] seeds={start}-{end} max_stale={max_stale} \
+             seconds={:.1} seed={max_stale_seed} over_60s={over_60} over_120s={over_120} \
+             over_300s={over_300} top5={top5:?}",
+            max_stale as f64 * DECISION_DT
+        );
+    }
+
+    /// **BUG-0001 seed7 @6.1（test-only 覆盖）**：guard 必须在 120s（t≈972）触发；触发前的
+    /// 事件流与「关闭 guard」基线逐字节相同；pass/shot 恢复正常。
+    ///
+    /// 运行：`cargo test --release --lib seed7_61_loose_liveness -- --ignored --nocapture --test-threads=1`
+    /// 说明：`FOUL_PRESS_DIST_M` 生产常量仍为 6.7；6.1 仅经线程本地 test-only 覆盖注入，
+    /// 用于复现 BUG-0001 的混沌流（不进入生产构建）。
+    #[test]
+    #[ignore = "BUG-0001 verification @6.1 test-only override; run --release --ignored explicitly"]
+    fn seed7_61_loose_liveness_guard_triggers_and_preserves_prefix() {
+        let (base_json, base_probe) = run_bug0001_stream(7, u32::MAX);
+        let (guard_json, guard_probe) = run_bug0001_stream(7, LOOSE_LIVENESS_DECISIONS);
+        // 基线哈希钉死 test-only 6.1 覆盖的复现精度（e603fb… = 6.1 诊断基线；
+        // 不是官方 6.7 S3C seed7 pin 4e0b978e…——同名不同树）。
+        assert_eq!(
+            sha256_hex(base_json.as_bytes()),
+            "e603fbcfb1087bfd010f6603d29f38f492003942c362eb16889dc09481dae10b",
+            "test-only 6.1 覆盖必须逐字节复现诊断基线流"
+        );
+        assert_eq!(base_probe.loose_liveness_forces, 0, "基线不得有 guard");
+        assert!(
+            guard_probe.loose_liveness_forces >= 1,
+            "seed7 @6.1 必须触发 liveness guard（forces={}）",
+            guard_probe.loose_liveness_forces
+        );
+        let base_events = json_events(&base_json);
+        let guard_events = json_events(&guard_json);
+        let mut first_diff = None;
+        for i in 0..base_events.len().min(guard_events.len()) {
+            if base_events[i] != guard_events[i] {
+                first_diff = Some(i);
+                break;
+            }
+        }
+        let diff_t = first_diff
+            .map(|i| test_event_t(&guard_events[i]))
+            .unwrap_or(f64::NAN);
+        // loose 自 t=851.5 开始；240 个 decision 后 guard 触发（≈t=972.0）。
+        assert!(
+            diff_t >= 969.0 && diff_t <= 975.0,
+            "guard 前事件流必须与基线逐字节相同、首个差异应在 guard 拍（≈972.0）；实际 {diff_t:.3}"
+        );
+        assert_eq!(
+            guard_probe.max_loose_stale_ticks, LOOSE_LIVENESS_DECISIONS,
+            "guard 应在 stale_ticks 达到阈值时触发"
+        );
+        let (pass, shot) = bug0001_counts(&guard_json);
+        assert!(pass >= 700, "seed7 @6.1 guard 后 pass={pass}（期望 ≥700）");
+        assert!(shot >= 1, "seed7 @6.1 guard 后 shot={shot}（期望 ≥1）");
+        let max_gap = test_max_non_beat_gap(&guard_events);
+        assert!(
+            max_gap < LOOSE_LIVENESS_DECISIONS as f64 * DECISION_DT + 10.0,
+            "seed7 @6.1 guard 后最大非 beat 间隔 {max_gap:.1}s（期望 <阈值+10s）"
+        );
+        println!(
+            "[BUG-0001] seed7@6.1 base_sha256={} guard_sha256={} first_diff_t={:.3} \
+             forces={} pass={} shot={} max_non_beat_gap={:.1}s max_loose_stale={}",
+            sha256_hex(base_json.as_bytes()),
+            sha256_hex(guard_json.as_bytes()),
+            diff_t,
+            guard_probe.loose_liveness_forces,
+            pass,
+            shot,
+            max_gap,
+            guard_probe.max_loose_stale_ticks
+        );
+    }
+
+    /// **BUG-0001 seed1820 @6.1（健康反证）**：guard 不触发；事件流与「关闭 guard」基线
+    /// **逐字节相同**。seed1820 在 6.1 树上本身健康（诊断记录 pass=966 / shot=18）。
+    ///
+    /// 运行：`cargo test --release --lib seed1820_61_loose_liveness -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore = "BUG-0001 verification @6.1 test-only override; run --release --ignored explicitly"]
+    fn seed1820_61_loose_liveness_guard_absent_and_stream_identical() {
+        let (base_json, _base_probe) = run_bug0001_stream(1820, u32::MAX);
+        let (guard_json, guard_probe) = run_bug0001_stream(1820, LOOSE_LIVENESS_DECISIONS);
+        // 与诊断 `/tmp/seed1820_6.1_events.json` 的基线哈希一致（guard 未触发）。
+        assert_eq!(
+            sha256_hex(guard_json.as_bytes()),
+            "9b75c36e097291c81f24637f76ac7d41e9852c8776d0240585f0b6b891ac4635",
+            "seed1820 @6.1 guard-on 必须与诊断基线逐字节相同"
+        );
+        assert_eq!(
+            guard_probe.loose_liveness_forces, 0,
+            "seed1820 @6.1 不应触发 liveness guard"
+        );
+        assert!(
+            guard_probe.max_loose_stale_ticks < LOOSE_LIVENESS_DECISIONS,
+            "seed1820 最长 loose={} decisions（应 <阈值 {}）",
+            guard_probe.max_loose_stale_ticks,
+            LOOSE_LIVENESS_DECISIONS
+        );
+        assert_eq!(
+            base_json, guard_json,
+            "seed1820 @6.1：guard 未触发时事件流必须逐字节相同"
+        );
+        let (pass, shot) = bug0001_counts(&guard_json);
+        assert!(pass >= 900, "seed1820 @6.1 pass={pass}（期望 ≥900）");
+        assert!(shot >= 10, "seed1820 @6.1 shot={shot}（期望 ≥10）");
+        println!(
+            "[BUG-0001] seed1820@6.1 sha256={} forces=0 max_loose_stale={} pass={} shot={}",
+            sha256_hex(guard_json.as_bytes()),
+            guard_probe.max_loose_stale_ticks,
+            pass,
+            shot
+        );
+    }
 }
