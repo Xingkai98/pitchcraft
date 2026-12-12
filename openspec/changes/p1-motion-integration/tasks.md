@@ -79,7 +79,7 @@
 ### 视觉门 + Go/No-Go（C1a 后）
 
 - [ ] 3.19 **视觉门**（G3-Q4）：1 seed × 5min 回放 + trajectory/contact-sheet（开放/转换/长传/禁区/松散球/死球）→ 用户先看
-- [ ] 3.20 **Go/No-Go**（G3-Q10）：用户看 5min 回放 + 24 窗指标 + L1 非恶化；No-Go = 停止、分支留档；触发条件在此点汇总由用户判
+- [ ] 3.20 **Go/No-Go**（G3-Q10）：用户看 5min 回放 + 24 窗指标 + L1 非恶化；No-Go = 停止、分支留档；触发条件在此点汇总由用户判；**硬前置（2026-12-12）**：官方 401–600 F2 ∈ [16,30] 且 T8 方向不红（tasks 6.29），未绿不得 Go。
 
 ### C1b（视觉门通过后）
 
@@ -178,6 +178,8 @@
     L1 F2 33.16/场（report-only，仍 ∉[16,30]，不 waiver）。详见
     `notes/s5b2-verification.md`。
 - [ ] 6.28 **L1 F2 预注册标定切片（S5b.2 之后单开）**：口径 401–600（200 seed，`cargo test --release --test realism -- --ignored l1_fouls_and_cards --nocapture --test-threads=1`）；门 **[16,30] 不 waiver**；当前读数 S3b 23.81（`notes/s3b-contact-calibration.md` §7.1）→ S3c 40.45（`/tmp/s3c_l1_fouls_7c452ab.log`，本仓内不可自证）→ S4 33.67（`/tmp/s5b_head_l1f2.log`，本仓内不可自证）→ V5 31.45（`/tmp/s5b_v5_l1f2.log`，本仓内不可自证）→ **S5b-a2 34.13**（`/tmp/s5b_a2_l1f2.log`，本仓内不可自证；比 S4 高 +0.46/场，不得宣称非恶化）。草案 `FOUL_PRESS_DIST_M` 预注册文件 `/tmp/s3c-foul-recalibration-prereg.md`，落盘后再引用；本切片不预设/不宣称未来标定目标。**标定时机（协调者决定）**：“按用户 2026-12-10 `/goal` 授权（后续选项由协调者按推荐决定），协调者决定：F2 标定在 S5b.2 之后执行；a2 仅本地 checkpoint commit（不 push、不作为最终验收）；最终 C1a 验收前官方 401–600 F2 必须回到 [16,30]，不得 waiver。”
+  - **2026-12-12 STOPPED（T8 方向红）**：v1 5.9（F2 23.28）被 S5b.2 P1/P2 拦（seed439 重试循环，S5b.2b `6f4f8bb` 已修）；v2 6.1（F2 25.625）被 seed7 loose 死锁拦（BUG-0001 guard `3f0faff` 已修）；v3 6.1（holdout 4601–4800 F2 26.010、确认 4801–5000 F2 25.745）被 **T8 方向**拦（holdout 0.4679→0.4545，远离 0.52；5.9 0.4451 更差）。**不 commit 6.1/5.9、不 waiver、不改 T8 锚/带。** 污染窗 401–600/201–320/4201–4400/4401–4600/4601–4800/4801–5000；S6/S7 会改流，联合标定接续到 6.29。详见 `notes/f2-calibration-status.md`。
+- [ ] 6.29 **L1 F2/T8 联合标定（S6/S7 之后、S8b 之前）**：新留出 **5001–5200**、一次性确认 **5201–5400**（冻结前复核未用）；401–600 只作最终官方门。杠杆按机制意见：低 `FOUL_PRESS_DIST_M`（5.9/6.0/6.1）× 小 `BASE_DEF_FOUL`（−0.30/−0.285/−0.27/−0.255）二维矩阵，1–80/1–160 筛；解冻 `BASE_DEF_FOUL` 需新预注册与协调者/owner 明确签收；无解转 shot engagement（−4.2→−4.1/−4.0）并查 S14/L3/S12。硬门：F2 两窗 [16,30]、T8 每窗对同窗 6.7 基线方向判、P1≥95%/P2≤5%、0.027、完整 A 五窗、pass-only、p53/p31/l2、S3C/digest、全量默认/realism（golden 预期）；任一红即停、不 waiver、不换候选重跑确认窗。**S8b 6.2/4.5 与 S9b 3.20 的硬前置。** 详见 `notes/f2-calibration-status.md`。
 
 ## 7. 收尾
 
