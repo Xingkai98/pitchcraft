@@ -147,7 +147,7 @@ CommittedPlan 的 `last_emitted` 改为 `last_emit`（位置缓存兼容字段�
 proj=0 / sep_inf=0 / min > −1e-9。非 beat digest 8/8 逐位相同。日志
 `/tmp/s7a-logs/exact_{head,s7a}_{401,601,801,1001,1601}.log`（本仓内不可自证）。
 
-| 窗口 | before digest（HEAD `ed5e295`） | after digest（S7a） | 安全读数（9dp 与 HEAD 相同） | accepted |
+| 窗口 | before digest（HEAD `ed5e295`） | after digest（S7a） | 安全读数（9dp 与 HEAD 相同；精确 bits 见本节表） | accepted |
 |---|---|---|---|---|
 | 401–600 | `d7f649537b359dcaf29f4b68e988812fa7b9aa4a28b7fa182469549942cab0bb` | `7912155e56968ed71a2cba3050175d3d92b2ee41e6c757673ff34bc4367ce36e` | proj=0 sep_inf=0；min=**1.06027697986438074e-1**（bits `3fbb24a197526920`）@seed529 pair(0,4)，**与 HEAD bits 相同** | 3（cap 3） |
 | 601–800 | `3f42cc9c1b4dbaa6c906bb9b463a9c9004f02da7121876f85baee9dc1b2082e9` | `c1536024b88a8d0a2d0bbbe907d536abb2e7f8f4edb06eb37a9df621fd6ed2bb` | proj=0 sep_inf=0；min=**1.02176271083171510e-1**（bits `3fba28395ebabd60`）@seed759 pair(16,19)，**与 HEAD bits 相同** | 0（cap 0） |
