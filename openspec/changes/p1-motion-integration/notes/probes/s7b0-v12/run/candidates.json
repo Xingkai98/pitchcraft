@@ -1,0 +1,40 @@
+{
+  "A_BRAKE": 6.4,
+  "A_MAX": 8.0,
+  "CAP_EPS": 1e-06,
+  "CARRIER_SPEED_MS": 5.0,
+  "DECISION_DT": 0.5,
+  "ENTRY_EPS": 1e-09,
+  "EPS_SEP_X": 0.8,
+  "FAR_WAYPOINT_M": 8.0,
+  "MAX_TURN_RATE": 4.0,
+  "SAME_TEAM_MIN_DIST_M": 2.2,
+  "SAME_TEAM_SWEPT_MIN_M": 2.14,
+  "SHOT_DRIVE_MAX_TICKS": 16,
+  "SIM_DT": 0.1,
+  "STEP": 2.5,
+  "SWEPT_LIGHT_SHARE": 0.12,
+  "V_MAX": 9.5,
+  "V_REVERSE": 0.5,
+  "candidates": {
+    "A_prime": {
+      "ENTRY_TOL": 0.25,
+      "precision": true,
+      "selectable": true,
+      "target_x": "clamp(p.x + dir*(dist-target_dist),0,105)"
+    },
+    "B_prime": {
+      "ENTRY_TOL": 0.25,
+      "precision": true,
+      "role": "negative control; must fail gate 3 at ss\u22480.74",
+      "selectable": false,
+      "target_x": "clamp(p.x + dir*min(rem,2.5),0,105)"
+    },
+    "C_prime": {
+      "ENTRY_TOL": 1.0,
+      "precision": false,
+      "selectable": true,
+      "target_x": "clamp(p.x + dir*min(dist-target_dist,8.0),0,105)"
+    }
+  }
+}

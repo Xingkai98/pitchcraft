@@ -1,0 +1,86 @@
+# S7b-0b seed-context freshness scan (v12 §7.3)
+SCAN_ROOT=/root/code/pitchcraft-s7b0b
+FILES_SCANNED=2117
+HITS_TOTAL=67
+HITS_DEFINITION=67
+HITS_USE=0
+USE_HITS=0
+CONTROL_SOURCE=outside-scan-tree
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/run/seed_context_scan.py:6 pattern=range text=windows 7201-7500. Every hit is recorded with file:line and classified:
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/run/seed_lists.json:3 pattern=range text="selection 7221-7260",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/run/seed_lists.json:4 pattern=range text="extension 7261-7300",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/run/seed_lists.json:5 pattern=range text="terminal 7301-7500"
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/run/seed_lists.json:83 pattern=range text="use": "only if a per-window selection floor fails; rerun 7221-7300"
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-signoff.md:19 pattern=range text=| process/power | **FREEZE-READY v10/v11**, v12 unchanged structurally | staged freeze; fresh 7301–7500 terminal; 3·SE table (0.024…0.107); freshness scan; stop-line carve-outs; no 0.02/600-seed/401–600 fallback. |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-signoff.md:30 pattern=range text=2. **Authorized revisions**: fresh terminal window 7301–7500 and the signed
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-signoff.md:40 pattern=range text=7201–7220 -> protection sign-off -> terminal baseline 7301–7500 ->
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-signoff.md:40 pattern=range text=7201–7220 -> protection sign-off -> terminal baseline 7301–7500 ->
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-signoff.md:41 pattern=range text=threshold sign-off -> selection 7221–7260 -> terminal candidate.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:59 pattern=range text=| **S7b-0b calibration** | `--lib` calibration 7201–7220 on A′/C′; protection decision; uses the **initial PROBE_COMMIT** (code/harness/analyzer/gates/seed-list) | initial `PROBE_COMMIT`; `PROTECTION_DECISION` | instrumentation/probe failur
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:61 pattern=range text=| **terminal baseline** | a777521 per-seed counts on 7301–7500; SE/threshold table from fresh baseline | baseline + `SE_THRESHOLD_TABLE` | baseline/SE failure, freshness hit => STOP; no fallback |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:63 pattern=range text=| **selection** | 7221–7260 (extension 7261–7300 only on per-window floor); A′/C′/B′; fixed order; both pass => A′ | `RESULTS_COMMIT` (selection) | probe/instrumentation/floor failure => STOP; no silent C′ |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:63 pattern=range text=| **selection** | 7221–7260 (extension 7261–7300 only on per-window floor); A′/C′/B′; fixed order; both pass => A′ | `RESULTS_COMMIT` (selection) | probe/instrumentation/floor failure => STOP; no silent C′ |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:64 pattern=range text=| **terminal candidate** | 7301–7500, selected candidate only, same shared path; 11 metrics | final `RESULTS_COMMIT` | fail => STOP; no switch/waiver |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:282 pattern=range text=| calibration screening (protection decision) | **7201–7220** | 20 | A′/C′ only; max-operator screen; no selection |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:283 pattern=range text=| selection | **7221–7260** | 40 | A′, C′, B′; hard gates |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:284 pattern=range text=| pre-registered anti-vacuity extension | **7261–7300** | 40 | only if a per-window floor fails; rerun 7221–7300 |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:284 pattern=range text=| pre-registered anti-vacuity extension | **7261–7300** | 40 | only if a per-window floor fails; rerun 7221–7300 |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:285 pattern=range text=| terminal paired gate | **7301–7500** | 200 | **selected candidate only**; fresh window |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:289 pattern=range text=report-only. The terminal gate is 7301–7500.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:290 pattern=range text=- 7301–7500 is unavailable for any other purpose. If the freshness scan/sign-off fails, STOP;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:318 pattern=range text=| 7201–7300 / 7301–7500 | v12 calibration/selection/extension / v12 terminal | this draft |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:318 pattern=range text=| 7201–7300 / 7301–7500 | v12 calibration/selection/extension / v12 terminal | this draft |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:324 pattern=range text=7201–7500, token boundaries, excludes `node_modules`, `.git`, `target`. It records every hit
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:327 pattern=seed_assign text=excluded control path) cover `seed=7301`, JSON `"seeds":[7301,...]`, `start=7301`, `w=7301`,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:327 pattern=json_seeds text=excluded control path) cover `seed=7301`, JSON `"seeds":[7301,...]`, `start=7301`, `w=7301`,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:327 pattern=start text=excluded control path) cover `seed=7301`, JSON `"seeds":[7301,...]`, `start=7301`, `w=7301`,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:327 pattern=w text=excluded control path) cover `seed=7301`, JSON `"seeds":[7301,...]`, `start=7301`, `w=7301`,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:328 pattern=range text=and range forms `7301–7500`/`7301-7500`; the scan reports each `CONTROL_*_FOUND=true` separately
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:328 pattern=range text=and range forms `7301–7500`/`7301-7500`; the scan reports each `CONTROL_*_FOUND=true` separately
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:330 pattern=range text=**0 seed-context hits** for 7201–7300 and 7301–7500; empty output hash `e3b0c442…b855` (pending
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:330 pattern=range text=**0 seed-context hits** for 7201–7300 and 7301–7500; empty output hash `e3b0c442…b855` (pending
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:428 pattern=range text=21/29/17 over 20 seeds (§7.3). If a class is absent, extend 7261–7300 and rerun the whole
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:538 pattern=range text=7261–7300 and rerun the whole window; if still failing, STOP. A P5b zero-movement fixture is
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:660 pattern=range text=- Stage: **S7b-0b calibration**, 7201–7220, A′/C′ only, production all-player path, no mask,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:689 pattern=range text=- Run A′, C′ on 7221–7260 with frozen `PROTECTION`; run B′ as negative control.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:702 pattern=range text=## 11. Terminal 7301–7500 paired gate and pre-seed power
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:706 pattern=range text=- Stage order: **terminal baseline 7301–7500 → threshold sign-off → selection 7221–7260 →
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:706 pattern=range text=- Stage order: **terminal baseline 7301–7500 → threshold sign-off → selection 7221–7260 →
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:707 pattern=range text=terminal candidate 7301–7500**. Terminal window 200 seeds, selected candidate only. 401–600
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:711 pattern=range text=- Baseline: `a777521` per-seed counts on 7301–7500, test-only counts print, known-red expected
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:713 pattern=range text=Generate and freeze the baseline **before selection seeds** (the terminal window 7301–7500 is
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:733 pattern=range text=`20261214`. This is a **proxy** for 7301–7500; the fresh baseline must re-estimate SE before the
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:783 pattern=range text=`SE_i` is re-estimated from the fresh 7301–7500 baseline with the same method. The provisional
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:865 pattern=range text=- `BASELINE_SHA256`: 7301–7500 per-seed counts + counts-print patch hash + command + UTC.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:904 pattern=range text=- **Per-window floors (extend 7261–7300 once and rerun the whole window; if still failed, STOP):**
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:930 pattern=range text=calibration re-run on that commit; (c) the pre-registered terminal baseline 7301–7500 and
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:953 pattern=range text=13. Per-seed floor failure, or per-window floor absent after 7261–7300 => STOP.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1023 pattern=range text=- Terminal baseline 7301–7500: ~986 s for 200 seeds measured for 401–600 at `a777521`
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1025 pattern=range text=- Terminal candidate 7301–7500: 200 seeds on the all-player path; pilot one seed and extrapolate.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1045 pattern=range text=5. **Freshness:** 7301–7500 may have an undiscovered seed use; scan/sign-off failure => STOP, no
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1074 pattern=range text=4. Calibration 7201–7220 with A′/C′, no PROXY, protection signed; no candidate-selection seed
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1076 pattern=range text=5. Selection 7221–7260 (+extension 7261–7300 only on per-window floor) on A′/C′/B′; per-seed
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1076 pattern=range text=5. Selection 7221–7260 (+extension 7261–7300 only on per-window floor) on A′/C′/B′; per-seed
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1079 pattern=range text=7. Terminal 7301–7500 only for the selected candidate; fresh baseline; signed threshold table;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1125 pattern=range text=- **V12-D5 (power/windows):** confirm 7301–7500 fresh terminal, 200-seed 3·SE threshold table +
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1131 pattern=range text=- If the fresh 7301–7500 baseline SE exceeds the proxy by >1.25× => STOP; do not run the
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1137 pattern=range text=- If 7301–7500 freshness scan finds a seed use => STOP; no fallback to 401–600.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1161 pattern=range text=6. No protection sign-off, no fresh 7301–7500 baseline, and no threshold sign-off are part of
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1168 pattern=range text=1. **Calibration:** seeds 7201–7220; uses the **initial PROBE_COMMIT**; `PROTECTION_DECISION`.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1176 pattern=range text=3. **Terminal baseline:** a777521 per-seed counts on 7301–7500; fresh SE; stop on SE>1.25×
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1180 pattern=range text=5. **Selection:** seeds 7221–7260 (extension only on per-window floor); fixed A′→C′.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:1181 pattern=range text=6. **Terminal candidate:** 7301–7500, selected candidate only, same shared path.
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:194 pattern=range text=- [ ] 6.34 **S7b v12 预注册冻结（2026-12-14）**：`notes/s7b-prereg-v12.md`（sha `4134826a…`；base engine `a777521` / records `494eedc`；changelog `notes/s7b-prereg-v12-changelog.md`；签收 `notes/s7b-prereg-v12-signoff.md`）。v12 supersedes v5 S7b-0 strict 
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:194 pattern=range text=- [ ] 6.34 **S7b v12 预注册冻结（2026-12-14）**：`notes/s7b-prereg-v12.md`（sha `4134826a…`；base engine `a777521` / records `494eedc`；changelog `notes/s7b-prereg-v12-changelog.md`；签收 `notes/s7b-prereg-v12-signoff.md`）。v12 supersedes v5 S7b-0 strict 
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:194 pattern=range text=- [ ] 6.34 **S7b v12 预注册冻结（2026-12-14）**：`notes/s7b-prereg-v12.md`（sha `4134826a…`；base engine `a777521` / records `494eedc`；changelog `notes/s7b-prereg-v12-changelog.md`；签收 `notes/s7b-prereg-v12-signoff.md`）。v12 supersedes v5 S7b-0 strict 
+CONTROL_SEED_ASSIGN_FOUND=TRUE expect=true ok=true
+CONTROL_JSON_SEEDS_FOUND=TRUE expect=true ok=true
+CONTROL_START_FOUND=TRUE expect=true ok=true
+CONTROL_W_FOUND=TRUE expect=true ok=true
+CONTROL_RANGE_EN_FOUND=TRUE expect=true ok=true
+CONTROL_RANGE_EM_FOUND=TRUE expect=true ok=true
+CONTROL_NEG_DECIMAL_FOUND=FALSE expect=false ok=true
+CONTROL_NEG_LONG_FOUND=FALSE expect=false ok=true
+CONTROL_NEG_COORD_FOUND=FALSE expect=false ok=true
+CONTROLS_OK=true
+FRESHNESS_OK=true

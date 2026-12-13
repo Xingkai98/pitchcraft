@@ -1,0 +1,20 @@
+# S7b-0b pre-seed identity / positive-control evidence
+
+Worktree commit before freeze: 5ee42ee (S7b-0a merged)
+
+Command: cargo test --release --lib s7b0a_ -- --nocapture
+Result: running 22 tests; test result: ok. 22 passed; 0 failed; 0 ignored
+Date: 2026-12-13T21:02:45Z
+
+Swept-light positive control (12 % share):
+S7B0A_STOP_SWEPT_0_5_CONTROL r1=1.82078227783974 min_swept=1.311258903607883 share=0.5 (v12 §8.7 protection-ON STOP risk)
+[s7b0a swept control] r1_on=-0.04791505470579338 r1_off=-0.19964606127413909 share=0.12 pre_y=-0.38922314924834395 min_swept=2.14
+[s7b0a swept wall] share=0 min_swept=2.140000000000001 carrier_delta=(2.5, 0.0)
+
+S7b-0a verification note sha256: 9af13b157b1a86e6546a1bbf442601889f1c79c01e89ef82003434cd8013abc8
+Frozen prereg v12 sha256: 4134826a6a031e10c1ea81b130a2263d922e0523ed47482ebdeebd7e2311e57d
+Sign-off sha256: 11ce6aecc776c8e170c0a4806a8597490edea0ba951ddb571a9052d423ebc6bc
+
+Default build stream composite: see run/default_build_stream.json
+Stripped source (S7b-0a supplementary): 9f7c075340ec675bed6046e633acc57d3bf6b709c737f86b43eb267a0b1914e5
+Strip script v2 hash: f9db7c5f5490cc3f23a60ec023278c1464381028fcb028505b673c9d61b1615c

@@ -1,0 +1,443 @@
+# S7b-0b mandatory protection-ON positive control (v12 §8.7)
+# PROBE_COMMIT eaa34742294101c54951604f5c5552eaf18f8e55
+# 2026-12-13T21:11:07Z
+
+warning: variable does not need to be mutable
+    --> src/motion.rs:4129:13
+     |
+4129 |         let mut rng = SeededRng::new(5);
+     |             ----^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `ok` is never read
+    --> src/lib.rs:7239:17
+     |
+7239 |                 ok = true;
+     |                 ^^^^^^^^^ this value is reassigned later and never used
+...
+7256 |         ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
+     |         ------------------------------------------------------------ `ok` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `tau` is never read
+    --> src/lib.rs:7354:13
+     |
+7354 |             tau = t2;
+     |             ^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: value assigned to `saw_corner_after_saved` is never read
+     --> src/lib.rs:17913:21
+      |
+17913 |                     saw_corner_after_saved = true;
+      |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: unused variable: `carry_plan`
+     --> src/lib.rs:20448:13
+      |
+20448 |         let carry_plan = CarrierPlan {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_carry_plan`
+      |
+      = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `s` is never read
+     --> src/lib.rs:25896:9
+      |
+25896 |         s = s4_drive(&mut st, &mut rng, &mut events, &mut obs, s, 2.6);
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:25972:13
+      |
+25972 |         let mut obs = observation::BehaviorObservationRecorder::disabled();
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `obs`
+     --> src/lib.rs:25972:13
+      |
+25972 |         let mut obs = observation::BehaviorObservationRecorder::disabled();
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_obs`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26115:13
+      |
+26115 |         let mut rng = SeededRng::new(207);
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `rng`
+     --> src/lib.rs:26115:13
+      |
+26115 |         let mut rng = SeededRng::new(207);
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rng`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26146:13
+      |
+26146 |         let mut s = s4_first_highlight_segment(&mut st, &mut events, 0.5);
+      |             ----^
+      |             |
+      |             help: remove this `mut`
+
+warning: function `point_seg_dist_m` is never used
+    --> src/lib.rs:1091:4
+     |
+1091 | fn point_seg_dist_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+     |    ^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `last_rng_after_decision` is never read
+    --> src/lib.rs:3231:5
+     |
+3148 | struct MotionProbe {
+     |        ----------- field in this struct
+...
+3231 |     last_rng_after_decision: Option<u64>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `MotionProbe` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `ball_end` is never read
+    --> src/lib.rs:6828:5
+     |
+6819 | struct ParticipantEnds {
+     |        --------------- field in this struct
+...
+6828 |     ball_end: (f64, f64),
+     |     ^^^^^^^^
+     |
+     = note: `ParticipantEnds` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: constant `FORM_MIX_X` is never used
+    --> src/lib.rs:9761:7
+     |
+9761 | const FORM_MIX_X: f64 = 0.5;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_MIX_Y` is never used
+    --> src/lib.rs:9763:7
+     |
+9763 | const FORM_MIX_Y: f64 = 0.7;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_TRACK_Y` is never used
+    --> src/lib.rs:9765:7
+     |
+9765 | const FORM_TRACK_Y: f64 = 0.3;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_X` is never used
+    --> src/lib.rs:9767:7
+     |
+9767 | const FORM_SPREAD_X: f64 = 0.8;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_Y` is never used
+    --> src/lib.rs:9769:7
+     |
+9769 | const FORM_SPREAD_Y: f64 = 1.3;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_HOME` is never used
+    --> src/lib.rs:9771:7
+     |
+9771 | const FORM_CENTER_HOME: f64 = 0.358;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_AWAY` is never used
+    --> src/lib.rs:9772:7
+     |
+9772 | const FORM_CENTER_AWAY: f64 = 0.642;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_TRACK_X` is never used
+    --> src/lib.rs:9774:7
+     |
+9774 | const FORM_TRACK_X: f64 = 0.5;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_OFFSET` is never used
+    --> src/lib.rs:9776:7
+     |
+9776 | const FORM_CENTER_OFFSET: f64 = 0.033;
+     |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_ATTACK_SIGN` is never used
+    --> src/lib.rs:9778:7
+     |
+9778 | const FORM_ATTACK_SIGN: f64 = 1.0;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `B_COMPACT` is never used
+    --> src/lib.rs:9891:7
+     |
+9891 | const B_COMPACT: u8 = 1;
+     |       ^^^^^^^^^
+
+warning: function `count_detail` is never used
+     --> src/lib.rs:18057:8
+      |
+18057 |     fn count_detail(s: &str, detail: &str) -> usize {
+      |        ^^^^^^^^^^^^
+
+warning: function `count_goals` is never used
+     --> src/lib.rs:18064:8
+      |
+18064 |     fn count_goals(s: &str) -> usize {
+      |        ^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_SHA256` is never used
+     --> src/lib.rs:22826:22
+      |
+22826 |     pub(crate) const S3B_STREAM_SHA256: [(u64, &str); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_COUNTS` is never used
+     --> src/lib.rs:22838:22
+      |
+22838 |     pub(crate) const S3B_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: `fm-engine` (lib test) generated 29 warnings (run `cargo fix --lib -p fm-engine --tests` to apply 7 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.01s
+     Running unittests src/lib.rs (target/release/build/fm-engine/97d5cd87ee4a2cc3/out/fm_engine-97d5cd87ee4a2cc3)
+
+running 1 test
+[s7b0a swept control] r1_on=-0.04791505470579338 r1_off=-0.19964606127413909 share=0.12 pre_y=-0.38922314924834395 min_swept=2.14
+test tests::s7b0a_swept_light_positive_control_and_mutations ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 417 filtered out; finished in 0.00s
+
+
+warning: variable does not need to be mutable
+    --> src/motion.rs:4129:13
+     |
+4129 |         let mut rng = SeededRng::new(5);
+     |             ----^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `ok` is never read
+    --> src/lib.rs:7239:17
+     |
+7239 |                 ok = true;
+     |                 ^^^^^^^^^ this value is reassigned later and never used
+...
+7256 |         ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
+     |         ------------------------------------------------------------ `ok` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `tau` is never read
+    --> src/lib.rs:7354:13
+     |
+7354 |             tau = t2;
+     |             ^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: value assigned to `saw_corner_after_saved` is never read
+     --> src/lib.rs:17913:21
+      |
+17913 |                     saw_corner_after_saved = true;
+      |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: unused variable: `carry_plan`
+     --> src/lib.rs:20448:13
+      |
+20448 |         let carry_plan = CarrierPlan {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_carry_plan`
+      |
+      = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `s` is never read
+     --> src/lib.rs:25896:9
+      |
+25896 |         s = s4_drive(&mut st, &mut rng, &mut events, &mut obs, s, 2.6);
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:25972:13
+      |
+25972 |         let mut obs = observation::BehaviorObservationRecorder::disabled();
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `obs`
+     --> src/lib.rs:25972:13
+      |
+25972 |         let mut obs = observation::BehaviorObservationRecorder::disabled();
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_obs`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26115:13
+      |
+26115 |         let mut rng = SeededRng::new(207);
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `rng`
+     --> src/lib.rs:26115:13
+      |
+26115 |         let mut rng = SeededRng::new(207);
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rng`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26146:13
+      |
+26146 |         let mut s = s4_first_highlight_segment(&mut st, &mut events, 0.5);
+      |             ----^
+      |             |
+      |             help: remove this `mut`
+
+warning: function `point_seg_dist_m` is never used
+    --> src/lib.rs:1091:4
+     |
+1091 | fn point_seg_dist_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+     |    ^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `last_rng_after_decision` is never read
+    --> src/lib.rs:3231:5
+     |
+3148 | struct MotionProbe {
+     |        ----------- field in this struct
+...
+3231 |     last_rng_after_decision: Option<u64>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `MotionProbe` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `ball_end` is never read
+    --> src/lib.rs:6828:5
+     |
+6819 | struct ParticipantEnds {
+     |        --------------- field in this struct
+...
+6828 |     ball_end: (f64, f64),
+     |     ^^^^^^^^
+     |
+     = note: `ParticipantEnds` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: constant `FORM_MIX_X` is never used
+    --> src/lib.rs:9761:7
+     |
+9761 | const FORM_MIX_X: f64 = 0.5;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_MIX_Y` is never used
+    --> src/lib.rs:9763:7
+     |
+9763 | const FORM_MIX_Y: f64 = 0.7;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_TRACK_Y` is never used
+    --> src/lib.rs:9765:7
+     |
+9765 | const FORM_TRACK_Y: f64 = 0.3;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_X` is never used
+    --> src/lib.rs:9767:7
+     |
+9767 | const FORM_SPREAD_X: f64 = 0.8;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_Y` is never used
+    --> src/lib.rs:9769:7
+     |
+9769 | const FORM_SPREAD_Y: f64 = 1.3;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_HOME` is never used
+    --> src/lib.rs:9771:7
+     |
+9771 | const FORM_CENTER_HOME: f64 = 0.358;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_AWAY` is never used
+    --> src/lib.rs:9772:7
+     |
+9772 | const FORM_CENTER_AWAY: f64 = 0.642;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_TRACK_X` is never used
+    --> src/lib.rs:9774:7
+     |
+9774 | const FORM_TRACK_X: f64 = 0.5;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_OFFSET` is never used
+    --> src/lib.rs:9776:7
+     |
+9776 | const FORM_CENTER_OFFSET: f64 = 0.033;
+     |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_ATTACK_SIGN` is never used
+    --> src/lib.rs:9778:7
+     |
+9778 | const FORM_ATTACK_SIGN: f64 = 1.0;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `B_COMPACT` is never used
+    --> src/lib.rs:9891:7
+     |
+9891 | const B_COMPACT: u8 = 1;
+     |       ^^^^^^^^^
+
+warning: function `count_detail` is never used
+     --> src/lib.rs:18057:8
+      |
+18057 |     fn count_detail(s: &str, detail: &str) -> usize {
+      |        ^^^^^^^^^^^^
+
+warning: function `count_goals` is never used
+     --> src/lib.rs:18064:8
+      |
+18064 |     fn count_goals(s: &str) -> usize {
+      |        ^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_SHA256` is never used
+     --> src/lib.rs:22826:22
+      |
+22826 |     pub(crate) const S3B_STREAM_SHA256: [(u64, &str); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_COUNTS` is never used
+     --> src/lib.rs:22838:22
+      |
+22838 |     pub(crate) const S3B_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: `fm-engine` (lib test) generated 29 warnings (run `cargo fix --lib -p fm-engine --tests` to apply 7 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.01s
+     Running unittests src/lib.rs (target/release/build/fm-engine/97d5cd87ee4a2cc3/out/fm_engine-97d5cd87ee4a2cc3)
+
+running 1 test
+S7B0A_STOP_SWEPT_0_5_CONTROL r1=1.82078227783974 min_swept=1.311258903607883 share=0.5 (v12 §8.7 protection-ON STOP risk)
+test tests::s7b0a_swept_light_0_5_control_stop ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 417 filtered out; finished in 0.00s
+

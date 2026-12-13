@@ -1,5 +1,14 @@
 # S7b preregistration v12 — C1a continuous ShotSetup, final consistency revision
 
+> **ERRATA (2026-12-14, header-only freeze status; gate/process text unchanged).** The
+> "DRAFT v12 — NOT FROZEN" line immediately below is stale. The coordinator sign-off
+> `notes/s7b-prereg-v12-signoff.md` (sha256
+> `11ce6aecc776c8e170c0a4806a8597490edea0ba951ddb571a9052d423ebc6bc`) freezes v12 at
+> the **pre-errata** sha256
+> `4134826a6a031e10c1ea81b130a2263d922e0523ed47482ebdeebd7e2311e57d`; the sign-off, not
+> this header, is the freeze authority. This annotation adds no gate text. The annotated
+> file's sha256 and the S7b-0b STOP/v13 record are in `notes/s7b0b-stopped.md`.
+>
 > **Status: DRAFT v12 — NOT FROZEN; final consistency revision.** It supersedes v11.
 > v11 process was **FREEZE-READY** and probe was **PROBE-READY**; v11 gate physics had one
 > must-fix (gate-1 steady nominal-relative) plus two small items (fixture enforcement method,
