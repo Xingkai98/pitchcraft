@@ -35,9 +35,9 @@
 | `cargo test --release --lib beat_dt_matches_next_segment` | PASS | 8×5400s；checked 258,010；suppressed 283（kind_after=4） |
 | `cargo test --release --lib drive_state_exclusive_invariant` | PASS | checks 32,395；overlap 0；invalid 0；Dead 59；coexist 0 |
 | `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` | PASS | adjacent 34,561 对 / 40 断点 / class0=40 / max 0.195520 / unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0 |
-| `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，1046s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
-| `cargo test --test p124_intent_observations` | PASS | 同 t / 同 basis / 相邻 push |
-| `cargo test --release --test p15_behavior_observation` | PASS（12 passed / 0 failed / 2 ignored，3397s） | canary/终场/争抢/重开/gap 与 recorder on-off 全绿 |
+| `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，final HEAD 532.22s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
+| `cargo test --release --test p124_intent_observations` | PASS（35 passed / 0 failed / 2 ignored，clean-tree 复跑 2010.16s） | 同 t / 同 basis / 相邻 push；首跑唯一红为 worktree_dirty 翻转（见 §4） |
+| `cargo test --release --test p15_behavior_observation` | PASS（12 passed / 0 failed / 2 ignored，final HEAD 1095.74s） | canary/终场/争抢/重开/gap 与 recorder on-off 全绿 |
 | `cargo test --test realism l2_beat_gap_allowed_set_is_exact` | PASS | — |
 | `cargo test --release --test realism l2_cross_event_invariants` | PASS | 300 seed；`beat_dt_violations=0`、`n_open_play_beats>0` |
 | `cargo test --lib s3c_terminal_no_beats_after_dur_and_last_short_dt` | PASS | dur-ending（30.07）+ suppress（55.8；55.7 Highlight→RestartPrep）两分支 |
@@ -46,7 +46,7 @@
 | `cargo test --lib s3c_beat_order_events_before_beat_same_t` | PASS | — |
 | `cargo test --lib s3c_entry_projection_is_handoff_only_sim_dt` | PASS | scheduler 1 个统一 pre-C 块（预算 A_MAX·SIM_DT²；原 2 分支合并，总数 6→5） |
 | `cargo test --lib scheduler_no_internal_beat_event_calls` | PASS | — |
-| `cargo test`（默认套件） | 见 §4 | 仅 golden 预期红 |
+| `cargo test`（默认套件） | 见 §4 | 唯一红 `gm_canary_seeds`（golden，S8b 重基线） |
 
 ## 3. S3C 重 pin（before → after）
 
@@ -77,7 +77,32 @@
 行为差异。单独复跑该测试（冻结输入）已 PASS（304.81s，`/tmp/s7a-logs/p124_single.log`）。
 在**干净工作树**上复跑整个 p124 文件（不再并发写工作树）见下表。
 
-默认套件（release）：TBD。
+**默认套件（release；按 target 拆跑，全部在干净工作树上、无并发写）**。首轮全量 lib
+（`cargo test --release --lib --no-fail-fast`）被 2h 工具上限中断，已报 315 条：
+303 ok / 9 ignored / **1 failed（p6，旧断言）**；随后在 final HEAD 上用「skip 套件 +
+7 个重窗单跑」补全（下表）。
+
+| target / 命令 | 结果 | 备注 |
+|---|---|---|
+| `cargo test --release --test p15_behavior_observation --no-fail-fast` | **PASS** 12/0/2，1095.74s | final HEAD 复跑 |
+| `cargo test --release --test p16_spatial_features --no-fail-fast` | **PASS** 35/0/4，532.22s | final HEAD 复跑 |
+| `cargo test --release --test p124_intent_observations --no-fail-fast` | **PASS** 35/0/2，2010.16s | 干净树复跑（首跑红线见上） |
+| `cargo test --release --test p18_behavior_gates --no-fail-fast` | **PASS** 6/0/2，11.88s | — |
+| `cargo test --release --test realism --no-fail-fast -- --skip l2_cross_event_invariants` | **6 passed / 1 failed（`gm_canary_seeds`，golden 预期红）/ 11 ignored**，282.78s | `l2_cross` 单跑 **PASS**（1/0，3972.68s） |
+| `cargo test --release --test p17a_behavior_chain_baseline --no-fail-fast` | **PASS** 24/0/2，386.18s | — |
+| `cargo test --release --test p17b_diagnosis_report --no-fail-fast` | **PASS** 30/0/7，1205.17s | — |
+| `cargo test --release --lib --no-fail-fast -- <7 个重窗 skip>` | **PASS** 368/0/14 ignored/7 filtered，2876.46s | 非重窗全绿，含全部 S7a 门与迁移后的 p6 |
+| 重窗单跑 401/601/1001（首轮 lib 部分跑） | **ok** | 三个 A 窗在 final HEAD 上逐窗绿（首轮部分日志） |
+| 重窗单跑 801 / 1601 / 1801 | **1/0 each**，4172.65s / 4131.88s / 4169.76s | 801、1601 属 A 五窗；1801 为额外安全窗 |
+| 重窗单跑 2001–2600（600 seed holdout） | **1/0**，4977.24s | `predictive_accepted=1`（seed2463），base_red=[2047,2236]；判据由该测试自身断言 |
+
+**p6 迁移（默认套件暴露的新增必要迁移）**：`p6_restart_prep_ball_anchor` 原断言「角球
+发球前 8 条事件内必有一条带 `loose:true` 的准备期 beat」。S7a 改为 Restart{Prep} 只有
+**首个**准备段发静止 ball，seed1 的首个 prep beat 在发球前 75 条事件（t=947.5，球停
+(1.0,1.0)），旧 8 条窗口内无球 → 红。迁移为「发球前**最近的带球位 beat**」，断言其
+`x==x2,y==y2` 不变；这是对 S7a 稀疏合同的测试迁移（**仅测试体**，无生产/阈值改动）。
+`cargo test --release --lib p6_restart_prep_ball_anchor` → PASS（9.30s）；全量 skip 套件中
+亦绿。默认套件除 `gm_canary_seeds`（golden，S8b 重基线）外无其它红。
 
 ## 5. A 五窗（before → after）
 

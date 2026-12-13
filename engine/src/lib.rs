@@ -17128,11 +17128,15 @@ mod tests {
             if let Some(corner) = find_pass_detail(&s, "corner") {
                 let evts = json_events(&s);
                 let idx = evts.iter().position(|e| *e == corner).unwrap();
-                // 发球 pass 之前最近的 beat 应为准备期（球停角旗：x==x2 且 y==y2）
-                let prep = evts.iter().skip(idx.saturating_sub(8)).take(8).rev().find(|e| {
-                    type_of(e) == "beat" && e.contains("\"loose\":true")
+                // S7a：Restart{Prep} 只在**首个**准备段发静止 ball，其后稳定段省略。
+                // 角球准备可能持续 >8 条 beat（seed1 实测首个 prep beat 在发球前 75 条），
+                // 故不能在 8 条窗口内找「最近的 prep beat」。改为找发球前**最近的带球位
+                // beat**：准备期起点晚于此前的 Loose 球，故它必是首个准备段锚点。
+                // （2026-12-13 默认套件红后迁移；理由见 notes/s7a-verification.md §4。）
+                let prep = evts.iter().take(idx).rev().find(|e| {
+                    type_of(e) == "beat" && e.contains("\"ball\":{")
                 });
-                assert!(prep.is_some(), "角球发球前应有准备期 beat");
+                assert!(prep.is_some(), "角球发球前应有带球位的 beat");
                 let p = prep.unwrap();
                 let bx = json_num(p, "x").unwrap();
                 let by = json_num(p, "y").unwrap();
