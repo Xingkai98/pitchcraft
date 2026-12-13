@@ -126,3 +126,23 @@
   （header 无 setup 预判是硬下限），或走 **A3 条件化 outcome**（saved/goal/off
   条件化到几何，V=0 构造；改非 saved 概率，需新预注册 + 概率签收），而不是继续
   加细 saved 目标支持集。重放报告 `/tmp/s631b-replay.md`（外部不可自证）。
+
+## 9. S6 v4（A3-M+P7 95）dev 探针 STOP（2026-12-13）
+
+- v4 实现（`/tmp/s6v4-final.patch`，相对 `4007ffc`，未 commit；worktree
+  `pitchcraft-s6v4`）：A3-M box 目标边际 13/35、saved 仅可达（V_geom=0）、
+  P7 95、v3 solver/pin/锚点 C/viewer saved 分支。
+- 6001–6200（200 seed，release）run2：A=3984、S_pre=1292、S_final=1268、
+  V=24、r=0.602%、V_geom=0；E_pin 3.9e-5、E_ball 0；**S3=0.1330、
+  S4=0.3411、S5=0.5258 全入带**；S12 0.567、S14 18.10、L3-2 0.409、
+  H2 0.795、进球 1.805；target top3 64.3%/60.75%、H 2.79/2.73。
+- **T9=6.015 < 7.0（dev 冻结门；也低于确认门 6.68）**；dev 窗 T8=0.4494
+  ∉ [0.5,1.5]；`save_y` 仅 2 档、top3 100%（S9a 数值门不满足）。
+- **结构性结论**：saved 反弹角球 ≈0.54×saved。A3-M 把 S4 从 0.504 降到 0.34，
+  saved 减少约 30%，角球必然掉到 ~6.0；而 S4 上沿 0.36 与 T9 下沿 6.68
+  在当前角球模型下**不能同时满足**。A3-F（更完整分布）需新增角球来源
+  （P7 100 + 封堵出界→角球 1–4%，或 caught 40→30），属独立 change/
+  概率+重开语义签收，不在 S6 内 waiver。
+- 6401–6800 未用（保持干净）；401–600 L1、A/S3C/全量/S9a 未跑（停止）。
+  S6 保持 STOPPED；S6/S7 的 save-caught 相关部分继续冻结；S8b/S9b 仍以
+  S6+6.29 为硬前置。先推进 S7 的非 save 依赖部分（四态/稀疏/快照/协议）。
