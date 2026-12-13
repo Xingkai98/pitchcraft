@@ -34,7 +34,7 @@
 |---|---|---|
 | `cargo test --release --lib s7a_nonbeat_event_digest_matches_head` | PASS | 8 seed 非 beat digest == `notes/s7-preflight.md` §2 全值 |
 | `cargo test --release --lib s7a_legacy_d_beats_baseline_8seeds` | PASS | legacy_D=198/175/193/157/135/222/98/114；dt-D=10554/10588/10572/10605/10620/10543/10667/10641 |
-| `cargo test --release --lib production_emit_segment_never_none_in_segment_mode` | PASS（N1 后 21.66s） | **两口径并存**：① pending 来源 drive 163/153/162/121/112/164/69/87 + shot_window 35/22/31/36/23/58/29/27 = 1,292，flush/drain/other 0；② **emit 调用点** setup 193/173/190/151/132/211/93/109 + flush 5/2/3/6/3/11/5/5，callsite_other=0，sum=1,292（N1；调用点旧读数见 `/tmp/s7a-logs/f1_callsite.log`） |
+| `cargo test --release --lib production_emit_segment_never_none_in_segment_mode` | PASS（N1 后 20.67s） | **两口径并存**：① pending 来源 drive 163/153/162/121/112/164/69/87 + shot_window 35/22/31/36/23/58/29/27 = 1,292，flush/drain/other 0；② **emit 调用点** setup 193/173/190/151/132/211/93/109 + flush 5/2/3/6/3/11/5/5，callsite_other=0，sum=1,292（N1；调用点旧读数见 `/tmp/s7a-logs/f1_callsite.log`） |
 | `cargo test --release --lib beat_dt_matches_next_segment` | PASS | 8×5400s；checked 258,010；suppressed 283（kind_after=4） |
 | `cargo test --release --lib drive_state_exclusive_invariant` | PASS（8 seed） | seed1 checks 32,395、`counts[5]=59`（Dead）由测试 `[s7a drive-state]` print 给出（日志 `/tmp/s7a-logs/def_lib_skip.log`，本仓内不可自证）；overlap 0；invalid 0；coexist 0；emit 前第二扫描 invalid/coexist/无 carrier 均 0 |
 | `cargo test --release --lib shot_setup_invariant_is_enforced_at_emit_scan` | PASS | 合成 shot_setup+loose / shot_setup 无 carrier **在 emit 扫描点**均报红（F3） |
