@@ -358,17 +358,14 @@ impl Fixture {
 /// 「逐位恒等」由 `state_snapshot_positions_match_the_beat_projection_bit_for_bit` 守
 /// （实测：量化到 0.1 m 时本测试仍绿、那条红）。
 #[test]
-#[ignore = "S3b 5Hz beat vs 2Hz snapshot；S7 迁移"]
 fn state_snapshots_are_per_tick_and_bit_identical() {
     // ⚠️ **用 seed 2**，不是 seed 1：seed 1 整场**不进**终场排空循环，故「排空拍也记」
     // 这个变异在它身上无区分度（实测：排空拍变体在 seed 1 上全套仍绿）。
     // seed 2 实测会进排空循环（`)` t=dur 上仍有悬空高亮被 finalize「--- 见下 ②」）。
     let dm = observe(2);
-    // ① 条数 == tick 数。tick = 主循环 `while t < dur`，t 取 1.0, 2.0, ..., dur-TICK。
-    //    与 beat 数**不等**（实测 seed 1：5399 tick / 5365 beat）——本断言正是要抓这一点。
-    // 主循环逐字：`let mut t = DECISION_DT; while t < dur { tick(..); t += DECISION_DT; }`
-    // ⇒ 迭代的 t = TICK, 2·TICK, …, < dur。**t=0 不在其中**（首个 tick 从 TICK 起）。
-    // 故条数 = ⌈dur/TICK⌉ − 1；dur=5400、TICK=1 时为 **5399**（实测一致）。
+    // ① 条数 == decision 拍数。主循环 `while s < dur` 每 0.1/0.2s 段推进，但快照只在
+    //    `s ∈ D = {0.5+0.5m}` 采样。**t=0 不在其中**（首个拍从 DECISION_DT=0.5 起）。
+    // 故条数 = ⌈dur/DECISION_DT⌉ − 1；dur=5400、DECISION_DT=0.5 时为 **10799**。
     let expected_ticks = (DUR / fm_engine::DECISION_DT).ceil() as usize - 1;
     assert_eq!(
         dm.state_snapshots.len(),
@@ -395,7 +392,7 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
         }
     }
 
-    // ③ 时间轴：与 beat 同轴、严格递增、起点为 1.0（tick 从 1 开始）。
+    // ③ 时间轴：严格递增、起点为 DECISION_DT=0.5。
     for w in dm.state_snapshots.windows(2) {
         assert!(
             w[1].t.value > w[0].t.value,
@@ -410,40 +407,101 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
         TimeBasis::StateCommit,
         "快照的 TimeBasis 必须是 StateCommit（引擎提交后的状态，不是事件发射时刻）"
     );
-    // beat 的时间戳必须在快照时间轴上——**唯一例外是终场排空期**（`t == dur` 上的拍，
-    // 比赛已结束、且会被尾哨压缩按时间戳去重丢弃，本方案刻意不记，见 §2.4）。
-    // seed 2 实测正会进排空循环（60 seed 里有 8 个），故这条断言在 seed 2 上有判别力。
+    // ---- S7a beat 轴规则（design D2.4 / prereg §5.2）----
+    // 1) 不得有 t ≥ dur 的 beat（终场 drain 不产 beat）；
+    // 2) `beat.t ∈ D` 且 `< dur` ⇒ 必须存在同 t 快照；
+    //    **S7a 例外**：dt=None 的 legacy ShotSetup/shot_expiry beat 跳过 from 对账并计数
+    //    `legacy_D_beats_skipped`（8-seed 基线见 lib 测试 `s7a_legacy_d_beats_baseline_8seeds`）；
+    // 3) `beat.t ∉ D` ⇒ 同 t 无快照，且落在相邻快照之间（尾段例外：最后一个快照之后）。
     let snap_ts: std::collections::BTreeSet<u64> =
         dm.state_snapshots.iter().map(|s| s.t.value.to_bits()).collect();
-    let dur_bits = DUR.to_bits();
+    let is_decision = |t: f64| {
+        let k = (t - fm_engine::DECISION_DT) / fm_engine::DECISION_DT;
+        (k - k.round()).abs() < 1e-9
+    };
+    let last_snap_t = dm
+        .state_snapshots
+        .last()
+        .map(|s| s.t.value)
+        .expect("应有快照");
+    let mut beats_at_d = 0usize;
+    let mut legacy_d_beats_skipped = 0usize;
     for e in dm.events.iter().filter(|e| e.type_ == EventType::Beat) {
-        let t_bits = e.t.to_bits();
         assert!(
-            snap_ts.contains(&t_bits) || t_bits == dur_bits,
-            "t={} 的 beat 不在快照时间轴上，且不是终场排空拍（t==dur）——两者不同轴",
+            e.t < DUR - 1e-9,
+            "t={} 的 beat ≥ dur——终场后不得产 beat",
             e.t
         );
+        if is_decision(e.t) {
+            beats_at_d += 1;
+            assert!(
+                snap_ts.contains(&e.t.to_bits()),
+                "t={} 是 decision 边界，但快照轴上没有同 t 快照",
+                e.t
+            );
+            if e.dt.is_none() {
+                legacy_d_beats_skipped += 1;
+            }
+        } else {
+            assert!(
+                !snap_ts.contains(&e.t.to_bits()),
+                "t={} 不是 decision 边界，却出现了同 t 快照（快照必须只在 D 采样）",
+                e.t
+            );
+            assert!(
+                e.t > fm_engine::DECISION_DT && e.t < DUR,
+                "非 D beat t={} 不在首个快照之后 / dur 之前",
+                e.t
+            );
+            if e.t <= last_snap_t + 1e-9 {
+                let prev = dm
+                    .state_snapshots
+                    .iter()
+                    .filter(|s| s.t.value < e.t - 1e-9)
+                    .max_by(|a, b| a.t.value.partial_cmp(&b.t.value).unwrap())
+                    .expect("非 D beat 之前应有快照");
+                let next = dm
+                    .state_snapshots
+                    .iter()
+                    .filter(|s| s.t.value > e.t + 1e-9)
+                    .min_by(|a, b| a.t.value.partial_cmp(&b.t.value).unwrap())
+                    .expect("非 D beat 之后应有快照（未过尾段）");
+                assert!(
+                    prev.t.value < e.t && e.t < next.t.value,
+                    "非 D beat t={} 未落在相邻快照之间（{} < t < {}）",
+                    e.t,
+                    prev.t.value,
+                    next.t.value
+                );
+            }
+        }
     }
-    // 反向：排空拍**必须不被记录**（否则「排空拍也记」这个变异会溜过）。
     assert!(
-        !snap_ts.contains(&dur_bits),
-        "快照里出现了 t=dur 的拍——终场排空期不属于比赛时间，不应记录（§2.4）"
+        beats_at_d > 10_000,
+        "D beat 样本不足（{beats_at_d}）——测试空转"
+    );
+    assert_eq!(
+        legacy_d_beats_skipped, 175,
+        "seed2 legacy_D_beats_skipped 应等于预注册基线 175"
+    );
+    // 快照里不得出现 t=dur（终场排空不属于比赛时间）。
+    assert!(
+        !snap_ts.contains(&DUR.to_bits()),
+        "快照里出现了 t=dur 的拍——终场排空期不属于比赛时间，不应记录"
     );
 }
 
-/// **逐位恒等的独立交叉核对**：快照位置 == 同一 tick 的 beat 事件字段。
+/// **逐位恒等的独立交叉核对**：快照位置 == 同 `t` 的 beat **`from`**（S7a D3 合同）。
 ///
 /// 为什么需要它：上面那条测试只查值域（有限、在 [0,1]）——**有损编码（`f32`、量化到
 /// 0.1m）照样通过**（已实测：把 `observe_state` 里的位置量化到 0.1 m 后，那条断言**仍绿**）。
-/// 而 G1 的立身之本恰恰是「快照 = `st.pos` **逐位**」。
+/// 而 G1 的立身之本恰恰是「快照 = 决策后边界状态，逐位」。
 ///
-/// **判据**（独立于 `StateSnapshot` 自身）：同一 tick 的 beat 字段就是 `st.pos` 的投影——
-/// `commit_beat_positions_ex` 分离后把终态回填到 `mover.to_x/to_y`，
-/// `sync_main_after_commit` 再把 `main.x2/y2` 与 `st.pos[carrier]` 对齐。
-/// 故对每个 beat 声明的 (id → 位置)，快照必须**逐位相等**。
+/// **判据**（S7a）：`D` 边界快照在 pre-C 目标规划/入口投影之后、积分之前采样，因此
+/// 必须逐位等于同 t 段 beat 的 `from`：`main.x/y`、`mover.from_x/from_y`、`beat.ball.x/y`。
+/// legacy（`dt=None`）的 ShotSetup/shot_expiry D beat 在 S7a 跳过并计数（S7b 清空）。
 /// 任何舍入/量化都会在这里变红（实测：量化到 0.1 m → 本测试红）。
 #[test]
-#[ignore = "S3b 5Hz beat vs 2Hz snapshot；S7 迁移"]
 fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
     let dm = observe(1);
     // tick → 快照
@@ -452,40 +510,121 @@ fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
         .iter()
         .map(|s| (s.t.value.to_bits(), &s.pos))
         .collect();
-
-    let mut checked = 0usize;
+    let ball_by_t: std::collections::BTreeMap<u64, (f64, f64)> = dm
+        .state_snapshots
+        .iter()
+        .map(|s| (s.t.value.to_bits(), s.ball))
+        .collect();
+    let is_decision = |t: f64| {
+        let k = (t - fm_engine::DECISION_DT) / fm_engine::DECISION_DT;
+        (k - k.round()).abs() < 1e-9
+    };
+    let mut beats_at_d = 0usize;
+    let mut legacy_d_beats_skipped = 0usize;
+    let mut main_anchor_checks = 0usize;
+    let mut ball_anchor_checks = 0usize;
+    let mut mover_anchor_checks = 0usize;
     for e in &dm.events {
         if e.type_ != EventType::Beat {
             continue;
         }
-        let Some(snap) = by_t.get(&e.t.to_bits()) else {
+        assert!(e.t < DUR - 1e-9, "t={} 的 beat ≥ dur", e.t);
+        if !is_decision(e.t) {
+            assert!(
+                !by_t.contains_key(&e.t.to_bits()),
+                "非 D beat t={} 不应有同 t 快照",
+                e.t
+            );
             continue;
-        };
+        }
+        beats_at_d += 1;
+        let snap = by_t
+            .get(&e.t.to_bits())
+            .unwrap_or_else(|| panic!("D beat t={} 缺同 t 快照", e.t));
+        if e.dt.is_none() {
+            // S7a 例外：legacy ShotSetup/shot_expiry beat 跳过（S7b 清空）。
+            legacy_d_beats_skipped += 1;
+            continue;
+        }
         let check = |id: i32, x: f64, y: f64| {
             let (sx, sy) = snap[id as usize];
             assert!(
                 sx == x && sy == y,
-                "t={} id={id}：快照 ({sx:?},{sy:?}) != beat 投影 ({x:?},{y:?})——\
-                 两者必须**逐位相等**（beat 字段就是 st.pos 的投影）。不等说明快照被舍入/\
-                 量化，或采样时刻与 beat 不同步。",
+                "t={} id={id}：快照 ({sx:?},{sy:?}) != beat.from ({x:?},{y:?})——                 S7a 快照合同是 `snapshot == 同 t beat.from`（逐位）",
                 e.t
             );
         };
         if let Some(m) = &e.main {
-            // main.x2/y2 = carrier 终态（= st.pos[carrier]）
-            check(m.subject, m.x2, m.y2);
+            // S7a：快照 == beat.from（main.x/y），不是 to（main.x2/y2）。
+            check(m.subject, m.x, m.y);
+            main_anchor_checks += 1;
         }
         if let Some(ms) = &e.movers {
             for m in ms {
-                check(m.id, m.to_x, m.to_y);
+                check(m.id, m.from_x, m.from_y);
+                mover_anchor_checks += 1;
             }
         }
-        checked += 1;
+        if let Some(b) = &e.ball {
+            let (bx, byv) = *ball_by_t
+                .get(&e.t.to_bits())
+                .expect("snapshot ball 缺失");
+            assert!(
+                bx == b.x && byv == b.y,
+                "t={}：snapshot.ball ({bx:?},{byv:?}) != beat.ball.from ({:?},{:?})",
+                e.t,
+                b.x,
+                b.y
+            );
+            ball_anchor_checks += 1;
+        }
     }
-    // 防空转：必须真的比到足够多的 beat（否则「没比到」会被误读成「通过了」）。
+    // 防空转：分字段计数（本预注册工程设定阈值）。
+    assert!(beats_at_d > 10_000, "beats_at_D={beats_at_d} ≤ 10000");
     assert!(
-        checked > 1000,
-        "只比到 {checked} 个 beat——比对覆盖不足，本测试可能空转"
+        main_anchor_checks > 1_000,
+        "main_anchor_checks={main_anchor_checks} ≤ 1000"
+    );
+    assert!(
+        ball_anchor_checks > 100,
+        "ball_anchor_checks={ball_anchor_checks} ≤ 100"
+    );
+    assert!(
+        mover_anchor_checks > 1_000,
+        "mover_anchor_checks={mover_anchor_checks} ≤ 1000"
+    );
+    assert_eq!(
+        legacy_d_beats_skipped, 198,
+        "seed1 legacy_D_beats_skipped 应等于预注册基线 198"
+    );
+}
+
+/// **beat 轴允许非 decision 拍**：0.7 / 0.9 / 1.1 等非 D beat 没有同 t 快照，且落在
+/// 相邻快照（0.5/1.0/1.5）之间——不得要求「每条 beat 都在 2Hz 快照轴上」。
+#[test]
+fn p16_beat_axis_allow_non_decision() {
+    let dm = observe(1);
+    let snap_ts: std::collections::BTreeSet<u64> =
+        dm.state_snapshots.iter().map(|s| s.t.value.to_bits()).collect();
+    let beat_ts: std::collections::BTreeSet<u64> = dm
+        .events
+        .iter()
+        .filter(|e| e.type_ == EventType::Beat)
+        .map(|e| e.t.to_bits())
+        .collect();
+    for t in [0.5f64, 1.0, 1.5] {
+        assert!(snap_ts.contains(&t.to_bits()), "D={t} 应有快照");
+    }
+    for t in [0.7f64, 0.9, 1.1] {
+        assert!(beat_ts.contains(&t.to_bits()), "非 D beat t={t} 缺失");
+        assert!(
+            !snap_ts.contains(&t.to_bits()),
+            "非 D beat t={t} 不应有同 t 快照（「每条 beat 都在 2Hz 快照轴」变异）"
+        );
+    }
+    assert!(
+        !snap_ts.contains(&2.2f64.to_bits()),
+        "2.2（非 D）不应有快照"
     );
 }
 
@@ -518,7 +657,7 @@ fn state_snapshot_frozen_marks_active_highlight_only() {
     // 防空转：90 分钟里总有飞行拍，`frozen` 不可能恒空。
     assert!(
         nonempty > 0,
-        "全 5399 拍 frozen 恒空？——飞行拍应标记参与者，说明接线漏了"
+        "全 10799 拍 frozen 恒空？——飞行拍应标记参与者，说明接线漏了"
     );
     // 且 frozen 只在**少数**拍上非空（本门要抓的是「标记口径反了」= frozen 标了每个拍）。
     // 原带 `< len/4`（20%）是 v7 基数（有高亮的 tick 约 713/5399 ≈ 13%）定的；P143r-v4 密度层

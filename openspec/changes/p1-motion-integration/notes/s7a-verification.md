@@ -1,0 +1,80 @@
+# S7a 实现与验证记录（C1a，2026-12-13）
+
+> 预注册：`notes/s7-prereg.md` v4（冻结）；基线 HEAD `ed5e295`（代码同 `36c1c50`）。
+> Worktree：`/root/code/pitchcraft-s7a`；branch `s7a/2026-12-13`。主树未改动、未 push。
+> 本 note 只记录 **S7a**（不动 ShotSetup/shot_expiry_flush、不改 viewer、不声称 S6）。
+
+## 1. 实现摘要（按预注册节）
+
+- §2：`DriveState` 四态 + 优先级映射；`StateKey`（possession / drive / save_caught_epoch=0）
+  + 内部 `drive_epoch`；`last_emit`（key+epoch）取代 `last_emitted` 作唯一稀疏判据；
+  失效事件（pass/shot/tackle/whistle/foul 每个 +1）推进 epoch 并清 `last_emit`；
+  movers-only beat 不推进。`handoff_changed`（kind 交接，物理路径）与 anchor（只置首段锚点）
+  分离。
+- §3：Controlled/Loose 首段零位移也发 `main`/`ball`；Restart{Prep} 只首个准备段发静止
+  `ball`，其后省略；Highlight/Dead 不发 `main`/`ball`、不消费锚点；高亮结束后的首个
+  Controlled/Loose 段强制锚点。
+- §4：movers/main/ball 共用 `mover_moved_enough`（`ε_move=1e-3 m/段`）；open-play 与
+  highlight 两条路径家族共用；S7a 只对 dt-bearing beat 声称 dt 合同。
+- §5 D3-A：`ball_boundary` 在 pre-C 规划前保存；`_` 分支 `plan_segment_targets` 与交接点
+  `project_entry_separation` 块上移到快照前；快照 + intent 同一捕获点且 `snapshot.ball` 用
+  `ball_boundary`；`ball_planned` 在 `predictive_adjust_at_decision`/积分前恢复。
+- §6：终场 `finalize_terminal_at_dur`（C1a temporary）只 finalize、不产 beat；旧 drain
+  `emit_segment(...,dur,None)` 与时间戳去重删除；非 beat 事件全保留；dur-ending 与
+  suppress 两分支都测。
+- §10：Dead 子类、死球相邻 beat gap、快照 == `beat.from` + save/restore、终场单终态 beat、
+  C1a temporary 已写入 change delta spec/design；未 sync/archive。
+
+## 2. 门与结果
+
+| 命令 | 结果 | 关键读数 |
+|---|---|---|
+| `cargo test --release --lib s7a_nonbeat_event_digest_matches_head` | PASS | 8 seed 非 beat digest == `notes/s7-preflight.md` §2 全值 |
+| `cargo test --release --lib s7a_legacy_d_beats_baseline_8seeds` | PASS | legacy_D=198/175/193/157/135/222/98/114；dt-D=10554/10588/10572/10605/10620/10543/10667/10641 |
+| `cargo test --release --lib production_emit_segment_never_none_in_segment_mode` | PASS | allowlist 仅 ShotSetup/shot_expiry_flush；other=0 |
+| `cargo test --release --lib beat_dt_matches_next_segment` | PASS | 8×5400s；checked 258,010；suppressed 283（kind_after=4） |
+| `cargo test --release --lib drive_state_exclusive_invariant` | PASS | checks 32,395；overlap 0；invalid 0；Dead 59；coexist 0 |
+| `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` | PASS | adjacent 34,561 对 / 40 断点 / class0=40 / max 0.195520 / unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0 |
+| `cargo test --test p16_spatial_features` | PASS | 两条 `#[ignore]` 已取消；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
+| `cargo test --test p124_intent_observations` | PASS | 同 t / 同 basis / 相邻 push |
+| `cargo test --test p15_behavior_observation`（release） | PASS | 14 tests |
+| `cargo test --test realism l2_beat_gap_allowed_set_is_exact` | PASS | — |
+| `cargo test --release --test realism l2_cross_event_invariants` | PASS | 300 seed；`beat_dt_violations=0`、`n_open_play_beats>0` |
+| `cargo test --lib s3c_terminal_no_beats_after_dur_and_last_short_dt` | PASS | dur-ending（30.07）+ suppress（55.8；55.7 Highlight→RestartPrep）两分支 |
+| `cargo test --lib terminal_drain_emit_segment_is_noop_in_segment_mode` | PASS | 6 seed；helper 体内无 emit_segment/beat_event |
+| `cargo test --lib p15_compaction_boundary_is_actually_registered` | PASS | 登记/暂停顺序 + helper 固定点循环 + seen_t 删除 |
+| `cargo test --lib s3c_beat_order_events_before_beat_same_t` | PASS | — |
+| `cargo test --lib s3c_entry_projection_is_handoff_only_sim_dt` | PASS | scheduler 1 个统一 pre-C 块（预算 A_MAX·SIM_DT²；原 2 分支合并，总数 6→5） |
+| `cargo test --lib scheduler_no_internal_beat_event_calls` | PASS | — |
+| `cargo test`（默认套件） | 见 §4 | 仅 golden 预期红 |
+
+## 3. S3C 重 pin（before → after）
+
+非 beat 事件 digest 8/8 与 HEAD 逐位相同（门 PASS）；事件/beat 计数不变；仅全流 sha 因 beat
+形状变化重锚。旧值见 git 历史（`ed5e295`）`S3C_STREAM_SHA256`；新值写入
+`engine/src/lib.rs` 与 `notes/c1a-slice-streams.json` 的 `s7a_s3c` 条目。
+
+| seed | old sha256（HEAD `ed5e295`） | new sha256（S7a） |
+|---:|---|---|
+| 1 | `d0336700b14e471955ac616bfa64c6730176bc9da9a97d22f01ba0f6c47a0db2` | `2f751470b9be8a26c2efa4b3619f67e8fd66f3028787ba4925f7a5289d19a277` |
+| 2 | `4479df829f8f2f91d67ee023944d0227f3090ec307cae48f0ddc3e4f725cfe2e` | `16017ebc18feca83f125b6f88e5f30fca80e4319f3499f829c3d4ae65df5c464` |
+| 3 | `f80a12c62a069de8f18d6759cda3bce83d8827656b651828f883349baaa8db73` | `dc8cb3b3bb59a6ee229470ee57a6d28cee41c0d51a241deed242a2c6c3f546cc` |
+| 4 | `e9d316ee8c6895703bd7d79771a8503fc574fd9577fd657a901b90fe756598a7` | `86cd39f80bd9333f7f4e9e45523544747eb345545ef486c4bb8c4f0c7aaec184` |
+| 5 | `10cddc81573cc436873fc27795608dda0445d419c7321a583bba917ba1c518f2` | `4fb4da7f6beca50e27cb75ab8bf742f586ff0ad01b2785ad4680d778fcf4952d` |
+| 6 | `3920e10403f152a7b2cbc534ed1b2185e2c8853d7d656b38f68683aeed863834` | `130a84989a4884d3e5338c7807f3b53c1af75ffeb53d0faca4671f6d98d8442f` |
+| 7 | `4e0b978e8cc5a17cf1c97d9f779a8df90d515b77117e4c345fdd963f5f699177` | `18356bd4204268cd423018a479ffb2f1b69247d0f8731674a97997a21f51d0f1` |
+| 8 | `8f9f211dd09f391399813ef662e59c18421af0edec46a601b3bd0a7f7909bea7` | `2ccbeaabe695c4695f4ea2cac5b4493d4a265f29fcd7dc0e053c27c6912af0c9` |
+
+完整值见代码常量。A 五窗 expected_digest 的 before/after 见 §5。
+
+## 4. 默认套件失败清单
+
+TBD
+
+## 5. A 五窗（before → after）
+
+TBD
+
+## 6. 变异证据（红 → 绿）
+
+TBD

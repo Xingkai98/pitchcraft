@@ -361,25 +361,32 @@ while s < dur:
 **死球与终场**
 
 - 死球窗口可以不产 beat；约束的对象是**相邻已发 beat**的 gap（不是「死球前最后一条」与
-  「重开后第一条」的差）：相邻已发 beat 的 `t` 差 SHALL ≤ 2.0s。若死球窗口本身 > 2.0s，
-  引擎 SHALL 至少每 2.0s 发一条静态 `ball` beat（零位移锚点），使**每一对相邻已发 beat**
-  都满足上界；死球总时长本身可以 > 2.0s。
-  - 例（3s 死球，t=10.0 开始，13.0 重开）：已发 beat 在 10.0（死球开始）、12.0（静态锚点）、
-    13.0（重开）→ 相邻 gap = 2.0、1.0，均 ≤ 2.0s；不是要求 10.0 与 13.0 的差 ≤2.0s。
-- 终场排空：`t ≥ dur` 不产 beat；链式 finalize 的去重对象是**终态事件集合**——同一 `dur`
-  上的多条 finalize 只保留**一个终态**（P30 的旧规则），**不新增段**；终场前最后一段以
-  `dur` 结束，允许 `dt = dur − s_last`（0 < dt ≤ 0.2）。
+  「重开后第一条」的差）：相邻已发 beat 的 `t` 差 SHALL ≤ 2.0s。死球窗口内 beat 可以为空
+  或 movers-only，**不再要求**每 2.0s 发静态 `ball`（`Restart{Dead}` 无 `main`/`ball`）；
+  死球总时长本身可以 > 2.0s。
+  - 例（3s 死球，t=10.0 开始，13.0 重开）：已发 beat 可在 10.0、11.5（movers-only）、13.0
+    （重开）→ 相邻 gap = 1.5、1.5，均 ≤ 2.0s；不是要求 10.0 与 13.0 的差 ≤2.0s。
+- 终场排空：`t ≥ dur` 不产 beat；同一 `dur` 上的链式 finalize **只保留一个终态 beat
+  （末段 beat），不新增段**；finalize 产生的**非 beat 事件全部保留**。最后一条 beat SHALL
+  满足 `t + dt ≤ dur`；若 `dur−0.1` 的 finalize 进入 RestartPrep（判定段 suppress beat），
+  最后 beat 可以早于 `dur`。C1a 的 `finalize_terminal_at_dur` 是 **temporary**（见 D2.2
+  的 C1b 终态缓存）；C1b 用 `P_eff=dur` 终态缓存替换它，不保留该 helper 的 live 循环。
 
 ### D2.4 观测快照（M4）
 
 - `tick` 仍是 **decision**（`DECISION_DT`）；10Hz 只是 `tick()` 内部子步。
 - **快照点（R2-H1 钉死）**：段边界 `s ∈ D`、`s < dur`，在 `process_events_at(s)` 与
-  `decision(s)` **之后**、下一段积分之前采样。记录的是**边界状态**（= 上段 `to` = 下段
-  `from`），不是 main 的「窗口末态」。首个 `s=0.5`，之后每 `0.5s`；
-  `expected_ticks = ceil(DUR / DECISION_DT) − 1`；终场排空不采样。
-- p16 的「快照位置 == beat 投影」断言 SHALL 改为对**同 `t` 的 `beat.from`**（或上段 `to`），
-  不得再对 `to`——否则会把「边界状态」错当「窗口末态」。这是一条**观测语义的显式变化**，
-  必须在 p16/p124 的测试与文档同批更新。
+  `decision(s)` **之后**、pre-C 目标规划与交接点入口投影**之后**、下一段积分之前采样。
+  快照合同是 **`snapshot == 同 t 的 beat.from`**（逐位）；**不再同时声称 == 上段 `to`**。
+  首个 `s=0.5`，之后每 `0.5s`；`expected_ticks = ceil(DUR / DECISION_DT) − 1`；终场排空不采样。
+- **球位 save/restore（P16 合同）**：pre-C 目标规划（`refresh_highlight_targets_at_decision`
+  等）可能写 `st.ball_pos`。采样前保存边界球位 `ball_boundary`，快照的 `snapshot.ball`
+  用 `ball_boundary`（事件/决策后的边界球位，**不是**规划终点）；采样后恢复规划球位
+  `ball_planned`，再进入 `predictive_adjust_at_decision` 与积分。
+- p16 的「快照位置 == beat 投影」断言 SHALL 对**同 `t` 的 `beat.from`**（`main.x/y`、
+  `mover.from_x/from_y`、`beat.ball.x/y`），不得对 `to`。交接点 `project_entry_separation`
+  在快照与 beat.from **之前**完成，因此快照轴**没有 entry-projection 白名单例外**。
+  这是一条**观测语义的显式变化**，必须在 p16/p124 的测试与文档同批更新。
 - p124 的 `intent_snapshots[i]` 与 `state_snapshots[i]` 同一 `t`、同一提交点相邻 push
   （`s` 时刻、decision 之后）；两通道顺序不变。
 - **观察层 `frozen` 字段（G1-Q3）**：`observe_state` 的 `frozen` 参数**保留**，语义改为
@@ -594,7 +601,7 @@ y_norm = pos_m.y / 68.0
   | `controlled` | carrier 用 `main` | 每个 carrier 位移 > `ε_move` 的段发 `main` | **进入 controlled 的首段即使零位移也发 `main`** |
   | `loose` | 球用 `ball` | 每个球位移 > `ε_move` 的段发 `ball` | **进入 loose 的首段即使零位移也发 `ball`** |
   | `highlight` | 球用事件锚点；参与者用 `movers` | **禁止 `main` / `ball`** | **事件本身 = 新状态首锚点**；不强制 `main`/`ball` |
-  | `restart` | 球停固定点；发球者走位用 `movers` | 首个准备段发静止 `ball`；其后稳定可省 | 首个准备段即使零位移也发 `ball` |
+  | `restart` | `Prep`：球停固定点，发球者走位用 `movers`；`Dead`：事件锚定，无 `main`/`ball`，允许 movers-only beat | `Prep` 首个准备段发静止 `ball`，其后稳定可省；`Dead` 不发 `main`/`ball` | `Prep` 首个准备段即使零位移也发 `ball`；`Dead` 由事件（goal/whistle/kickoff）做锚点 |
 
 - **转移**：`controlled ↔ loose`（拾取/弹开）、任意 → `highlight`（pass/shot/tackle 开始）、
   `highlight → controlled/loose`（finalize）、任意 → `restart`（out/foul）、
@@ -605,7 +612,8 @@ y_norm = pos_m.y / 68.0
   **在该段有非零位移时进入 `movers`**，`action` 标记为 `"highlight"`；零位移段保持上一位置。
   角色由当前高亮事件给出，不新增字段。
 - **状态失效**：`pass` / `shot` / `tackle` / `out` / `whistle` / `foul` 事件在 `t` 时刻
-  使其前的 `main` 记忆失效；`movers`-only beat **不**使状态失效。失效后若进入 `highlight`，
+  使其前的 `main` 记忆失效，并推进内部失效 **epoch**（每个事件 +1、清空稀疏判据
+  `last_emit`）；`movers`-only beat **不**推进 epoch、不使状态失效。epoch 不序列化。失效后若进入 `highlight`，
   事件本身是首锚点（不是 `main`/`ball`）；若进入 `restart` / `controlled` / `loose`，
   按上表首段规则发锚点。
 - **删除的歧义**：「只在状态变化或 decision 拍携带」「若现有条款冲突…再退回每个 decision 拍

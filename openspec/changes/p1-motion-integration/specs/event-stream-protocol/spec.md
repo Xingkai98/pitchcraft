@@ -53,19 +53,19 @@ beat SHALL 描述一个**段**（segment），不是固定 1s 的 tick。段边�
 
 ### Requirement: beat 的死球与终场边界
 
-死球窗口可以不产 beat，约束对象是**相邻已发 beat**：任意一对相邻已发 beat 的 `t` 差 SHALL ≤ 2.0s。若死球窗口 > 2.0s，引擎 SHALL 至少每 2.0s 发一条静态 `ball` beat，使每一对相邻已发 beat 都满足上界；死球总时长本身可以 > 2.0s。终场排空期（`t ≥ dur`）SHALL NOT 产 beat；同一 `dur` 上的链式 finalize SHALL 只保留**一个终态事件**，不新增段；终场前最后一段 SHALL 以 `dur` 结束，允许 `dt = dur − t_last`（0 < dt ≤ 0.2）。
+死球窗口可以不产 beat，约束对象是**相邻已发 beat**：任意一对相邻已发 beat 的 `t` 差 SHALL ≤ 2.0s。死球窗口内 beat 可以为空或 movers-only，**不再要求**每 2.0s 发静态 `ball`；死球总时长本身可以 > 2.0s。终场排空期（`t ≥ dur`）SHALL NOT 产 beat；同一 `dur` 上的链式 finalize **只保留一个终态 beat（末段 beat），不新增段**；finalize 产生的非 beat 事件全部保留。最后一条 beat SHALL 满足 `t + dt ≤ dur`；若 `dur−0.1` 的 finalize 进入 RestartPrep（判定段 suppress beat），最后 beat 可以早于 `dur`。
 
 #### Scenario: 死球 gap 上界
 
 - **GIVEN** 一次死球从 10.0 持续到 13.0，期间不产常规 beat
 - **WHEN** 引擎产出死球窗口的 beat
-- **THEN** 已发 beat SHALL 在 10.0、12.0（静态锚点）、13.0（重开）等位置，使**每一对相邻已发 beat** 的 gap ≤ 2.0s（10.0→12.0 = 2.0，12.0→13.0 = 1.0）；不要求 10.0 与 13.0 的差 ≤ 2.0s
+- **THEN** **每一对相邻已发 beat** 的 gap SHALL ≤ 2.0s；死球窗口内可以是 movers-only / 空 beat，不要求静态 `ball` 锚点（10.0→13.0 可由中间一条 movers-only beat 满足 10.0→11.5→13.0）；不要求 10.0 与 13.0 的差 ≤ 2.0s
 
 #### Scenario: 终场不产 beat
 
 - **GIVEN** 比赛在 `dur` 结束且仍有悬空高亮
 - **WHEN** 终场 finalize 执行
-- **THEN** SHALL NOT 产 `t ≥ dur` 的 beat；同一 `dur` 上的链式 finalize 只保留一个终态事件，不新增段；终场前最后一段以 `dur` 结束
+- **THEN** SHALL NOT 产 `t ≥ dur` 的 beat；同一 `dur` 上的链式 finalize **只保留一个终态 beat**，不新增段；finalize 产生的非 beat 事件全部保留；最后 beat 满足 `t+dt ≤ dur`
 
 #### Scenario: 终场末段短 dt
 
@@ -75,7 +75,7 @@ beat SHALL 描述一个**段**（segment），不是固定 1s 的 tick。段边�
 
 ### Requirement: 稀疏 main/ball 的携带
 
-事件流 SHALL 只有四种驱动状态：`controlled`（carrier 用 `main`）、`loose`（球用 `ball`）、`highlight`（球用事件锚点、参与者用 `movers`）、`restart`（球停固定点）。`controlled` 下 `main` SHALL 在**每个 carrier 位移 > `ε_move` 的段**携带，且**进入 controlled 的首段即使零位移也携带**；稳定静止段可省。`loose` 下 `ball` SHALL 在**每个球位移 > `ε_move` 的段**携带，且**进入 loose 的首段即使零位移也携带**（新 loose 球、球停下后的首个静止段）；稳定静止段可省。`ε_move = 1e-3 m/段`；`movers` 同样只含位移 > `ε_move` 的球员。
+事件流 SHALL 只有四种驱动状态：`controlled`（carrier 用 `main`）、`loose`（球用 `ball`）、`highlight`（球用事件锚点、参与者用 `movers`）、`restart`（含 `Prep`：球停固定点，首个准备段静止 `ball`、其后稳定可省；与 `Dead`：事件锚定，无 `main`/`ball`，允许 movers-only beat）。`controlled` 下 `main` SHALL 在**每个 carrier 位移 > `ε_move` 的段**携带，且**进入 controlled 的首段即使零位移也携带**；稳定静止段可省。`loose` 下 `ball` SHALL 在**每个球位移 > `ε_move` 的段**携带，且**进入 loose 的首段即使零位移也携带**（新 loose 球、球停下后的首个静止段）；稳定静止段可省。`ε_move = 1e-3 m/段`；`movers` 同样只含位移 > `ε_move` 的球员。
 
 #### Scenario: 连续带球每段携带 main
 

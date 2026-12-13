@@ -1594,5 +1594,80 @@
         "beat_count": 32525
       }
     ]
+  },
+  "s7a_s3c": {
+    "slice": "s7a-s3c",
+    "description": "C1a S7a（2026-12-13）S3c 8-seed 重锚：状态机/稀疏 main/ball/首锚点/终场 drain 不发 beat 改变全流后的 stream sha256 + event/beat 计数；非 beat 事件 digest 8/8 与 HEAD 逐位一致（s7a_nonbeat_event_digest_matches_head）。",
+    "created_at": "2026-12-13",
+    "measurement": {
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "duration_seconds": 5400,
+      "config": {
+        "match_duration_seconds": 5400
+      },
+      "stream_sha256_basis": "events_to_json 原始 UTF-8 JSON 串的 sha256",
+      "source": "engine/src/lib.rs S3C_STREAM_SHA256/COUNTS；s3c_stream_fingerprint_guard",
+      "record_log": "/tmp/s7a-logs/long_lib.log（本仓内不可自证）",
+      "note": "beat 形状切片（S7a）；事件/beat 计数与 s5b2_s3c 相同；非 beat 事件不变。硬门 0 投影 + 子步 min > -1e-9 + accept cap 不变（A 五窗）。"
+    },
+    "seeds": [
+      {
+        "seed": 1,
+        "stream_sha256_s3c": "2f751470b9be8a26c2efa4b3619f67e8fd66f3028787ba4925f7a5289d19a277",
+        "event_count": 33358,
+        "beat_count": 32318
+      },
+      {
+        "seed": 2,
+        "stream_sha256_s3c": "16017ebc18feca83f125b6f88e5f30fca80e4319f3499f829c3d4ae65df5c464",
+        "event_count": 33423,
+        "beat_count": 32374
+      },
+      {
+        "seed": 3,
+        "stream_sha256_s3c": "dc8cb3b3bb59a6ee229470ee57a6d28cee41c0d51a241deed242a2c6c3f546cc",
+        "event_count": 33362,
+        "beat_count": 32318
+      },
+      {
+        "seed": 4,
+        "stream_sha256_s3c": "86cd39f80bd9333f7f4e9e45523544747eb345545ef486c4bb8c4f0c7aaec184",
+        "event_count": 33517,
+        "beat_count": 32457
+      },
+      {
+        "seed": 5,
+        "stream_sha256_s3c": "4fb4da7f6beca50e27cb75ab8bf742f586ff0ad01b2785ad4680d778fcf4952d",
+        "event_count": 33534,
+        "beat_count": 32473
+      },
+      {
+        "seed": 6,
+        "stream_sha256_s3c": "130a84989a4884d3e5338c7807f3b53c1af75ffeb53d0faca4671f6d98d8442f",
+        "event_count": 33341,
+        "beat_count": 32287
+      },
+      {
+        "seed": 7,
+        "stream_sha256_s3c": "18356bd4204268cd423018a479ffb2f1b69247d0f8731674a97997a21f51d0f1",
+        "event_count": 33594,
+        "beat_count": 32550
+      },
+      {
+        "seed": 8,
+        "stream_sha256_s3c": "2ccbeaabe695c4695f4ea2cac5b4493d4a265f29fcd7dc0e053c27c6912af0c9",
+        "event_count": 33586,
+        "beat_count": 32525
+      }
+    ]
   }
 }
