@@ -26740,6 +26740,40 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 return 5;
             }
         }
+        // 第 6 类：进球后回中圈——必须有 shot result=goal，且同区间有 Kickoff 事件
+        // 且其球位在中心 (0.5,0.5)（比普通 kickoff/重开更具体，故在 class 1 之前）。
+        let goal_to_center = s7a_event_between(events, a.beat_t, b.beat_t, |e| {
+            e.type_ == EventType::Shot && e.result.as_deref() == Some("goal")
+        }) && s7a_event_between(events, a.beat_t, b.beat_t, |e| {
+            e.type_ == EventType::Kickoff
+                && (e.x - 0.5).abs() <= 1e-9
+                && (e.y - 0.5).abs() <= 1e-9
+        });
+        if goal_to_center && pos_matches(b.beat_t, b.id, b.from) {
+            return 6;
+        }
+        // 第 3 类：高亮交接——高亮起始事件**就在 next beat 边界**，且该实体是 next
+        // 拍的高亮参与者（上一表示在 highlight 集合内才可能合法重现）。
+        let hl_start_at_b = events.iter().any(|e| {
+            (e.t - b.beat_t).abs() <= 1e-9
+                && matches!(
+                    e.type_,
+                    EventType::Pass | EventType::Shot | EventType::Tackle
+                )
+        });
+        let hl_participant = probe
+            .beat_highlight_participants
+            .iter()
+            .find(|(t, _)| (t - b.beat_t).abs() <= 1e-9)
+            .map_or(false, |(_, ids)| ids.iter().any(|(pid, _)| *pid == b.id));
+        if a.beat_kind != 1
+            && b.beat_kind == 1
+            && hl_start_at_b
+            && hl_participant
+            && pos_matches(b.beat_t, b.id, b.from)
+        {
+            return 3;
+        }
         // 第 1 类：kickoff / 死球重开（普通 foul；红牌已被第 5 类先判并在此排除）。
         if s7a_event_between(events, a.beat_t, b.beat_t, |e| {
             e.type_ == EventType::Kickoff
@@ -26751,26 +26785,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         {
             return 1;
         }
-        // 第 2 类：save-caught。
-        if s7a_event_between(events, a.beat_t, b.beat_t, |e| {
-            e.type_ == EventType::Shot && e.result.as_deref() == Some("saved")
-        }) && pos_matches(b.beat_t, b.id, b.from)
-        {
-            return 2;
-        }
-        // 第 3 类：高亮交接。
-        if a.beat_kind != 1
-            && b.beat_kind == 1
-            && s7a_event_between(events, a.beat_t, b.beat_t, |e| {
-                matches!(
-                    e.type_,
-                    EventType::Pass | EventType::Shot | EventType::Tackle
-                )
-            })
-            && pos_matches(b.beat_t, b.id, b.from)
-        {
-            return 3;
-        }
+        // 第 2 类 save-caught：**S6 专属**；S6 STOPPED，S7a 不分类（unreachable）。
+        // 若 S7a 自然样本出现该形态，会落入 255 未解释并由 gate 的 class[2]==0 显式检查。
         // 第 4 类：交接点 entry projection。
         if let Some((_, before, after)) = probe
             .entry_projection_log
@@ -26784,15 +26800,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 return 4;
             }
         }
-        // 第 6 类：进球后回中圈。
-        if s7a_event_between(events, a.beat_t, b.beat_t, |e| {
-            e.type_ == EventType::Shot && e.result.as_deref() == Some("goal")
-        }) && pos_matches(b.beat_t, b.id, b.from)
-        {
-            return 6;
-        }
-        // 第 7 类：终场无新段（最后一个 beat 上的断点）。
+        // 第 7 类：终场无新段——只在最后一个 beat，且必须有 `half_time` whistle
+        // 确认终场边界（t>=dur 的终结事件）。
+        let terminal_whistle = events.iter().any(|e| {
+            e.type_ == EventType::Whistle
+                && e.detail.as_deref() == Some("half_time")
+                && e.t >= b.beat_t - 1e-9
+        });
         if (b.beat_t - last_beat_t).abs() <= 1e-9
+            && terminal_whistle
             && pos_matches(b.beat_t, b.id, b.from)
         {
             return 7;
@@ -26881,6 +26897,93 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             s7a_red_card_removal_ok(&[], &[red]),
             "无被罚下实体后续表示时移除签名应绿"
         );
+    }
+
+    /// F7（第三轮）：class 2/3/6/7 的签名必须包含具体事件/状态，不得只靠
+    /// “事件类别在区间 + next.from==引擎位”。class2 在 S7a 显式 unreachable。
+    #[test]
+    fn continuity_class_signatures_are_narrow() {
+        let mut probe = MotionProbe::default();
+        let mut pos = [(0.5f64, 0.5f64); 22];
+        pos[12] = (0.6, 0.5);
+        probe.boundary_positions.push((10.5, pos, 0));
+        let base = S7aRep {
+            id: 12,
+            from: (0.5, 0.5),
+            to: (0.5, 0.5),
+            beat_t: 10.0,
+            kind: RepKind::Mover,
+            action: "run".to_string(),
+            beat_kind: 0,
+        };
+        let mut next = base.clone();
+        next.from = (0.6, 0.5);
+        next.to = (0.6, 0.5);
+        next.beat_t = 10.5;
+        let delta = motion::metric::distance_m(
+            motion::metric::norm_to_m(base.to.0, base.to.1),
+            motion::metric::norm_to_m(next.from.0, next.from.1),
+        );
+        let classify = |evs: &[Event], p: &MotionProbe, a: &S7aRep, b: &S7aRep| {
+            s7a_classify_adjacent_break(a, b, evs, p, delta, 10.5)
+        };
+        // class2（S6 save-caught）：S7a 不分类。
+        let saved = Event {
+            t: 10.2,
+            type_: EventType::Shot,
+            result: Some("saved".to_string()),
+            ..Event::default()
+        };
+        assert_eq!(classify(&[saved], &probe, &base, &next), 255, "class2 在 S7a unreachable");
+        // class6：goal + 中心 kickoff；缺 kickoff 不分类。
+        let goal = Event {
+            t: 10.2,
+            type_: EventType::Shot,
+            result: Some("goal".to_string()),
+            ..Event::default()
+        };
+        let kickoff_center = Event {
+            t: 10.3,
+            type_: EventType::Kickoff,
+            x: 0.5,
+            y: 0.5,
+            ..Event::default()
+        };
+        assert_eq!(
+            classify(&[goal.clone(), kickoff_center.clone()], &probe, &base, &next),
+            6
+        );
+        assert_eq!(classify(&[goal], &probe, &base, &next), 255, "无中心 kickoff 不归 class6");
+        // class3：next 拍是 highlight 起始事件 + 该 id 是参与者。
+        let pass_at_next = Event {
+            t: 10.5,
+            type_: EventType::Pass,
+            ..Event::default()
+        };
+        let mut hl_next = next.clone();
+        hl_next.beat_kind = 1;
+        assert_eq!(
+            classify(&[pass_at_next.clone()], &probe, &base, &hl_next),
+            255,
+            "无参与者记录不归 class3"
+        );
+        let mut probe_hl = probe.clone();
+        probe_hl
+            .beat_highlight_participants
+            .push((10.5, vec![(12, (0.6, 0.5))]));
+        assert_eq!(
+            classify(&[pass_at_next], &probe_hl, &base, &hl_next),
+            3
+        );
+        // class7：最后一个 beat + half_time whistle。
+        let half_time = Event {
+            t: 10.6,
+            type_: EventType::Whistle,
+            detail: Some("half_time".to_string()),
+            ..Event::default()
+        };
+        assert_eq!(classify(&[half_time.clone()], &probe, &base, &next), 7);
+        assert_eq!(classify(&[], &probe, &base, &next), 255, "无 half_time 不归 class7");
     }
 
     /// S7a `open_play_mover_continuity`：adjacent 硬合同 + last-known signed 指标
@@ -27001,6 +27104,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         assert_eq!(
             class[0], 40,
             "seed42/300s class0（beat-suppressed transition）基线应为 40，实得 {class:?}"
+        );
+        assert_eq!(
+            class[2], 0,
+            "class2 是 S6 save-caught 专属；S7a 显式 unreachable（实得 {class:?}）"
         );
         assert!(
             (max_delta - 0.195520).abs() <= 1e-6,

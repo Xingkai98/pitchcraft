@@ -38,7 +38,7 @@
 | `cargo test --release --lib beat_dt_matches_next_segment` | PASS | 8×5400s；checked 258,010；suppressed 283（kind_after=4） |
 | `cargo test --release --lib drive_state_exclusive_invariant` | PASS（8 seed） | seed1 checks 32,395、`counts[5]=59`（Dead）由测试 `[s7a drive-state]` print 给出（日志 `/tmp/s7a-logs/def_lib_skip.log`，本仓内不可自证）；overlap 0；invalid 0；coexist 0；emit 前第二扫描 invalid/coexist/无 carrier 均 0 |
 | `cargo test --release --lib shot_setup_invariant_is_enforced_at_emit_scan` | PASS | 合成 shot_setup+loose / shot_setup 无 carrier **在 emit 扫描点**均报红（F3） |
-| `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` / `continuity_red_card_break_is_class5_not_class1` | PASS（2/0 + 1/0） | adjacent 34,561 对 / 40 断点 / **class=[40,0,0,0,0,0,0,0]** / max **0.195520013**（断言 ±1e-6）/ unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0；**合成红牌断点归 class 5（先于普通 Foul class 1）、黄牌归 class 1、无事件 255、移除签名红/绿**（F7） |
+| `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` / `continuity_red_card_break_is_class5_not_class1` / `continuity_class_signatures_are_narrow` | PASS（2/0 + 1/0 + 1/0） | adjacent 34,561 对 / 40 断点 / **class=[40,0,0,0,0,0,0,0]** / max **0.195520013**（断言 ±1e-6）/ unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0；**合成红牌断点归 class 5（先于普通 Foul class 1）、黄牌归 class 1、无事件 255、移除签名红/绿**；**class2 在 S7a 显式 unreachable（saved shot→255，gate 断言 class[2]==0）**；class3 要求 next 拍高亮起始事件+参与者；class6 要求 goal+中心 (0.5,0.5) kickoff；class7 要求 half_time whistle+末 beat。**自然 seed42/300s `red_cards=0`、class5=0**（print `[s7a adjacent red-card removals checked] 0`）；class5/3/6/7 覆盖来自合成 fixture，不是自然样本 |
 | `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，F1–F9 后 697.63s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
 | `cargo test --release --test p124_intent_observations` | PASS（35 passed / 0 failed / 2 ignored，F1–F9 后 clean-tree 2261.59s） | 同 t / 同 basis / 相邻 push；首跑唯一红为 worktree_dirty 翻转（见 §4） |
 | `cargo test --release --test p15_behavior_observation` | PASS（12 passed / 0 failed / 2 ignored，F1–F9 后 1327.07s） | canary/终场/争抢/重开/gap 与 recorder on-off 全绿 |
@@ -131,34 +131,40 @@ CommittedPlan 的 `last_emitted` 改为 `last_emit`（位置缓存兼容字段�
 `cargo test --release --lib s3b_actual_10hz_projection_zero_over_official_{401_600,601_800,801_1000,1001_1200}`
 与 `cargo test --release --lib s4_1_actual_10hz_projection_zero_over_official_1601_1800`。
 **9dp 打印读数 before == after**（proj=0、sep_inf=0、min/seed/pair、accepted 与 HEAD 记录
-一致）。**负余量两窗已补精确打印并逐位比对**（17 位十进制 + f64 bits；HEAD 与 S7a 在
-同一源码位置各跑一次）：
+一致）。**五窗全部补精确打印并逐位比对**（17 位十进制 + f64 bits；HEAD 与 S7a 在同一
+源码位置各跑一次；401/601/801/1001/1601 六次/五次运行均 PASS）：
 
 | 窗口/seed | HEAD f64（bits） | S7a f64（bits） | 逐位 |
 |---|---|---|---|
+| 401–600 seed529 pair(0,4) | `1.06027697986438074e-1`（`3fbb24a197526920`） | 同左（`3fbb24a197526920`） | **相同** |
+| 601–800 seed759 pair(16,19) | `1.02176271083171510e-1`（`3fba28395ebabd60`） | 同左（`3fba28395ebabd60`） | **相同** |
+| 801–1000 seed900 pair(18,19) | `1.07738651632598881e-1`（`3fbb94c2a146f340`） | 同左（`3fbb94c2a146f340`） | **相同** |
 | 1001–1200 seed1129 pair(0,4) | `-3.55271367880050093e-15`（`bcf0000000000000`） | 同左（`bcf0000000000000`） | **相同** |
 | 1601–1800 seed1603 pair(18,19) | `-8.43769498715118971e-15`（`bd03000000000000`） | 同左（`bd03000000000000`） | **相同** |
 | 1601–1800 seed1691 pair(2,4) | `-5.77315972805081401e-15`（`bcfa000000000000`） | 同左（`bcfa000000000000`） | **相同** |
 
-401/601/801 的 min 为正（~0.10m 量级），只保留 9dp 读数；未声称逐位。门判据仍是
-proj=0 / sep_inf=0 / min > −1e-9。非 beat digest 8/8 逐位相同。
+五窗 HEAD/S7a bits **全部逐位相同**（含三个正余量与两个负余量），F3 闭环；门判据仍是
+proj=0 / sep_inf=0 / min > −1e-9。非 beat digest 8/8 逐位相同。日志
+`/tmp/s7a-logs/exact_{head,s7a}_{401,601,801,1001,1601}.log`（本仓内不可自证）。
 
 | 窗口 | before digest（HEAD `ed5e295`） | after digest（S7a） | 安全读数（9dp 与 HEAD 相同） | accepted |
 |---|---|---|---|---|
-| 401–600 | `d7f649537b359dcaf29f4b68e988812fa7b9aa4a28b7fa182469549942cab0bb` | `7912155e56968ed71a2cba3050175d3d92b2ee41e6c757673ff34bc4367ce36e` | proj=0 sep_inf=0 min=+0.106027698 @seed529 pair(0,4) | 3（cap 3） |
-| 601–800 | `3f42cc9c1b4dbaa6c906bb9b463a9c9004f02da7121876f85baee9dc1b2082e9` | `c1536024b88a8d0a2d0bbbe907d536abb2e7f8f4edb06eb37a9df621fd6ed2bb` | proj=0 sep_inf=0 min=+0.102176271 @seed759 pair(16,19) | 0（cap 0） |
-| 801–1000 | `ef38c61d147f1188bba9f92f88bd7651ce8d6904fcbb46a7ba6f5ddcefaecbe8` | `b7c48664265d5dd87d19cac8dada02aeb17b6303fff0d939b32a77abf84af9a5` | proj=0 sep_inf=0 min=+0.107738652 @seed900 pair(18,19) | 0（cap 0） |
+| 401–600 | `d7f649537b359dcaf29f4b68e988812fa7b9aa4a28b7fa182469549942cab0bb` | `7912155e56968ed71a2cba3050175d3d92b2ee41e6c757673ff34bc4367ce36e` | proj=0 sep_inf=0；min=**1.06027697986438074e-1**（bits `3fbb24a197526920`）@seed529 pair(0,4)，**与 HEAD bits 相同** | 3（cap 3） |
+| 601–800 | `3f42cc9c1b4dbaa6c906bb9b463a9c9004f02da7121876f85baee9dc1b2082e9` | `c1536024b88a8d0a2d0bbbe907d536abb2e7f8f4edb06eb37a9df621fd6ed2bb` | proj=0 sep_inf=0；min=**1.02176271083171510e-1**（bits `3fba28395ebabd60`）@seed759 pair(16,19)，**与 HEAD bits 相同** | 0（cap 0） |
+| 801–1000 | `ef38c61d147f1188bba9f92f88bd7651ce8d6904fcbb46a7ba6f5ddcefaecbe8` | `b7c48664265d5dd87d19cac8dada02aeb17b6303fff0d939b32a77abf84af9a5` | proj=0 sep_inf=0；min=**1.07738651632598881e-1**（bits `3fbb94c2a146f340`）@seed900 pair(18,19)，**与 HEAD bits 相同** | 0（cap 0） |
 | 1001–1200 | `8c07f674348296990c671a11c2d26f38eaf44d4886ea405fd313822fc09c8a55` | `fcaa92caf759cf8fc6e79dda4a035f9321afd120f543b0cd5a4ad716bfc37629` | proj=0 sep_inf=0；min=**-3.55271367880050093e-15**（bits `bcf0000000000000`）@seed1129 pair(0,4)，**与 HEAD bits 相同**（> -1e-9） | 0（cap 0） |
 | 1601–1800 | `223b4ac0f0f43d20403d3119c09a28531a4fe184af2eae5062ddd209f14c44f6` | `10ad81ae97aff27ae9656b5b02d6730d2cf5dac30a38bcb4d3891fc4e0a18be9` | proj=0 sep_inf=0；min=**-8.43769498715118971e-15**（bits `bd03000000000000`）@seed1603、**-5.77315972805081401e-15**（bits `bcfa000000000000`）@seed1691，**均与 HEAD bits 相同**（> -1e-9）；2/200 ≤5cm | 0（cap 0） |
 
 **F1–F9（含 F4 唯一 restore）后复跑 A 五窗**：401/601/801/1001/1601 全部 PASS
 （3036.62 / 1917.40 / 1960.45 / 1953.49 / 3026.95s）；9dp 安全读数与上表相同、digest
-不变、accepted cap 不变（日志 `/tmp/s7a-logs/fix_A*.log`，本仓内不可自证）。负余量两窗
-另在 HEAD worktree 与 S7a final 上各跑一次 EXACT 打印（`exact_head_*.log` /
-`exact_s7a_*.log`），bits 逐位相同（见上表）。
+不变、accepted cap 不变（日志 `/tmp/s7a-logs/fix_A*.log`，本仓内不可自证）。五窗另在
+HEAD worktree 与 S7a final 上各跑一次 EXACT 打印（`exact_head_*.log` /
+`exact_s7a_*.log`），bits 全部逐位相同（见上表）。
 
-表中 `e-15` 数值是 **HEAD 记录的精确读数**（旧日志/代码注释），S7a 复跑只确认 9dp 打印
-相同（`-0.000000000`），**未重测精确位**；这些极小负值均 > −1e-9，门不依赖其精确数值。
+精确表覆盖全部五窗：1001/1601 的负余量已与 HEAD 逐位相同；401/601/801 的正余量已用
+同一 `[label EXACT]` 打印在 HEAD/S7a 各跑一次（结果见上表/§5 精确行；若 bits 不同即
+STOP）。不再使用「只确认 9dp、未重测精确位」的旧表述；门判据仍是 proj=0 / sep_inf=0 /
+min > −1e-9。
 
 以上 after digest 已重 pin 到 `engine/src/lib.rs`；重 pin 后的绿验证见 §4 默认套件
 （五窗作为 lib 测试重跑）。日志 `/tmp/s7a-logs/after_A_*.log`、`/tmp/s7a-logs/heavy_*.log`
@@ -201,6 +207,11 @@ pending beat（归因佐证 5 条），不改变来源。逐 seed 8 值均与 pr
 表）。**N1** 保留/恢复**调用点** allowlist 断言（`callsite_other==0`、setup+flush=1,292），
 与来源口径并存。
 
+**F7 自然样本计数（seed42/300s）**：`class=[40,0,0,0,0,0,0,0]`、`red_cards=0`；
+class 3/5/6/7 自然样本均为 0，覆盖来自合成 fixture（`continuity_class_signatures_are_narrow`
+/ `continuity_red_card_break_is_class5_not_class1`）；class2 为 S6 专属，S7a 显式 unreachable，
+gate 断言 `class[2]==0`。以上均按 residual 披露，不声称自然样本已覆盖。
+
 未单独构造的两行：**「快照挪到积分后」**（结构性重排；其可观测形态 = 快照用段末/`to`，
 已由 M10 与 entry-projection 定点测试覆盖）与 **「drain 去重非 beat 事件」**（S7a 已删除
 去重；非 beat digest 8/8 与 HEAD 逐位相同 + p15 行为门覆盖）。S7b 专属行
@@ -224,9 +235,10 @@ pending beat（归因佐证 5 条），不改变来源。逐 seed 8 值均与 pr
 4. **debug 子集实跑**（**不是全部门**）：覆盖 first_anchor（controlled/loose/restart）、
    sparse、movers ε、last_emitted、emit origin+callsite（F1/N1）、drive_state 8 seed、
    emit 前 shot_setup 扫描、highlight D 球位/predictive、terminal drain、p6 prep-run、
-   continuity 0–7 类与红牌合成 fixture、entry projection。命令：
-   `cargo test --lib -- first_anchor sparse_stable production_emit_segment drive_state_exclusive shot_setup_invariant highlight_d_snapshot terminal_drain p6_restart last_emitted movers_epsilon entry_projection_covers s3c_terminal s3c_entry_projection from_to_continuity continuity_red_card --nocapture`
-   → **17 passed / 0 failed，117.18s**（日志 `/tmp/s7a-logs/debug_round2.log`，本仓内
+   continuity 0–7 类与红牌/class3-6-7 合成 fixture、entry projection、**beat_dt 8 seed**、
+   **open_play_mover_continuity**。命令：
+   `cargo test --lib -- first_anchor sparse_stable production_emit_segment drive_state_exclusive shot_setup_invariant highlight_d_snapshot terminal_drain p6_restart last_emitted movers_epsilon entry_projection_covers s3c_terminal s3c_entry_projection from_to_continuity continuity_red_card continuity_class beat_dt_matches_next_segment open_play_mover_continuity --nocapture`
+   → **20 passed / 0 failed，221.87s**（日志 `/tmp/s7a-logs/debug_round3.log`，本仓内
    不可自证）。**未覆盖**：p16/p124/p15 集成门与 200/600-seed 重窗。
 5. **未跑字面 debug 全量默认套件**：既有默认套件含 200-seed A 窗与 600-seed holdout
    （release 单窗 ~52min、holdout 4977s），debug 常为多倍；本轮时间盒内不可行。故

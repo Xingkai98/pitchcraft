@@ -97,7 +97,7 @@
 - [ ] 4.5 `MODEL_VERSION 11→12`；新建 `engine/tests/golden-v12/`；`golden_dir()` 加 `12 => "tests/golden-v12"`；`ACCEPT_GOLDEN=1` 重基线（已提交的树、干净工作树）
 - [ ] 4.6 协议字段：第一阶段只发端点；`beat.dt` 为段长时序字段；若加 `vx/vy/heading`，bump 协议版本并补测试
 - [ ] 4.7 填拍域 `FILL_FLIGHT_S=0.95×BEAT_DT`；速度带守卫（dist/FILL 不在 [10,25) 则不填）；finalize = 第一个 ≥ t_end 的 0.1s 网格步
-- [ ] 4.8 终场末段 `dt = dur − t_last`（0<dt≤0.2）；死球 gap 约束相邻已发 beat；链式 finalize 去重终态事件
+- [ ] 4.8 终场末段 `dt = dur − t_last`（0<dt≤0.2，且 `t+dt≤dur`）；死球 gap 约束相邻已发 beat（允许空/movers-only）；链式 finalize **只保留一个终态 beat；finalize 非 beat 事件全保留**
 - [ ] 4.9 旧流：**删除 v11 兼容路径**（G3-Q7 拍板）——缺 `dt` 直接报错；删除 `legacyBeatSeconds`、旧五段式兼容、旧序 tackle 回溯分支；若有仓外消费者再回退 B
 - [ ] 4.10 扑救协议（G2-Q4）：`result=saved` 的 shot 增加 `save_x/save_y/save_t`；finalize 在 `save_t`；`x2/y2` 仍门线；L2 saved x2 语义不变；**S6 只加字段，不 bump；MODEL_VERSION 11→12 与 golden-v12 归 S8b（2026-12-12 裁决）**；S6 STOPPED 见 6.30 与 `notes/s6-save-stopped.md`
 
@@ -186,7 +186,7 @@
   - **2026-12-12 v3 实现 STOP**：6001–6200 校准 V/S=1.481% PASS；6201–6400 一次性确认 V/S=**2.035%**（3300>3244，差 0.035pp）FAIL；未重跑/未调参/未换窗；未 commit（部分 patch `/tmp/s6b-final.patch`，外部不可自证）。E_pin/E_ball/D_plan/hold 绿；target y2 top3 68.2%/H 2.71、header 59.6%/2.81；pooled 1.758% 仅报告。下一轮需小幅模型改进（10→20 档/连续可达目标；B1 沿可观测球路方向的横向预判，不得用 y2；或 B2 oracle 需签收）+ 新预注册/新确认窗 6401–6600。S3C/A/L1/全量/S9a 未跑。
   - **2026-12-12 6.31b 重放 STOP**：6001–6200 V0 1.481%；V1 1.314%（−0.17pp 噪声）、V2 0.775% 但诊断窗 1.655%（Wilson 上界 2.164%）、V3 1.378% 但门将横移 2686.8m/S9a 滑轨、V4 1.725% 更差、V5 0.915% 但 65.5% off-grid、V6 B2 上界 0.740% 仍剩 12 条物理不可达；V7 隔离 0/6 直接救援。**无合规 v4，v3 STOP 维持；6401–6800 不用于确认这些变体。** 下一轮只能重设计门将模型/飞行时间（header setup）或 A3 条件化 outcome（V=0、改非 saved 概率、需新预注册+签收）。详见 `notes/s6-save-stopped.md` §8 与 `/tmp/s631b-replay.md`（外部不可自证）。
   - **2026-12-13 v4（A3-M+P7 95）dev STOP**：6001–6200 A=3984/S_pre=1292/V=24/r=0.602%/V_geom=0；S3 0.133/S4 0.341/S5 0.526 全入带；但 **T9=6.015<7.0**、T8 0.4494、save_y 2 档/top3 100%。结构性：saved 反弹角球≈0.54×saved，S4 上沿 0.36 与 T9 下沿 6.68 不能同时满足。A3-F 需新增角球来源（封堵出界→角球等），属独立 change/签收；6401–6800 未用。S6 保持 STOPPED；先推进 S7 非 save 依赖部分。
-- [ ] 6.32 **S7 非 save 预注册冻结（2026-12-13）**：`notes/s7-prereg.md`（v4；D1=A `Restart{Dead}`、D2=A 两步 S7a/S7b、D3=A entry 整块前移 + 快照==`beat.from`；证据 `notes/s7-preflight.md`）。S7a = 四态/状态键 epoch/稀疏 main-ball/首锚点/movers/dt-bearing 门/快照 D 边界/p16-p124-p15 迁移/终场条件式；S7b = ShotSetup/shot_expiry_flush 连续化 + viewer 严格 dt + 行为重锚（失败回滚 S7a commit）。S7a 不动 viewer 默认、不声称全局 dt；S6 save-caught 继续冻结；S7 不 sync/archive delta spec。硬门/停止线/变异表见预注册 §7；preflight 基线：8/8 S3C sha、Option 259,845 边界、legacy D beats 1,292、非 beat digest 8 seed、adjacent 40/34,561（unexplained=0）、last-known 70 签名/0 缺陷。
+- [ ] 6.32 **S7 非 save 预注册冻结（2026-12-13）**：`notes/s7-prereg.md`（v4；D1=A `Restart{Dead}`、D2=A 两步 S7a/S7b、D3=A entry 整块前移 + 快照==`beat.from`；证据 `notes/s7-preflight.md`）。S7a = 四态/状态键 epoch/稀疏 main-ball/首锚点/movers/dt-bearing 门/快照 D 边界/p16-p124-p15 迁移/终场条件式；S7b = ShotSetup/shot_expiry_flush 连续化 + viewer 严格 dt + 行为重锚（失败回滚 S7a commit）。S7a 不动 viewer 默认、不声称全局 dt；S6 save-caught 继续冻结；S7 不 sync/archive delta spec。硬门/停止线/变异表见预注册 §7；preflight 基线：8/8 S3C sha、Option 259,845 边界、legacy D beats 1,292、非 beat digest 8 seed、adjacent 40/34,561（unexplained=0）、last-known 70 签名/0 缺陷。**Coordinator profile waiver（第三轮）**：字面 debug 全量默认套件未跑；替代证据 = release split + 17-test debug 子集 + 无 `cfg(debug)` 行为分支 + 6 个 `debug_assert` 中 S7a 2 个由显式 probe/合成测试覆盖；**不称门绿**，待 coordinator 签收。
 
 ## 7. 收尾
 
