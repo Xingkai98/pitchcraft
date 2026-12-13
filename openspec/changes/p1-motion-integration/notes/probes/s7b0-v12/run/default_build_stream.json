@@ -1,0 +1,27 @@
+{
+  "command": "cargo test --release --lib s7b0a_identity_default_build_event_stream_matches_a777521 -- --exact",
+  "no_shot_setup_seed_sha256": "25be327edbfcc7ebfc1ce5a6f2aeb9b8c54204e315cafc21df018d15d08a92e2",
+  "s3c_stream_sha256": {
+    "1": "2f751470b9be8a26c2efa4b3619f67e8fd66f3028787ba4925f7a5289d19a277",
+    "2": "16017ebc18feca83f125b6f88e5f30fca80e4319f3499f829c3d4ae65df5c464",
+    "3": "dc8cb3b3bb59a6ee229470ee57a6d28cee41c0d51a241deed242a2c6c3f546cc",
+    "4": "86cd39f80bd9333f7f4e9e45523544747eb345545ef486c4bb8c4f0c7aaec184",
+    "5": "4fb4da7f6beca50e27cb75ab8bf742f586ff0ad01b2785ad4680d778fcf4952d",
+    "6": "130a84989a4884d3e5338c7807f3b53c1af75ffeb53d0faca4671f6d98d8442f",
+    "7": "18356bd4204268cd423018a479ffb2f1b69247d0f8731674a97997a21f51d0f1",
+    "8": "2ccbeaabe695c4695f4ea2cac5b4493d4a265f29fcd7dc0e053c27c6912af0c9"
+  },
+  "seed401_5400": {
+    "beats": 32310,
+    "events": 33348,
+    "rng_sha256": "c7883b532211d6443658ac6baecb0623752316bd974725724847ede7b3bbe817",
+    "stream_sha256": "4cf14e3fd1148ffabf4cb5bb00996cf28de16d5e9b5d2b974094590ca9c15e53"
+  },
+  "seed42_300": {
+    "beats": 1816,
+    "events": 1878,
+    "rng_sha256": "3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980",
+    "stream_sha256": "bde5c2e744494821c2e4106d325ee5dc7aeb2bd4ecb5eff4b7e60c44fc3befba"
+  },
+  "source": "S7b-0a identity test constants (engine/src/lib.rs, 5ee42ee tree)"
+}
