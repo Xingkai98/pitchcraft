@@ -132,7 +132,7 @@ CommittedPlan 的 `last_emitted` 改为 `last_emit`（位置缓存兼容字段�
 与 `cargo test --release --lib s4_1_actual_10hz_projection_zero_over_official_1601_1800`。
 **9dp 打印读数 before == after**（proj=0、sep_inf=0、min/seed/pair、accepted 与 HEAD 记录
 一致）。**五窗全部补精确打印并逐位比对**（17 位十进制 + f64 bits；HEAD 与 S7a 在同一
-源码位置各跑一次；401/601/801/1001/1601 六次/五次运行均 PASS）：
+源码位置各跑一次；五窗 HEAD/S7a 各一次、共 10 次运行均 PASS）：
 
 | 窗口/seed | HEAD f64（bits） | S7a f64（bits） | 逐位 |
 |---|---|---|---|
@@ -224,9 +224,9 @@ gate 断言 `class[2]==0`。以上均按 residual 披露，不声称自然样本
 
 1. `engine/src` **没有** `cfg(debug_assertions)` / `cfg!(debug)` 行为分支（grep 0 命中）；
    debug/release 的差异只有 `debug_assert!`、整数溢出检查和优化级别。
-2. `engine/src` 共 **6 个 `debug_assert!` 调用点**：`lib.rs:4779`、`:5668`、`:8793`、
-   `:10786`、`:10952`、`motion.rs:1033`。其中 S7a 的 2 个 DriveState（`lib.rs:4779`
-   scheduler 入口 + `:8793` `emit_segment` 前）已由 `drive_state_exclusive_invariant`
+2. `engine/src` 共 **6 个 `debug_assert!` 调用点**：`lib.rs:4786`、`:5675`、`:8800`、
+   `:10795`、`:10961`、`motion.rs:1033`。其中 S7a 的 2 个 DriveState（`lib.rs:4786`
+   scheduler 入口 + `:8800` `emit_segment` 前）已由 `drive_state_exclusive_invariant`
    （8 seed 显式 probe 计数）与 `shot_setup_invariant_is_enforced_at_emit_scan`（合成非法
    状态 + 源级钉住 emit 调用）覆盖；其余 **4 个**是既有 motion/tackle/pass 不变量，
    由各自既有测试覆盖，S7a 未改条件。
@@ -244,3 +244,8 @@ gate 断言 `class[2]==0`。以上均按 residual 披露，不声称自然样本
    （release 单窗 ~52min、holdout 4977s），debug 常为多倍；本轮时间盒内不可行。故
    「字面 debug 全量」是**未完成项**，按 **profile waiver** 由 coordinator 签收，不以
    release split 或 debug 子集冒充门绿。
+
+**Coordinator 签收（2026-12-14）**：接受 F6 **profile waiver**——字面 debug 全量默认套件
+未跑；替代证据为 release split 全覆盖 + 上述 20-test debug 子集 + 无 `cfg(debug)` 行为分支 +
+S7a 的 2 个 `debug_assert!` 由显式 probe/合成测试覆盖。该签收只涉及验证 profile，不放宽任何
+物理门/阈值/seed/窗口，也不把字面门写成绿色。
