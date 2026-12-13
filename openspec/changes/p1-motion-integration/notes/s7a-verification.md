@@ -35,7 +35,7 @@
 | `cargo test --release --lib beat_dt_matches_next_segment` | PASS | 8×5400s；checked 258,010；suppressed 283（kind_after=4） |
 | `cargo test --release --lib drive_state_exclusive_invariant` | PASS | checks 32,395；overlap 0；invalid 0；Dead 59；coexist 0 |
 | `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` | PASS | adjacent 34,561 对 / 40 断点 / class0=40 / max 0.195520 / unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0 |
-| `cargo test --test p16_spatial_features` | PASS | 两条 `#[ignore]` 已取消；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
+| `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，1046s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
 | `cargo test --test p124_intent_observations` | PASS | 同 t / 同 basis / 相邻 push |
 | `cargo test --test p15_behavior_observation`（release） | PASS | 14 tests |
 | `cargo test --test realism l2_beat_gap_allowed_set_is_exact` | PASS | — |
@@ -73,7 +73,22 @@ TBD
 
 ## 5. A 五窗（before → after）
 
-TBD
+首轮（旧 expected_digest，仅 digest 断言红；安全读数在 summary 中）：
+`cargo test --release --lib s3b_actual_10hz_projection_zero_over_official_{401_600,601_800,801_1000,1001_1200}`
+与 `cargo test --release --lib s4_1_actual_10hz_projection_zero_over_official_1601_1800`。
+**安全读数 before == after**（proj=0、sep_inf=0、min/seed/pair、accepted 均与 HEAD 记录一致；
+非 beat 事件 digest 8/8 不变）。
+
+| 窗口 | before digest（HEAD `ed5e295`） | after digest（S7a） | 安全读数（逐位不变） | accepted |
+|---|---|---|---|---|
+| 401–600 | `d7f649537b359dcaf29f4b68e988812fa7b9aa4a28b7fa182469549942cab0bb` | `7912155e56968ed71a2cba3050175d3d92b2ee41e6c757673ff34bc4367ce36e` | proj=0 sep_inf=0 min=+0.106027698 @seed529 pair(0,4) | 3（cap 3） |
+| 601–800 | `3f42cc9c1b4dbaa6c906bb9b463a9c9004f02da7121876f85baee9dc1b2082e9` | `c1536024b88a8d0a2d0bbbe907d536abb2e7f8f4edb06eb37a9df621fd6ed2bb` | proj=0 sep_inf=0 min=+0.102176271 @seed759 pair(16,19) | 0（cap 0） |
+| 801–1000 | `ef38c61d147f1188bba9f92f88bd7651ce8d6904fcbb46a7ba6f5ddcefaecbe8` | `b7c48664265d5dd87d19cac8dada02aeb17b6303fff0d939b32a77abf84af9a5` | proj=0 sep_inf=0 min=+0.107738652 @seed900 pair(18,19) | 0（cap 0） |
+| 1001–1200 | `8c07f674348296990c671a11c2d26f38eaf44d4886ea405fd313822fc09c8a55` | `fcaa92caf759cf8fc6e79dda4a035f9321afd120f543b0cd5a4ad716bfc37629` | proj=0 sep_inf=0 min=-3.553e-15 @seed1129 pair(0,4)（> -1e-9） | 0（cap 0） |
+| 1601–1800 | `223b4ac0f0f43d20403d3119c09a28531a4fe184af2eae5062ddd209f14c44f6` | `10ad81ae97aff27ae9656b5b02d6730d2cf5dac30a38bcb4d3891fc4e0a18be9` | proj=0 sep_inf=0；min=-8.438e-15 @seed1603、-5.773e-15 @seed1691（> -1e-9）；2/200 ≤5cm | 0（cap 0） |
+
+以上 after digest 已重 pin 到 `engine/src/lib.rs`；重 pin 后的绿验证见 §4 默认套件
+（五窗作为 lib 测试重跑）。日志 `/tmp/s7a-logs/after_A_*.log`（本仓内不可自证）。
 
 ## 6. 变异证据（红 → 绿）
 

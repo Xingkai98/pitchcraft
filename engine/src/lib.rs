@@ -25660,29 +25660,36 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// 若出现必须已解释（本测试要求 0，非 0 即 STOP 回 design）。
     #[test]
     fn drive_state_exclusive_invariant() {
-        let (_, probe) = probe_run(1, 5400.0, false);
-        assert!(probe.drive_state_checks > 10_000, "四态扫描样本不足");
-        assert_eq!(probe.drive_state_overlap, 0, "四状态 Option overlap 非 0");
-        assert_eq!(probe.drive_state_invalid, 0, "出现无 carrier 且无状态的非法行");
-        assert_eq!(
-            probe.drive_state_shot_setup_without_carrier, 0,
-            "shot_setup 无 carrier 的未解释形态"
-        );
-        assert_eq!(
-            probe.drive_state_shot_setup_coexist, 0,
-            "shot_setup 与四状态 Option 共存（mask 直方图 {:?}）——未解释，STOP 回 design",
-            probe.drive_state_shot_setup_coexist_masks
-        );
-        let c = probe.drive_state_counts;
-        assert!(c[0] > 0, "Controlled/Dribble 计数为 0");
-        assert!(c[2] > 0, "Loose 计数为 0");
-        assert!(c[3] > 0, "Highlight 计数为 0");
-        assert!(c[4] > 0, "Restart{{Prep}} 计数为 0");
-        assert!(c[5] > 0, "Restart{{Dead}} 计数为 0（seed1 整场应有 Dead 覆盖）");
-        println!(
-            "[s7a drive-state] checks={} counts={:?} coexist_masks={:?}",
-            probe.drive_state_checks, c, probe.drive_state_shot_setup_coexist_masks
-        );
+        // 8 个 S3C seed 的 scheduler 入口扫描（preflight 同口径）：四 Option overlap=0、
+        // 非法空状态=0、`shot_setup` 第五 bit 未解释共存=0；seed1 整场覆盖四态 + Dead。
+        let mut seed1_counts = [0u64; 6];
+        for seed in 1u64..=8 {
+            let (_, probe) = probe_run(seed, 5400.0, false);
+            assert!(probe.drive_state_checks > 10_000, "seed {seed}: 四态扫描样本不足");
+            assert_eq!(probe.drive_state_overlap, 0, "seed {seed}: 四状态 Option overlap 非 0");
+            assert_eq!(probe.drive_state_invalid, 0, "seed {seed}: 出现无 carrier 且无状态的非法行");
+            assert_eq!(
+                probe.drive_state_shot_setup_without_carrier, 0,
+                "seed {seed}: shot_setup 无 carrier 的未解释形态"
+            );
+            assert_eq!(
+                probe.drive_state_shot_setup_coexist, 0,
+                "seed {seed}: shot_setup 与四状态 Option 共存（mask 直方图 {:?}）——                 未解释，STOP 回 design",
+                probe.drive_state_shot_setup_coexist_masks
+            );
+            if seed == 1 {
+                seed1_counts = probe.drive_state_counts;
+                println!(
+                    "[s7a drive-state] seed=1 checks={} counts={:?} coexist_masks={:?}",
+                    probe.drive_state_checks, seed1_counts, probe.drive_state_shot_setup_coexist_masks
+                );
+            }
+        }
+        assert!(seed1_counts[0] > 0, "Controlled/Dribble 计数为 0");
+        assert!(seed1_counts[2] > 0, "Loose 计数为 0");
+        assert!(seed1_counts[3] > 0, "Highlight 计数为 0");
+        assert!(seed1_counts[4] > 0, "Restart{{Prep}} 计数为 0");
+        assert!(seed1_counts[5] > 0, "Restart{{Dead}} 计数为 0（seed1 整场应有 Dead 覆盖）");
     }
 
     /// 把每名球员的目标钉在当前米制位置（零位移段），除非调用方另行覆盖。
@@ -28377,7 +28384,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // （proj=0/sep_inf=0/min=+0.106027698m @seed529，accepted=3）。
             // confirm: `/tmp/looseguard_A401_600_240_confirm.log`；重锚表见
             // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
-            Some("d7f649537b359dcaf29f4b68e988812fa7b9aa4a28b7fa182469549942cab0bb"),
+            // **S7a 重锚（2026-12-13）**：beat 形状改变全流；安全读数与 HEAD **逐位相同**
+            // （proj=0 / sep_inf=0 / min=+0.106027698m @seed529 pair(0,4)；accepted=3，cap=3）。
+            // 新值由本树实测（`/tmp/s7a-logs/after_A_401.log`，本仓内不可自证）。
+            Some("7912155e56968ed71a2cba3050175d3d92b2ee41e6c757673ff34bc4367ce36e"),
             3,
         );
     }
@@ -28405,7 +28415,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // （proj=0/sep_inf=0/min=+0.102176271m @seed759，accepted=0）。
             // confirm: `/tmp/looseguard_A601_800_240_confirm.log`；重锚表见
             // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
-            Some("3f42cc9c1b4dbaa6c906bb9b463a9c9004f02da7121876f85baee9dc1b2082e9"),
+            // **S7a 重锚（2026-12-13）**：安全读数与 HEAD **逐位相同**
+            // （proj=0 / sep_inf=0 / min=+0.102176271m @seed759 pair(16,19)；accepted=0，cap=0）。
+            // 新值由本树实测（`/tmp/s7a-logs/after_A_601.log`，本仓内不可自证）。
+            Some("c1536024b88a8d0a2d0bbbe907d536abb2e7f8f4edb06eb37a9df621fd6ed2bb"),
             0,
         );
     }
@@ -28431,7 +28444,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // （proj=0/sep_inf=0/min=+0.107738652m @seed900，accepted=0）。
             // confirm: `/tmp/looseguard_A801_1000_240_confirm.log`；重锚表见
             // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
-            Some("ef38c61d147f1188bba9f92f88bd7651ce8d6904fcbb46a7ba6f5ddcefaecbe8"),
+            // **S7a 重锚（2026-12-13）**：安全读数与 HEAD **逐位相同**
+            // （proj=0 / sep_inf=0 / min=+0.107738652m @seed900 pair(18,19)；accepted=0，cap=0）。
+            // 新值由本树实测（`/tmp/s7a-logs/after_A_801.log`，本仓内不可自证）。
+            Some("b7c48664265d5dd87d19cac8dada02aeb17b6303fff0d939b32a77abf84af9a5"),
             0,
         );
     }
@@ -28456,7 +28472,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // > -1e-9；accepted=0）。
             // confirm: `/tmp/looseguard_A1001_1200_240_confirm.log`；重锚表见
             // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
-            Some("8c07f674348296990c671a11c2d26f38eaf44d4886ea405fd313822fc09c8a55"),
+            // **S7a 重锚（2026-12-13）**：安全读数与 HEAD 一致
+            // （proj=0 / sep_inf=0 / min=-3.553e-15m @seed1129 pair(0,4)，> -1e-9；accepted=0，cap=0）。
+            // 新值由本树实测（`/tmp/s7a-logs/after_A_1001.log`，本仓内不可自证）。
+            Some("fcaa92caf759cf8fc6e79dda4a035f9321afd120f543b0cd5a4ad716bfc37629"),
             0,
         );
     }
@@ -28482,7 +28501,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // 均 > -1e-9；accepted=0）。
             // confirm: `/tmp/looseguard_A1601_1800_240_confirm.log`；重锚表见
             // `openspec/changes/p1-motion-integration/notes/bug-0001-loose-liveness-guard.md` §5/§9.3。
-            Some("223b4ac0f0f43d20403d3119c09a28531a4fe184af2eae5062ddd209f14c44f6"),
+            // **S7a 重锚（2026-12-13）**：安全读数与 HEAD 一致
+            // （proj=0 / sep_inf=0；min=-8.438e-15m @seed1603、-5.773e-15m @seed1691，> -1e-9；
+            // 2/200 ≤5cm；accepted=0，cap=0）。新值由本树实测
+            // （`/tmp/s7a-logs/after_A_1601.log`，本仓内不可自证）。
+            Some("10ad81ae97aff27ae9656b5b02d6730d2cf5dac30a38bcb4d3891fc4e0a18be9"),
             0,
         );
     }
