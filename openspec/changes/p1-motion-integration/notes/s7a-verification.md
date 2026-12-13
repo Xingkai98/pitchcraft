@@ -37,7 +37,7 @@
 | `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` | PASS | adjacent 34,561 对 / 40 断点 / class0=40 / max 0.195520 / unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0 |
 | `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，1046s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
 | `cargo test --test p124_intent_observations` | PASS | 同 t / 同 basis / 相邻 push |
-| `cargo test --test p15_behavior_observation`（release） | PASS | 14 tests |
+| `cargo test --release --test p15_behavior_observation` | PASS（12 passed / 0 failed / 2 ignored，3397s） | canary/终场/争抢/重开/gap 与 recorder on-off 全绿 |
 | `cargo test --test realism l2_beat_gap_allowed_set_is_exact` | PASS | — |
 | `cargo test --release --test realism l2_cross_event_invariants` | PASS | 300 seed；`beat_dt_violations=0`、`n_open_play_beats>0` |
 | `cargo test --lib s3c_terminal_no_beats_after_dur_and_last_short_dt` | PASS | dur-ending（30.07）+ suppress（55.8；55.7 Highlight→RestartPrep）两分支 |
@@ -67,9 +67,17 @@
 
 完整值见代码常量。A 五窗 expected_digest 的 before/after 见 §5。
 
-## 4. 默认套件失败清单
+## 4. 默认套件与 p124 复跑
 
-TBD
+**p124 首跑（release，默认并行）**：`34 passed; 1 failed; 2 ignored; finished in 3278.78s`，
+唯一红 `identical_inputs_produce_byte_identical_output`。失败详情里两段 Markdown **逐字节
+相同，只有 provenance 的 `| worktree_dirty |` 一行从 `false` 变 `true`**：
+该测试在两次 `render_artifacts()` 之间会真跑 `git status --porcelain`，而本会话在两次
+渲染之间编辑了未提交的 `notes/s7a-verification.md`。⇒ 是**工作树状态翻转**，不是 S7a
+行为差异。单独复跑该测试（冻结输入）已 PASS（304.81s，`/tmp/s7a-logs/p124_single.log`）。
+在**干净工作树**上复跑整个 p124 文件（不再并发写工作树）见下表。
+
+默认套件（release）：TBD。
 
 ## 5. A 五窗（before → after）
 
@@ -104,4 +112,4 @@ TBD
 | M4 恢复终场 drain emit | `terminal_drain_emit_segment_is_noop_in_segment_mode` | **FAILED**（source scan，17.04s）；revert 后 ok（行为侧 drain 仍 0 beat，见 preflight §4） |
 | M5 p15 顺序（`suspend(false)` 提前到 finalize 前） | `p15_compaction_boundary_is_actually_registered` | **FAILED**（0.00s，源扫描）；revert 后 ok |
 | M6 高亮 D snapshot.ball 用规划终点（删 `ball_boundary` 赋值） | `highlight_d_snapshot_ball_is_boundary_not_planned_endpoint` | **FAILED**（0.00s）；revert 后 ok |
-| M7 改一条非 beat 事件（final whistle `half_time`→`full_time`） | `s7a_nonbeat_event_digest_matches_head` | PENDING（主树 release 缓存） |
+| M7 改一条非 beat 事件（final whistle `half_time`→`full_time`） | `s7a_nonbeat_event_digest_matches_head` | **FAILED**（5.84s）；revert 后 ok（40.48s，release） |
