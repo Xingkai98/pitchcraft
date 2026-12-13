@@ -196,6 +196,8 @@
 
 - [ ] 6.35 **“像真实足球”评价计划（2026-12-14）**：`notes/realism-evaluation-plan.md`（综合 3 份独立 lens；用户长期指令）。原则：versioned metric vector + hard invariants + blind human acceptance + real comparison；`like-football` 永远 report-only；report/ratchet/gate registry + 守卫测试；missing artifact = unverifiable。结构向量（ball travel/static、turn120/m、accel tails、event mix、formation）先 admission study（22 real vs ≥30 held-out seeds，AUC/permutation/LOO/zero-dist）再谈升门；双锚 Metrica/SC-allPoints 不混用。盲测 48 clips S9b screen、120 为 indistinguishability claim，3 裁判、60fps CFR、known-bad control、paired A/B。S9a=1 seed×5min 用户 Go/No-Go block S8b；S8b=200-seed L1+corpus；S9b=最终 Go/No-Go。已知 gap：P38 ratchet 7/7 vs panel P1/P3a/P5 红、panel 校准 stale、baseline 缺 provenance、无视频工具。**6.35 不勾选；S8a/S8b/S9a/S9b 落地时按此计划实现。**
 
+- [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v15.1 supersedes v12/v13/v14 作为 S7b active contract；v12 bytes 不变（annotated `84c00380…` 仅 pre-v15.1 快照）。三 lens PASS：mechanism/gate v15.1、process v15。设计：A″/A3+S1、C″/C1+precision=true、B″ 负对照；gate-8 拆 end shot-y 0.30 / no-sep 0.25 / K_i max-form / sep 0.80 guard / carrier agg 0.10 / max_abs_y 0.60；G3 band 4.203125、no-exclusion 0.9737 gate of record、C″ 重测；fresh pilot 6881–6883、calibration 6801–6840+6880、selection 6901–6940、extension 6941–6980、terminal 7001–7200、7201–7500 reserved。**Design freeze 只含设计 artifacts；probe freeze（fresh probe/hook/decomposition/analyzer/self-test/manifest/hashes）与 pilot 下一步。6.36 不勾选；S7b-engine/viewer 未开始。**
+
 ## 7. 收尾
 
 - [ ] 7.1 更新 #170 与本 change 的 design 批准记录

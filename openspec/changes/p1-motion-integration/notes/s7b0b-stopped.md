@@ -146,3 +146,15 @@ separation contacts or zero 0.12/0.5 observations is STOP, not a pass.
   consumed 7201–7220 window.
 
 `tasks.md` 6.34 remains unchecked; S7b-engine/viewer remain unstarted.
+
+## 6. v15.1 design freeze（2026-12-14）
+
+S7b-0b 的 STOP 之后，mechanism-first 路径已冻结为
+`notes/s7b-prereg-v15.1.md`（sha256 `a6f93662…`；changelog
+`notes/s7b-prereg-v15.1-changelog.md`；签收
+`notes/s7b-prereg-v15.1-signoff.md`），supersedes v12/v13/v14 作为 S7b
+active contract，v12 prereg 字节保持不变（annotated `84c00380…` 仅留作
+pre-v15.1 快照）。设计冻结只含设计 artifacts；probe freeze 与 pilot
+6881–6883 是下一步。selection/terminal（6901–6940 / 7001–7200）在
+pilot、calibration、separation-mechanism sign-off、baseline 与 threshold
+签收前不得运行；7201–7500 reserved；S6 仍 STOPPED。
