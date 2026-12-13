@@ -1,8 +1,10 @@
 # S7b 预注册 v5（C1a：ShotSetup/shot_expiry 连续化 + 行为重锚）
 
-> 状态：**v5 CANDIDATE — 已并入 v4 两路复核 13 条修正；S7A_FINAL_SHA 已定，仍未冻结**。
-> 本文件只写 `/tmp/s7b-prereg-v5.md`，不改仓库、不跑长测试。
-> v4→v5 的 13 条映射见 `/tmp/s7b-prereg-v5-changelog.md`。
+> 状态：**FROZEN — v5（base `S7A_FINAL_SHA=a7775211…`，2026-12-14）**；冻结 commit `a8751f3`，
+> tasks 6.33 声明冻结。S7b-0 STOP 执行记录与偏差见 `notes/s7b0-stopped.md` 与
+> `notes/probes/s7b0/s7b0-report.md` §0 ERRATA（2026-12-14）：**STOP 维持；v5 候选 ID 不得用于严格评分；
+> 修正门物理下机制 A 仍可行；需 v6**。本次只改状态头，不改下方冻结门文本/阈值。
+> 入库副本取代原 `/tmp/s7b-prereg-v5.md`；v4→v5 的 13 条映射见 `notes/s7b-prereg-changelog.md`。
 > 上游：S7 冻结预注册 `.../p1-motion-integration/notes/s7-prereg.md`（**S7-prereg**）；S7a 验证记录
 > `.../notes/s7a-verification.md`（**S7a-note**）。
 >
