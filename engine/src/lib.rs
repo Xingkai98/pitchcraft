@@ -3341,16 +3341,48 @@ struct MotionProbe {
     drive_state_shot_setup_without_carrier: u64,
     #[cfg(all(test))]
     drive_state_counts: [u64; 6],
-    /// `emit_segment(..., None)` 在 `segment_mode` 下按来源计数（S7a allowlist 仅
-    /// shot_expiry_flush / ShotSetup；drain 已删除）。
+    /// 发射前第二扫描（`emit_segment`）的独立计数：证明 shot_setup 不变量在该点也被检查。
+    #[cfg(all(test))]
+    drive_state_emit_checks: u64,
+    #[cfg(all(test))]
+    drive_state_emit_invalid: u64,
+    #[cfg(all(test))]
+    drive_state_emit_shot_setup_coexist: u64,
+    #[cfg(all(test))]
+    drive_state_emit_shot_setup_without_carrier: u64,
+    /// `emit_segment(..., None)` 在 `segment_mode` 下按 **pending beat 来源** 计数
+    /// （与 preflight §7.C 同口径：ShotSetup drive / shot_window / flush / drain / other）。
     #[cfg(all(test))]
     emit_none_total: u64,
     #[cfg(all(test))]
-    emit_none_allow_shot_setup: u64,
+    emit_none_drive: u64,
     #[cfg(all(test))]
-    emit_none_allow_shot_expiry_flush: u64,
+    emit_none_shot_window: u64,
+    #[cfg(all(test))]
+    emit_none_flush_origin: u64,
+    #[cfg(all(test))]
+    emit_none_drain: u64,
+    /// 归因佐证：由 `shot_expiry_flush` 调用点 flush 的 None emit 数（这些 pending beat
+    /// 的来源仍是 shot_window；flush_origin 必须为 0）。
+    #[cfg(all(test))]
+    emit_none_flush_call_site: u64,
     #[cfg(all(test))]
     emit_none_other: u64,
+    /// `predictive_adjust_at_decision` 入口的球位（t, ball_pos）：证明快照后已在
+    /// predictive 之前恢复 `ball_planned`（F4）。
+    #[cfg(all(test))]
+    predictive_ball_inputs: Vec<(f64, (f64, f64))>,
+    /// 由首段锚点强制发出的 main/ball 的段起点（F9 稳定窗选择用；与 main 计数独立）。
+    #[cfg(all(test))]
+    forced_anchor_beats: Vec<f64>,
+    /// 终场 drain 路径探针（F5）：helper 调用数 / 固定点循环 finalize 次数 /
+    /// 被丢弃的 pending beat 数。证明 drain 在测试 seed 上确实执行（防空转）。
+    #[cfg(all(test))]
+    terminal_drain_calls: u64,
+    #[cfg(all(test))]
+    terminal_drain_finalizes: u64,
+    #[cfg(all(test))]
+    terminal_drain_pending_dropped: u64,
     /// 被抑制的重开判定段边界（segment start, kind_before, kind_after）。
     #[cfg(all(test))]
     suppressed_boundaries: Vec<(f64, u8, u8)>,
@@ -3565,6 +3597,11 @@ struct MatchState {
     /// corner/throw-in/free-kick/dead-ball/restart 等 emit/finalize/advance 内部只能写这里，
     /// 不得直接 push beat。`emit_segment` 在边界所有非 beat 事件之后 take 并 push 一次。
     pending_beat: Option<BeatPayload>,
+    /// S7a 测试探针：本边界 pending beat 的**来源**（0 none / 1 ShotSetup drive /
+    /// 2 shot_window / 3 shot_expiry_flush / 4 drain / 5 other）。`set_pending_beat`
+    /// 默认记 5；射门推进/窗口创建者显式覆盖。仅测试构建存在，不参与生产行为。
+    #[cfg(all(test))]
+    pending_beat_origin: u8,
     /// C1a S2b：分离插桩汇总（只累加；不参与几何/事件/RNG；S5a 才消费）。
     separation_tally: SeparationTally,
 }
@@ -3756,6 +3793,8 @@ impl MatchState {
             target_action: [ActionKind::Run; 22],
             target_mode: [MotionMode::Run; 22],
             pending_beat: None,
+            #[cfg(all(test))]
+            pending_beat_origin: 0,
             separation_tally: SeparationTally::default(),
         }
     }
@@ -3773,6 +3812,11 @@ impl MatchState {
         ball: Option<BallState>,
         movers: Vec<Mover>,
     ) {
+        #[cfg(all(test))]
+        {
+            // 默认来源 other；ShotSetup drive / shot_window 创建者在调用后覆盖。
+            self.pending_beat_origin = 5;
+        }
         match self.pending_beat.as_mut() {
             None => {
                 self.pending_beat = Some(BeatPayload { main, ball, movers, dt: None });
@@ -4415,8 +4459,19 @@ fn finalize_terminal_at_dur(
     dur: f64,
     obs: &mut observation::BehaviorObservationRecorder,
 ) {
+    #[cfg(all(test))]
+    {
+        st.motion_probe.terminal_drain_calls += 1;
+    }
     while st.highlight.is_some() {
         finalize_highlight(st, rng, events, dur, obs);
+        #[cfg(all(test))]
+        {
+            st.motion_probe.terminal_drain_finalizes += 1;
+            if st.pending_beat.is_some() {
+                st.motion_probe.terminal_drain_pending_dropped += 1;
+            }
+        }
         // 排空期不得留下任何待发 beat（drain beat 已删除；C1b 由终态缓存接管）。
         st.pending_beat = None;
     }
@@ -4714,7 +4769,8 @@ fn scheduler_advance(
                 st.motion_probe.drive_state_shot_setup_coexist += 1;
                 st.motion_probe.drive_state_shot_setup_coexist_masks[mask] += 1;
             }
-            if st.carrier < 0 {
+            let c = st.carrier;
+            if c < 0 || c as usize >= 22 || st.sent_off[c as usize] {
                 st.motion_probe.drive_state_shot_setup_without_carrier += 1;
             }
         }
@@ -4722,7 +4778,8 @@ fn scheduler_advance(
     }
     debug_assert!(
         !st.segment_mode || drive_state_invariant_ok(st),
-        "DriveState 不变量失败（四 Option overlap / 无 carrier 且无状态 / 无解释 shot_setup 共存）"
+        "DriveState 不变量失败（四 Option overlap / 无 carrier 且无状态 / \
+         shot_setup 与四态共存或 carrier 非法）"
     );
     let hl_before = st.highlight.as_ref().map(|h| (h.t_start, h.t_end));
     // P31 D3 liveness：停滞计时按 **decision 窗口** 推进。D2.2 的阶段顺序是
@@ -4871,7 +4928,6 @@ fn scheduler_advance(
             .as_ref()
             .map(|h| h.participants.iter().map(|(id, _)| *id).collect())
             .unwrap_or_default();
-        let capture_ball = st.ball_pos;
         st.ball_pos = ball_boundary;
         obs.observe_state(
             observation::ObservedTime::state_commit(s),
@@ -4879,13 +4935,13 @@ fn scheduler_advance(
             st.ball_pos,
             &frozen,
         );
-        st.ball_pos = capture_ball;
         obs.observe_intent(observation::ObservedTime::state_commit(s), intent_state_of(st));
+        // **唯一 restore 点**：快照/intent 之后、predictive/积分之前恢复规划球位。
+        // （F4：删除本行必须让 predictive 入口的球位变红。）
+        st.ball_pos = ball_planned;
     }
 
     // ---- D. 段推进 + 统一 beat flush（终场段允许短 dt；s >= dur 由外层循环停止）----
-    // 先恢复规划球位：快照的临时边界球位只在快照调用内生效。
-    st.ball_pos = ball_planned;
     let next_s = match kind_after {
         SegmentState::OpenPlay => {
             if st.shot_expiry_flush {
@@ -5163,6 +5219,21 @@ fn drive_state_invariant_ok(st: &MatchState) -> bool {
     if drive_state_option_overlap(st) != 0 {
         return false;
     }
+    // shot_setup 是第五个状态位：必须与四状态 Option 互斥，且必须有合法 carrier
+    // （id 在 0..22 且未罚下）。任何共存/缺 carrier 都是未解释形态。
+    if st.shot_setup.is_some() {
+        if st.highlight.is_some()
+            || st.loose.is_some()
+            || st.dead_ball.is_some()
+            || st.restart_prep.is_some()
+        {
+            return false;
+        }
+        let c = st.carrier;
+        if c < 0 || c as usize >= 22 || st.sent_off[c as usize] {
+            return false;
+        }
+    }
     // 无 carrier、无四状态 Option、无 shot_setup ⇒ 不得静默归 OpenPlay。
     st.carrier >= 0
         || st.highlight.is_some()
@@ -5170,6 +5241,32 @@ fn drive_state_invariant_ok(st: &MatchState) -> bool {
         || st.dead_ball.is_some()
         || st.restart_prep.is_some()
         || st.shot_setup.is_some()
+}
+
+/// S7a 测试探针：**发射前第二扫描**（`emit_segment` 调用）的独立计数。抽成函数供合成
+/// 测试直接调用（避免 debug 构建下 `debug_assert!` 先 panic），保证测的就是 emit 点扫描。
+#[cfg(all(test))]
+fn probe_drive_state_emit_scan(st: &mut MatchState) {
+    if !st.segment_mode {
+        return;
+    }
+    st.motion_probe.drive_state_emit_checks += 1;
+    if !drive_state_invariant_ok(st) {
+        st.motion_probe.drive_state_emit_invalid += 1;
+    }
+    if st.shot_setup.is_some() {
+        let mask = st.highlight.is_some() as usize
+            | ((st.loose.is_some() as usize) << 1)
+            | ((st.dead_ball.is_some() as usize) << 2)
+            | ((st.restart_prep.is_some() as usize) << 3);
+        if mask != 0 {
+            st.motion_probe.drive_state_emit_shot_setup_coexist += 1;
+        }
+        let c = st.carrier;
+        if c < 0 || c as usize >= 22 || st.sent_off[c as usize] {
+            st.motion_probe.drive_state_emit_shot_setup_without_carrier += 1;
+        }
+    }
 }
 
 fn state_key_of(st: &MatchState) -> StateKey {
@@ -7440,6 +7537,8 @@ fn integrate_open_play_segment(
             action: st.target_action[id].as_str().to_string(),
         });
     }
+    #[cfg(all(test))]
+    let forced_anchor = st.open_play_main_anchor_pending || st.anchor_pending;
     let main = if carrier >= 0 && (carrier as usize) < 22 && !st.sent_off[carrier as usize] {
         let cid = carrier as usize;
         let end_m = st.motion[cid].pos_m;
@@ -7468,6 +7567,10 @@ fn integrate_open_play_segment(
         st.carrier_from = (m.x2, m.y2);
         // S7a：唯一稀疏判据（key+epoch）在**实际发射**后更新；顺带消费首段锚点。
         note_main_ball_emitted(st);
+        #[cfg(all(test))]
+        if forced_anchor {
+            st.motion_probe.forced_anchor_beats.push(s);
+        }
     }
     for m in &movers {
         st.last_emitted[m.id as usize] = (m.to_x, m.to_y);
@@ -8303,6 +8406,8 @@ fn predictive_adjust_at_decision(
     dur: f64,
     kind: SegmentState,
 ) {
+    #[cfg(all(test))]
+    st.motion_probe.predictive_ball_inputs.push((t, st.ball_pos));
     if kind == SegmentState::RestartPrep {
         restart_prep_predictive_adjust(st, t, dur);
     } else {
@@ -8649,6 +8754,10 @@ fn integrate_continuous_segment(
     st.set_pending_beat(main, ball, movers);
     if emitted_main_ball {
         note_main_ball_emitted(st);
+        #[cfg(all(test))]
+        if anchor {
+            st.motion_probe.forced_anchor_beats.push(s);
+        }
     }
     emit_segment(st, events, s, Some(dt));
 }
@@ -8677,13 +8786,14 @@ fn integrate_or_legacy(_st: &mut MatchState, _s: f64, _dt: f64) {
 /// 重开判定段（finalize 进入 restart_prep、corner/throw-in 等）不写 pending → 不产 beat。
 fn emit_segment(st: &mut MatchState, events: &mut Vec<Event>, s: f64, dt: Option<f64>) {
     // C1a S7a：发射前的**第二扫描点**（preflight 只扫了 scheduler 入口）。
+    // 独立计数（不改写 scheduler 入口的 drive_state_* 口径）：若非法状态在 decision 后
+    // 才出现（persist 到 emit 点），必须在这里也被抓到。
     #[cfg(all(test))]
-    if st.segment_mode && !drive_state_invariant_ok(st) {
-        st.motion_probe.drive_state_invalid += 1;
-    }
+    probe_drive_state_emit_scan(st);
     debug_assert!(
         !st.segment_mode || drive_state_invariant_ok(st),
-        "DriveState 不变量失败（emit_segment 发射前）"
+        "DriveState 不变量失败（emit_segment 发射前：四 Option overlap / 无 carrier 且无状态 / \
+         shot_setup 与四态共存或 carrier 非法）"
     );
     if let Some(mut p) = st.pending_beat.take() {
         // C1a S3c：连续状态段一律携带段长（design D2.3 `dt ∈ {0.1,0.2}` / 终场短段）；
@@ -8703,12 +8813,20 @@ fn emit_segment(st: &mut MatchState, events: &mut Vec<Event>, s: f64, dt: Option
             ));
             if st.segment_mode && p.dt.is_none() {
                 st.motion_probe.emit_none_total += 1;
-                match st.beat_emit_source {
-                    1 => st.motion_probe.emit_none_allow_shot_expiry_flush += 1,
-                    2 => st.motion_probe.emit_none_allow_shot_setup += 1,
+                if st.beat_emit_source == 1 {
+                    // 归因佐证：flush 调用点只 flush 窗口创建的 pending beat，
+                    // 不改变其来源（preflight §7.C 把 261 条记 shot_window）。
+                    st.motion_probe.emit_none_flush_call_site += 1;
+                }
+                match st.pending_beat_origin {
+                    1 => st.motion_probe.emit_none_drive += 1,
+                    2 => st.motion_probe.emit_none_shot_window += 1,
+                    3 => st.motion_probe.emit_none_flush_origin += 1,
+                    4 => st.motion_probe.emit_none_drain += 1,
                     _ => st.motion_probe.emit_none_other += 1,
                 }
             }
+            st.pending_beat_origin = 0;
         }
         events.push(beat_event(s, p.dt, p.main, p.ball, p.movers));
     }
@@ -10489,6 +10607,10 @@ fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut
         speed: 0.0, touch_freq: 1.5,
     }, false);
     st.set_pending_beat(Some(main), None, movers);
+    #[cfg(all(test))]
+    {
+        st.pending_beat_origin = 2; // shot_window（进窗口 / hold / expiry 转）
+    }
 }
 
 /// P9/P29 射门推进 + 起脚窗口（D1 两相状态机）。
@@ -10521,6 +10643,12 @@ fn advance_shot_setup(
         // 到达目标距离 / 步数耗尽 → 进入起脚窗口（**不立即射**，D1）
         enter_shot_window(st, dist);
         emit_shot_window_beat(st, rng, events, t);
+        #[cfg(all(test))]
+        {
+            // 本 beat 描述的是**刚结束的 drive 段**（进窗口发生在 tick 末）；preflight
+            // §7.C 按段开始时的相位分类，故 enter tick 记 drive，不记 shot_window。
+            st.pending_beat_origin = 1;
+        }
         return;
     }
     // 精确落点：步长 = min(5m, 剩余到目标的距离)。S2c：纯米制步进（与 planner 同口径），
@@ -10541,6 +10669,10 @@ fn advance_shot_setup(
         speed: CARRIER_SPEED_MS, touch_freq: 1.5,
     }, false);
     st.set_pending_beat(Some(main), None, movers);
+    #[cfg(all(test))]
+    {
+        st.pending_beat_origin = 1; // ShotSetup drive（推进相）
+    }
 }
 
 /// P29 起脚窗口的一个决策 tick（D1/D2/D3）。
@@ -17121,33 +17253,70 @@ mod tests {
 
     #[test]
     fn p6_restart_prep_ball_anchor() {
-        // RestartPrep 准备期：角球发球前球停在角旗（beat.ball 静止 x==x2 且 y==y2）
-        let cfg = MatchConfig::default_();
+        // Restart{Prep} 稀疏合同：**首个已发准备段**携带静止 ball（loose:true，
+        // x==x2、y==y2），其后稳定段省略。窗口不能是任意早期球拍；这里用**本次 restart
+        // 的连续 prep beat 运行窗口**：从角球发球 pass 向前收集紧邻的 kind==4
+        // （RestartPrep）beat 连续段，取其中**最早**一条 = 本次 restart_prep 的首个
+        // 已发准备段（判定段被 suppress，故不是它）。
         for seed in 1..120u64 {
-            let s = simulate(seed, cfg);
-            if let Some(corner) = find_pass_detail(&s, "corner") {
-                let evts = json_events(&s);
-                let idx = evts.iter().position(|e| *e == corner).unwrap();
-                // S7a：Restart{Prep} 只在**首个**准备段发静止 ball，其后稳定段省略。
-                // 角球准备可能持续 >8 条 beat（seed1 实测首个 prep beat 在发球前 75 条），
-                // 故不能在 8 条窗口内找「最近的 prep beat」。改为找发球前**最近的带球位
-                // beat**：准备期起点晚于此前的 Loose 球，故它必是首个准备段锚点。
-                // （2026-12-13 默认套件红后迁移；理由见 notes/s7a-verification.md §4。）
-                let prep = evts.iter().take(idx).rev().find(|e| {
-                    type_of(e) == "beat" && e.contains("\"ball\":{")
-                });
-                assert!(prep.is_some(), "角球发球前应有带球位的 beat");
-                let p = prep.unwrap();
-                let bx = json_num(p, "x").unwrap();
-                let by = json_num(p, "y").unwrap();
-                let bx2 = json_num(p, "x2").unwrap();
-                let by2 = json_num(p, "y2").unwrap();
-                assert_eq!(bx, bx2, "准备期球应静止（x==x2）: {}", p);
-                assert_eq!(by, by2, "准备期球应静止（y==y2）: {}", p);
-                return;
+            let (events, probe) = probe_run_full(seed, 5400.0);
+            let Some(pass_idx) = events.iter().position(|e| {
+                e.type_ == EventType::Pass && e.detail.as_deref() == Some("corner")
+            }) else {
+                continue;
+            };
+            let kind_of = |t: f64| {
+                probe
+                    .beat_segment_kinds
+                    .iter()
+                    .find(|(bt, _)| (*bt - t).abs() <= 1e-9)
+                    .map(|(_, k)| *k)
+            };
+            // 逆序收集紧邻 pass 的 prep beat 连续段；遇到非 prep beat 即停。
+            let mut prep_run: Vec<&Event> = Vec::new();
+            for e in events[..pass_idx].iter().rev() {
+                if e.type_ != EventType::Beat {
+                    continue;
+                }
+                if kind_of(e.t) == Some(4) {
+                    prep_run.push(e);
+                } else {
+                    break;
+                }
             }
+            if prep_run.is_empty() {
+                continue; // 该 seed 的 prep beat 全被抑制（稀疏合法）；换下一个角球 seed
+            }
+            let first = *prep_run.last().expect("prep_run 非空");
+            let ball = first
+                .ball
+                .as_ref()
+                .unwrap_or_else(|| panic!("seed {seed}: 本次 restart 首个 prep beat 无 ball"));
+            assert!(
+                ball.loose,
+                "seed {seed}: 首个 prep beat 的 ball 必须 loose:true"
+            );
+            assert_eq!(
+                ball.x, ball.x2,
+                "seed {seed}: 准备期球应静止（x==x2），t={}",
+                first.t
+            );
+            assert_eq!(
+                ball.y, ball.y2,
+                "seed {seed}: 准备期球应静止（y==y2），t={}",
+                first.t
+            );
+            println!(
+                "[p6 prep-anchor] seed={seed} corner_t={} prep_run={} first_prep_t={} ball=({},{})",
+                events[pass_idx].t,
+                prep_run.len(),
+                first.t,
+                ball.x,
+                ball.y,
+            );
+            return;
         }
-        panic!("没有任何 seed 产出角球发球");
+        panic!("没有任何 seed 产出带首个 prep beat 的角球发球");
     }
 
     #[test]
@@ -24315,11 +24484,30 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     fn terminal_drain_emit_segment_is_noop_in_segment_mode() {
         for seed in [3u64, 7, 16, 21, 36, 40] {
             let (events, probe) = probe_run(seed, 300.0, false);
+            println!(
+                "[terminal-drain] seed={seed} calls={} finalizes={} pending_dropped={}",
+                probe.terminal_drain_calls,
+                probe.terminal_drain_finalizes,
+                probe.terminal_drain_pending_dropped,
+            );
+            // F5：证明 drain 路径确实执行（不是「删除后空跑」）。
+            assert!(
+                probe.terminal_drain_calls >= 1,
+                "seed {seed}: finalize_terminal_at_dur 未被调用（测试空转）"
+            );
+            assert!(
+                probe.terminal_drain_finalizes >= 1,
+                "seed {seed}: drain 固定点循环未执行（无悬空高亮被 finalize，测试空转）"
+            );
             assert!(
                 !events
                     .iter()
                     .any(|e| e.type_ == EventType::Beat && e.t >= 300.0 - 1e-9),
                 "seed {seed}: drain 期产出了 t≥dur 的 beat"
+            );
+            assert_eq!(
+                probe.emit_none_drain, 0,
+                "seed {seed}: drain 来源的 None beat 仍存在"
             );
             assert_eq!(
                 probe.emit_none_other, 0,
@@ -25622,6 +25810,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     #[test]
     fn production_emit_segment_never_none_in_segment_mode() {
         const LEGACY: [u64; 8] = [198, 175, 193, 157, 135, 222, 98, 114];
+        // preflight §7.C 的**来源**分布（不是 emit 调用点分布）。
+        const DRIVE: [u64; 8] = [163, 153, 162, 121, 112, 164, 69, 87];
+        const WINDOW: [u64; 8] = [35, 22, 31, 36, 23, 58, 29, 27];
+        // 归因佐证：由 shot_expiry_flush 调用点 flush、但来源仍是 shot_window 的条数。
+        const FLUSH_CALL_SITE: [u64; 8] = [5, 2, 3, 6, 3, 11, 5, 5];
         for (i, seed) in (1u64..=8).enumerate() {
             let (events, probe) = probe_run(seed, 5400.0, false);
             let legacy_events = events
@@ -25633,28 +25826,63 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                         && decision_due(e.t)
                 })
                 .count() as u64;
+            println!(
+                "[emit-src origin] seed={seed} total={} drive={} window={} \
+                 flush_origin={} drain={} other={} flush_call_site={} legacy={legacy_events}",
+                probe.emit_none_total,
+                probe.emit_none_drive,
+                probe.emit_none_shot_window,
+                probe.emit_none_flush_origin,
+                probe.emit_none_drain,
+                probe.emit_none_other,
+                probe.emit_none_flush_call_site,
+            );
             assert_eq!(
                 probe.emit_none_other, 0,
-                "seed {seed}: segment_mode 下出现 {} 条非 allowlist 的 None emit",
+                "seed {seed}: segment_mode 下出现 {} 条 other 来源的 None emit",
                 probe.emit_none_other
+            );
+            // F1 停止线：来源分布必须逐 seed 等于 preflight §7.C；flush/drain 来源必须 0。
+            // shot_expiry_flush 只是**发射点**：它 flush 的 pending beat 由 shot_window
+            // 创建（归 shot_window），不得改记为 flush 来源。
+            assert_eq!(
+                probe.emit_none_flush_origin, 0,
+                "seed {seed}: 出现 {} 条 flush 来源的 None beat（S7a 不允许）",
+                probe.emit_none_flush_origin
+            );
+            assert_eq!(
+                probe.emit_none_drain, 0,
+                "seed {seed}: 出现 {} 条 drain 来源的 None beat（终场 drain 已删除）",
+                probe.emit_none_drain
+            );
+            assert_eq!(
+                probe.emit_none_drive, DRIVE[i],
+                "seed {seed}: ShotSetup drive 来源 {} != preflight {}",
+                probe.emit_none_drive, DRIVE[i]
+            );
+            assert_eq!(
+                probe.emit_none_shot_window, WINDOW[i],
+                "seed {seed}: shot_window 来源 {} != preflight {}",
+                probe.emit_none_shot_window, WINDOW[i]
             );
             assert_eq!(
                 probe.emit_none_total,
-                probe.emit_none_allow_shot_setup
-                    + probe.emit_none_allow_shot_expiry_flush,
-                "seed {seed}: None emit 计数与 allowlist 不一致"
-            );
-            // shot_expiry_flush 也是 allowlist 成员（它 flush 的 pending beat 来自射门窗口，
-            // 是 S7a 不动 legacy 发射路径的真实 None beat）；本门只要求 other=0 且
-            // total == ShotSetup + flush == 事件流 legacy D beat 数。
-            assert!(
-                probe.emit_none_allow_shot_setup > 0,
-                "seed {seed}: ShotSetup None emit 为 0——allowlist 空转"
+                probe.emit_none_drive + probe.emit_none_shot_window,
+                "seed {seed}: total 与 drive+window 不一致"
             );
             assert_eq!(
                 probe.emit_none_total, legacy_events,
                 "seed {seed}: None emit 数 {}({}) != 事件流 legacy D beat 数 {legacy_events}",
                 probe.emit_none_total, LEGACY[i]
+            );
+            assert_eq!(
+                probe.emit_none_flush_call_site, FLUSH_CALL_SITE[i],
+                "seed {seed}: flush 调用点归因佐证 {} != 实测基线 {}",
+                probe.emit_none_flush_call_site, FLUSH_CALL_SITE[i]
+            );
+            assert!(
+                probe.emit_none_flush_call_site <= probe.emit_none_shot_window,
+                "seed {seed}: flush 调用点数超过 shot_window 来源数"
             );
         }
     }
@@ -25681,6 +25909,23 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 "seed {seed}: shot_setup 与四状态 Option 共存（mask 直方图 {:?}）——                 未解释，STOP 回 design",
                 probe.drive_state_shot_setup_coexist_masks
             );
+            // 发射前第二扫描必须真的执行且干净（独立口径，不与入口计数混算）。
+            assert!(
+                probe.drive_state_emit_checks > 0,
+                "seed {seed}: emit 前扫描从未执行"
+            );
+            assert_eq!(
+                probe.drive_state_emit_invalid, 0,
+                "seed {seed}: emit 前扫描发现非法 DriveState/shot_setup"
+            );
+            assert_eq!(
+                probe.drive_state_emit_shot_setup_coexist, 0,
+                "seed {seed}: emit 前扫描发现 shot_setup 与四态共存"
+            );
+            assert_eq!(
+                probe.drive_state_emit_shot_setup_without_carrier, 0,
+                "seed {seed}: emit 前扫描发现 shot_setup 无合法 carrier"
+            );
             if seed == 1 {
                 seed1_counts = probe.drive_state_counts;
                 println!(
@@ -25694,6 +25939,58 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         assert!(seed1_counts[3] > 0, "Highlight 计数为 0");
         assert!(seed1_counts[4] > 0, "Restart{{Prep}} 计数为 0");
         assert!(seed1_counts[5] > 0, "Restart{{Dead}} 计数为 0（seed1 整场应有 Dead 覆盖）");
+    }
+
+    /// F3：合成非法 `shot_setup` 状态** persist 到 emit 点**，第二扫描必须报红；
+    /// 同时用源级钉住 `emit_segment` 确实调用同一扫描函数。
+    #[test]
+    fn shot_setup_invariant_is_enforced_at_emit_scan() {
+        // (a) shot_setup 与 loose 共存（合法 carrier 也存在）。
+        let mut st = s3c_match_state();
+        st.carrier = 7;
+        st.shot_setup = Some(ShotSetup::new(10.0, false));
+        st.loose = Some(LooseBall {
+            pos: (0.5, 0.5),
+            dir: (0.0, 0.0),
+            speed: 0.0,
+            chaser: 7,
+            ticks: 0,
+            stale_ticks: 0,
+            battle: None,
+        });
+        assert!(
+            !drive_state_invariant_ok(&st),
+            "shot_setup + loose 共存必须非法"
+        );
+        probe_drive_state_emit_scan(&mut st);
+        assert_eq!(st.motion_probe.drive_state_emit_checks, 1);
+        assert_eq!(st.motion_probe.drive_state_emit_invalid, 1);
+        assert_eq!(st.motion_probe.drive_state_emit_shot_setup_coexist, 1);
+        assert_eq!(st.motion_probe.drive_state_emit_shot_setup_without_carrier, 0);
+
+        // (b) shot_setup 无合法 carrier。
+        let mut st = s3c_match_state();
+        st.carrier = -1;
+        st.shot_setup = Some(ShotSetup::new(10.0, false));
+        assert!(
+            !drive_state_invariant_ok(&st),
+            "shot_setup 无 carrier 必须非法"
+        );
+        probe_drive_state_emit_scan(&mut st);
+        assert_eq!(st.motion_probe.drive_state_emit_invalid, 1);
+        assert_eq!(st.motion_probe.drive_state_emit_shot_setup_without_carrier, 1);
+        assert_eq!(st.motion_probe.drive_state_emit_shot_setup_coexist, 0);
+
+        // `emit_segment` 必须调用同一扫描（防将来只保留 scheduler 入口检查）。
+        let src = include_str!("lib.rs");
+        let prod = src.split("#[cfg(test)]").next().expect("源文件应有生产段");
+        let i = prod.find("fn emit_segment(").expect("找不到 emit_segment");
+        let body = &prod[i..];
+        let end = body[1..].find("\nfn ").map(|k| k + 1).unwrap_or(body.len());
+        assert!(
+            body[..end].contains("probe_drive_state_emit_scan(st)"),
+            "emit_segment 未调用发射前 DriveState/shot_setup 第二扫描"
+        );
     }
 
     /// 把每名球员的目标钉在当前米制位置（零位移段），除非调用方另行覆盖。
@@ -25711,7 +26008,25 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     fn first_anchor_controlled_zero_displacement() {
         let (t0, t1, mains) = s7a_find_stable_controlled_window(1, 300.0)
             .expect("seed1/300s 中找不到 ≥1.0s 的零位移 Controlled 稳定窗——测试空转");
+        // 选择器用「carrier 边界位置逐位不变」定义稳定窗；main 计数在选定后独立统计。
         assert_eq!(mains, 1, "稳定窗 ({t0},{t1}) 应恰好一条 main");
+        let (events, _) = probe_run_full(1, 300.0);
+        let first = events
+            .iter()
+            .find(|e| e.type_ == EventType::Beat && (e.t - t0).abs() <= 1e-9)
+            .expect("稳定窗首拍缺失");
+        let main = first.main.as_ref().expect("稳定窗首拍应携带 main");
+        assert!(
+            (main.x - main.x2).abs() <= 1e-12 && (main.y - main.y2).abs() <= 1e-12,
+            "稳定窗首条 main 应零位移（x==x2,y==y2）"
+        );
+        assert!(
+            !first
+                .movers
+                .as_ref()
+                .map_or(false, |ms| ms.iter().any(|m| m.id == main.subject)),
+            "Controlled 下 carrier 不得进入 movers"
+        );
         println!("[s7a first-anchor controlled] window=({t0},{t1}) mains={mains}");
     }
 
@@ -25838,15 +26153,75 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             snap.ball, boundary_ball,
             "高亮 D 的 snapshot.ball 必须是边界球位（事件终点），不是规划终点"
         );
+        // F4：不能看 scheduler 返回后的 st.ball_pos（integrate 末尾会再写 h.ball_end，
+        // 把错误 restore 掩盖）。直接看 predictive 入口的球位输入。
+        let (_, ball_in) = st
+            .motion_probe
+            .predictive_ball_inputs
+            .iter()
+            .find(|(t, _)| (t - 0.5).abs() <= 1e-9)
+            .expect("predictive_adjust_at_decision 未记录 t=0.5 的球位输入");
         assert_eq!(
-            st.ball_pos, planned_ball,
-            "快照后积分/队形输入必须恢复 ball_planned（= h.ball_end）"
+            *ball_in, planned_ball,
+            "predictive 入口球位必须是已 restore 的规划球位（= h.ball_end），\
+             不是快照用的边界球位 {boundary_ball:?}"
         );
         let beat = events
             .iter()
             .find(|e| e.type_ == EventType::Beat && (e.t - 0.5).abs() <= 1e-9)
             .expect("高亮段应有 beat");
         assert!(beat.dt.is_some() && beat.ball.is_none(), "高亮 beat 无 ball 字段");
+    }
+
+    /// F8：统一 pre-C 入口投影块的 **OpenPlay** 分支必须真实覆盖——从高亮 finalize
+    /// 进入 OpenPlay（`state_changed`，非 decision 边界）时，若场上仍有过近对，必须在
+    /// 快照/beat.from 之前做一次 `A_MAX·SIM_DT²` 入口分离并记录 log。
+    #[test]
+    fn entry_projection_covers_open_play_state_changed() {
+        let mut st = s3c_match_state();
+        let receiver = 10i32;
+        let p = st.pos[receiver as usize];
+        st.carrier = 9;
+        set_ball_pos_norm(&mut st, p);
+        st.highlight = Some(s4_test_highlight(
+            0.4,
+            0.7,
+            vec![(receiver, p)],
+            HighlightOutcome::PassCaught { receiver, catch_pos: p },
+        ));
+        // 两个非参与者过近（~0.34m << 2.2m）；入口投影应把两者推开。
+        set_player_pos_norm(&mut st, 12, (0.50, 0.50));
+        set_player_pos_norm(&mut st, 13, (0.505, 0.50));
+        s7a_hold_targets(&mut st);
+        let mut rng = SeededRng::new(41);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let mut last_rng = None;
+        let before = st.motion_probe.entry_projection_triggers;
+        let s1 = scheduler_advance(&mut st, &mut rng, &mut events, 0.7, 30.0, &mut obs, &mut last_rng);
+        assert!(s1 > 0.7);
+        assert!(
+            st.motion_probe.entry_projection_triggers > before,
+            "OpenPlay state_changed 入口投影未触发（统一块可能丢了 OpenPlay 分支）"
+        );
+        let (_, pos_before, pos_after) = st
+            .motion_probe
+            .entry_projection_log
+            .iter()
+            .find(|(t, _, _)| (t - 0.7).abs() <= 1e-9)
+            .expect("t=0.7 OpenPlay 交接点未记录 entry_projection_log");
+        let d0 = motion::metric::distance_m(
+            motion::metric::norm_to_m(pos_before[12].0, pos_before[12].1),
+            motion::metric::norm_to_m(pos_before[13].0, pos_before[13].1),
+        );
+        let d1 = motion::metric::distance_m(
+            motion::metric::norm_to_m(pos_after[12].0, pos_after[12].1),
+            motion::metric::norm_to_m(pos_after[13].0, pos_after[13].1),
+        );
+        assert!(
+            d1 > d0 + 1e-6,
+            "OpenPlay 入口投影未把过近对推开：before={d0:.6} after={d1:.6}"
+        );
     }
 
     /// 高亮 finalize 后首个 Controlled 段即使零位移也强制发 main；carrier 不在 movers。
@@ -25946,8 +26321,9 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         println!("[s7a sparse] window=({t0},{t1}) mains={mains}");
     }
 
-    /// 找 seed/dur 内一个 ≥1.0s 的 Controlled 稳定窗：首段 main 零位移，窗内其余段
-    /// 不再发 main（movers 缺席代表零位移被省略）。
+    /// 找 seed/dur 内一个 ≥1.0s 的 Controlled 稳定窗。**选择判据与 main 计数无关**：
+    /// 首段是零位移 main，且其后同一 Controlled run 内 carrier 的边界位置逐位不变
+    /// （用 `boundary_positions`）；选定窗口后才独立统计窗内 main 数并返回。
     fn s7a_find_stable_controlled_window(
         seed: u64,
         dur: f64,
@@ -25970,30 +26346,59 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             if (main.x - main.x2).abs() > 1e-12 || (main.y - main.y2).abs() > 1e-12 {
                 continue;
             }
+            let Some(dt0) = beats[i].dt else { continue };
+            let cid = main.subject;
+            if cid < 0 || cid as usize >= 22 {
+                continue;
+            }
+            let Some(p_start) = s7a_pos_at(&probe.boundary_positions, beats[i].t) else {
+                continue;
+            };
             let start_t = beats[i].t;
-            let mut end_t = start_t;
-            let mut mains = 1usize;
+            let mut end_t = start_t + dt0;
             for b in beats.iter().skip(i + 1) {
                 if kind_of(b) != 0 {
                     break;
                 }
                 let Some(dt) = b.dt else { break };
-                if b.main.is_some() {
-                    mains += 1;
+                // 稳定 = 该段 carrier 零位移（若发 main，其 x==x2 且 y==y2）且边界位置
+                // 逐位不变；移动段（>ε）会发非零位移 main → 该候选窗作废。
+                if let Some(m) = b.main.as_ref() {
+                    if (m.x - m.x2).abs() > 1e-12 || (m.y - m.y2).abs() > 1e-12 {
+                        break;
+                    }
+                }
+                let Some(p) = s7a_pos_at(&probe.boundary_positions, b.t) else { break };
+                if !s7a_bit_eq(p[cid as usize], p_start[cid as usize]) {
+                    break;
                 }
                 end_t = b.t + dt;
                 if end_t - start_t >= 1.0 - 1e-9 {
                     break;
                 }
             }
-            if end_t - start_t >= 1.0 - 1e-9 && mains == 1 {
-                assert!(
-                    !beats[i]
-                        .movers
-                        .as_ref()
-                        .map_or(false, |ms| ms.iter().any(|m| m.id == main.subject)),
-                    "Controlled 下 carrier 不得进入 movers"
-                );
+            // 窗尾（最后一段的终点）也要零位移；若该边界有记录，检查 carrier 位置。
+            if let Some(p_end) = s7a_pos_at(&probe.boundary_positions, end_t) {
+                if !s7a_bit_eq(p_end[cid as usize], p_start[cid as usize]) {
+                    continue;
+                }
+            }
+            // 稳定还要求窗内**没有新的强制锚点**（StateKey/epoch 或交接首段）——
+            // 这是状态判据，不是 main 计数；新状态即使零位移也会合法发 main。
+            let extra_forced = probe
+                .forced_anchor_beats
+                .iter()
+                .any(|t| *t > start_t + 1e-9 && *t <= end_t + 1e-9);
+            if end_t - start_t >= 1.0 - 1e-9 && !extra_forced {
+                // 选定后才统计主事件数（与选择判据独立）。
+                let mains = beats
+                    .iter()
+                    .filter(|b| {
+                        b.main.is_some()
+                            && b.t + 1e-9 >= start_t
+                            && b.dt.map_or(false, |dt| b.t + dt <= end_t + 1e-9)
+                    })
+                    .count();
                 return Some((start_t, end_t, mains));
             }
         }
@@ -26210,6 +26615,18 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             .map(|(_, p, _)| p)
     }
 
+    /// `(t0, t1]` 内是否存在满足谓词的事件（adjacent 白名单签名用）。
+    fn s7a_event_between(
+        events: &[Event],
+        t0: f64,
+        t1: f64,
+        pred: impl Fn(&Event) -> bool,
+    ) -> bool {
+        events
+            .iter()
+            .any(|e| e.t > t0 + 1e-9 && e.t <= t1 + 1e-9 && pred(e))
+    }
+
     /// adjacent 全合同（seed42/300s）+ last-known signed（Highlight→Highlight 70/defects=0）
     /// + 合成 fixture 覆盖 Loose/Restart/Dead 起始 entry projection（快照 == beat.from）。
     ///
@@ -26268,8 +26685,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         let mut total_pairs = 0usize;
         let mut breaks = 0usize;
         let mut max_delta = 0.0f64;
-        let mut class0 = 0usize;
-        let mut class4 = 0usize;
+        let mut class = [0usize; 8];
         let mut unexplained: Vec<String> = Vec::new();
         let mut transfer = [0usize; 4]; // main→main / main→mover / mover→main / mover→mover
         for w in per_beat.windows(2) {
@@ -26309,10 +26725,51 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                             && span <= 0.3
                             && delta <= motion::V_MAX * span + 1e-6
                         {
-                            class0 += 1;
+                            class[0] += 1;
                             continue;
                         }
                     }
+                }
+                // 白名单 1–7 的公共签名：next.from 必须等于引擎在 next beat 边界的位。
+                let pos_matches = |beat_t: f64, id: i32, from: (f64, f64)| {
+                    id >= 0
+                        && (id as usize) < 22
+                        && s7a_pos_at(&probe.boundary_positions, beat_t)
+                            .map_or(false, |p| s7a_bit_eq(from, p[id as usize]))
+                };
+                // 第 1 类：kickoff / 死球重开（out/goal kick/corner/throw-in/free kick）。
+                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
+                    e.type_ == EventType::Kickoff
+                        || (e.type_ == EventType::Pass && e.result.as_deref() == Some("out"))
+                        || e.type_ == EventType::Foul
+                        || (e.type_ == EventType::Whistle
+                            && e.detail.as_deref() == Some("kickoff_again"))
+                }) && pos_matches(b.beat_t, b.id, b.from)
+                {
+                    class[1] += 1;
+                    continue;
+                }
+                // 第 2 类：save-caught（射门被扑）速度/状态重置。
+                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
+                    e.type_ == EventType::Shot && e.result.as_deref() == Some("saved")
+                }) && pos_matches(b.beat_t, b.id, b.from)
+                {
+                    class[2] += 1;
+                    continue;
+                }
+                // 第 3 类：高亮交接的 last-known 首次重现（进入高亮段）。
+                if a.beat_kind != 1
+                    && b.beat_kind == 1
+                    && s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
+                        matches!(
+                            e.type_,
+                            EventType::Pass | EventType::Shot | EventType::Tackle
+                        )
+                    })
+                    && pos_matches(b.beat_t, b.id, b.from)
+                {
+                    class[3] += 1;
+                    continue;
                 }
                 // 第 4 类：交接点 entry projection（D3 后发生在快照/from 之前）。
                 let entry = probe.entry_projection_log.iter().find(|(t, _, _)| {
@@ -26323,9 +26780,33 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                         && s7a_bit_eq(b.from, after[b.id as usize])
                         && delta <= motion::A_MAX * motion::SIM_DT * motion::SIM_DT + 1e-6
                     {
-                        class4 += 1;
+                        class[4] += 1;
                         continue;
                     }
+                }
+                // 第 5 类：红牌移除（被罚下实体此后不得出现；几何位移由 pos_matches 对账）。
+                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
+                    e.type_ == EventType::Foul && e.card.as_deref() == Some("red")
+                }) && pos_matches(b.beat_t, b.id, b.from)
+                {
+                    class[5] += 1;
+                    continue;
+                }
+                // 第 6 类：进球后回中圈。
+                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
+                    e.type_ == EventType::Shot && e.result.as_deref() == Some("goal")
+                }) && pos_matches(b.beat_t, b.id, b.from)
+                {
+                    class[6] += 1;
+                    continue;
+                }
+                // 第 7 类：终场无新段（最后一个 beat 上的断点）。
+                let last_beat_t = beats.last().map(|x| x.t).unwrap_or(f64::NAN);
+                if (b.beat_t - last_beat_t).abs() <= 1e-9
+                    && pos_matches(b.beat_t, b.id, b.from)
+                {
+                    class[7] += 1;
+                    continue;
                 }
                 unexplained.push(format!(
                     "id={} t_prev={} t_next={} prev={:?} next={:?} delta={delta:.9} \
@@ -26336,8 +26817,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             }
         }
         println!(
-            "[s7a adjacent] pairs={total_pairs} breaks={breaks} class0={class0} class4={class4} \
-             unexplained={} max_delta={max_delta:.6} transfer={transfer:?}",
+            "[s7a adjacent] pairs={total_pairs} breaks={breaks} class={class:?} \
+             unexplained={} max_delta={max_delta:.9} transfer={transfer:?}",
             unexplained.len()
         );
         for u in &unexplained {
@@ -26351,6 +26832,33 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             transfer.iter().all(|&c| c > 0),
             "四类转移未全覆盖：{transfer:?}"
         );
+        assert_eq!(
+            class.iter().sum::<usize>(),
+            breaks,
+            "0–7 类计数之和必须等于全部断点：class={class:?} breaks={breaks}"
+        );
+        assert_eq!(
+            class[0], 40,
+            "seed42/300s class0（beat-suppressed transition）基线应为 40，实得 {class:?}"
+        );
+        assert!(
+            (max_delta - 0.195520).abs() <= 1e-6,
+            "adjacent max_delta 基线应为 0.195520m，实得 {max_delta:.9}"
+        );
+        // 第 5 类签名（红牌移除）的全局部分：被罚下实体此后不得再出现。
+        let mut red_cards = 0usize;
+        for e in &events {
+            if e.card.as_deref() == Some("red") {
+                red_cards += 1;
+                assert!(
+                    !reps.iter().any(|r| r.id == e.subject && r.beat_t > e.t + 1e-9),
+                    "红牌移除后 id={} 仍出现表示（t={}）",
+                    e.subject,
+                    e.t
+                );
+            }
+        }
+        println!("[s7a adjacent red-card removals checked] {red_cards}");
         assert!(
             unexplained.is_empty(),
             "adjacent 全合同存在 {} 条白名单（0–7 类）之外的未解释违例",

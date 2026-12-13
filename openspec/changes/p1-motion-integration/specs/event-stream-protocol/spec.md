@@ -131,7 +131,7 @@ beat SHALL 描述一个**段**（segment），不是固定 1s 的 tick。段边�
 
 ### Requirement: 新状态首段与状态失效
 
-**非高亮状态转移**的新状态键（任一变化即触发首段）SHALL 包含：球权变化、carrier id 变化、球 `controlled ↔ loose`、carrier mode 变化（`dribble ↔ hold`）、重开、`save-caught`（`shot result=saved` 的内部 outcome）。`pass` / `shot` / `tackle` / `out` / `whistle` / `foul` 事件 SHALL 在其 `t` 时刻使其前的 `main` 记忆失效；只带 `movers` 的 beat SHALL NOT 使状态失效。失效后若进入 `highlight`，**事件本身是首锚点**（禁 `main`/`ball`）；若进入 `restart` / `controlled` / `loose`，第一段 SHALL 按状态首段规则发 `main` 或 `ball`。随机 seek SHALL 能回扫到该状态的首锚点。
+**非高亮状态转移**的新状态键（任一变化即触发首段）SHALL 包含：球权变化、carrier id 变化、球 `controlled ↔ loose`、carrier mode 变化（`dribble ↔ hold`）、重开、`save-caught`（`shot result=saved` 的内部 outcome）。`pass` / `shot` / `tackle` / `out` / `whistle` / `foul` 事件 SHALL 在其 `t` 时刻使其前的 `main` 记忆失效；只带 `movers` 的 beat SHALL NOT 使状态失效。失效后若进入 `highlight`，**事件本身是首锚点**（禁 `main`/`ball`）；若进入 `controlled` / `loose`，第一段 SHALL 按状态首段规则发 `main` / `ball`；若进入 `Restart{Prep}`，首个准备段 SHALL 发静止 `ball`；`Restart{Dead}` SHALL NOT 发 `main`/`ball`（由事件锚定）。随机 seek SHALL 能回扫到该状态的首锚点。
 
 #### Scenario: 状态失效
 
@@ -195,7 +195,7 @@ beat SHALL 描述一个**段**（segment），不是固定 1s 的 tick。段边�
 
 ### Requirement: beat 节拍事件字段
 
-beat 节拍事件 SHALL 描述一个**段**内所有在移动球员的并行动作，顶层不携带 subject/x/y（主体与位置嵌套在 main/movers/ball 内）。beat SHALL 携带：`dt`（段长，∈ {0.1,0.2}；终场末段例外）；`movers`（并行跑位数组，增量——只含该段有非零位移的球员，`{id, from_x, from_y, to_x, to_y, speed, action}`）；持球者带球/控球时，若 carrier 在该段有非零位移则携带 `main`（`{type:'dribble', subject, x, y, x2, y2, speed, touch_freq}`，球轨迹由 main 驱动）；无持球者时，若球在该段有非零位移则携带 `ball`（`{x, y, x2, y2, speed, loose:true}`，球由 beat.ball 驱动）。**每个非高亮新状态（`controlled`/`loose`/`restart`）的首段即使零位移也 SHALL 携带 `main` / `ball`**；**高亮状态例外**：高亮事件本身 = 首锚点，`main`/`ball` SHALL NOT 携带，高亮结束后的首个 `controlled`/`loose` 段才强制携带。稳定静止段可以省略，viewer 保持上一状态。beat SHALL NOT 同时携带 main 与 ball（任意开放比赛时刻球有唯一驱动者）。高亮进行中，参与者在**有非零位移的段** SHALL 出现在 `movers`（`action:"highlight"`），零位移段保持上一位置；球由事件锚点驱动。
+beat 节拍事件 SHALL 描述一个**段**内所有在移动球员的并行动作，顶层不携带 subject/x/y（主体与位置嵌套在 main/movers/ball 内）。beat SHALL 携带：`dt`（段长，∈ {0.1,0.2}；终场末段例外）；`movers`（并行跑位数组，增量——只含该段有非零位移的球员，`{id, from_x, from_y, to_x, to_y, speed, action}`）；持球者带球/控球时，若 carrier 在该段有非零位移则携带 `main`（`{type:'dribble', subject, x, y, x2, y2, speed, touch_freq}`，球轨迹由 main 驱动）；无持球者时，若球在该段有非零位移则携带 `ball`（`{x, y, x2, y2, speed, loose:true}`，球由 beat.ball 驱动）。**`controlled` / `loose` 的首段即使零位移也 SHALL 携带 `main` / `ball`**；**`Restart{Prep}` 的首个准备段 SHALL 携带静止 `ball`（x==x2、y==y2），其后稳定段可省**；**`Restart{Dead}` SHALL NOT 携带 `main` / `ball`（由事件锚定，允许 movers-only beat）**；**高亮状态例外**：高亮事件本身 = 首锚点，`main`/`ball` SHALL NOT 携带，高亮结束后的首个 `controlled`/`loose` 段才强制携带。稳定静止段可以省略，viewer 保持上一状态。beat SHALL NOT 同时携带 main 与 ball（任意开放比赛时刻球有唯一驱动者）。高亮进行中，参与者在**有非零位移的段** SHALL 出现在 `movers`（`action:"highlight"`），零位移段保持上一位置；球由事件锚点驱动。
 
 #### Scenario: 节拍含并行跑位
 - **GIVEN** 一个段时刻

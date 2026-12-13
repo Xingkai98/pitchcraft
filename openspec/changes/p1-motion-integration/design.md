@@ -136,7 +136,8 @@ LCM(0.2, 0.5) = 1.0s：beat 名义网格与 decision 每 1s 重合一次；其�
   `P_end = ceil(save_t/SIM_DT)·SIM_DT`，与状态提交边界是**同一个**；不存在第二个终点。
 - **内容**：
   - 逐边界完整状态 `pos_m / vel_mps / heading / mode` **+ 完整调度状态**：球权、冷却、
-    动作机会、活跃高亮、重开、decision 计数、**`last_emitted`（发射缓存）**（见 R5-M1/G1-Q5）；
+    动作机会、活跃高亮、重开、decision 计数、**`last_emit`（稀疏判据：StateKey+epoch；
+    S7a 起取代旧 `last_emitted` 缓存）**（见 R5-M1/G1-Q5）；
   - **decision 所有权：`[t_c, P_end)` 内的 decision 归计划**；**恰在 `P_end` 的 decision
     归 live/下一个计划**。`cp_end` 是 `P_end^-`（该 decision **之前**）的 RNG/状态；
   - 事件列表（含 `[t_c, P_eff]` 内的 finalize 事件，**以及 `dur` 截断的终场 finalize 链**：
@@ -181,7 +182,7 @@ LCM(0.2, 0.5) = 1.0s：beat 名义网格与 decision 每 1s 重合一次；其�
   目标/模式刷新。计划因此不为高亮内 decision 设 per-decision checkpoint（`cp_s` 已删）。
   该不变量 SHALL 有单测；若证伪，停止并重开 design。
 - **计划快照**：用完整调度状态（motion + 球权/冷却/动作机会/活跃高亮/重开/decision 计数 +
-  `last_emitted`），不是只复制 `MotionState`。
+  `last_emit`），不是只复制 `MotionState`。
 
 **权威调度伪代码（显式四阶段 A/B/C/D）**
 
@@ -242,9 +243,10 @@ while s < dur:
   beat。`beat.t` 是段起点，`to` 是段终点状态（缓存或预积分）。
 - **finalize 的 `t`**：第一个 ≥ `t_end` 的 0.1s 网格 sim step；事件内部锚点仍用真实
   `t_end`（D2.3 非网格落地）。
-- **快照语义**：记录 `s` 时刻的边界状态（事件/决策后），等于上段 `to` 与下段 `from`；
-  p16/p124 的交叉断言改为对 `beat.from`（D2.4）。
-- **例外路径**：死球窗口可跳过段不发 beat（但每 2.0s 至少一条静态 beat）；重开准备
+- **快照语义**：记录 `s` 时刻的边界状态（事件/决策后、pre-C 规划与 entry projection 后），
+  **只等于同 `t` 的 `beat.from`（逐位）**；不再同时声称等于上段 `to`（S7a D3；D2.4）。
+- **例外路径**：死球窗口可跳过段不发 beat，约束是**相邻已发 beat 的 gap ≤ 2.0s**
+  （允许空/movers-only beat，不要求每 2.0s 一条静态 `ball`）；重开准备
   判定段不产 beat——按 D2.3 的显式例外。
 - 决策/掷骰仍只在 `DECISION_DT` 发生；仿真子步**不新增 RNG**；子步不发射。
 - 所有 `*_TICKS` 常量必须重新挂到 **decision 拍**计数器（#170 已列 17 个实际换域常量；
@@ -522,7 +524,7 @@ y_norm = pos_m.y / 68.0
    若指向边界外的法向速度 `> A_MAX·dt`，置 `constraint_infeasible`（目标/运动本身非法）；
    否则该法向分量清零，**清零后重做一次总预算检查**（`|vel_final − vel_before| ≤ A_MAX·dt`），
    并记录 `boundary_reset`；仍超预算则 `constraint_infeasible`。
-9. **提交**：段边界上才写 `last_emitted` / 发 beat；子步不发射。
+9. **提交**：段边界上才在实际发射后写 `last_emit` / 发 beat；子步不发射。
 
 **数值例（精确向量值，R3-L1/G2-Q7/R7-M1）**：`speed=6 m/s, A0=6.4, S0=9.8, a_lat=6.5, dt=0.1,
 θ_err=0.2 rad`，且 `MAX_TURN_RATE ≥ 1.0833`（=6.5/6；v1 取 4.0 rad/s，故不更紧）。
@@ -607,17 +609,20 @@ y_norm = pos_m.y / 68.0
   `highlight → controlled/loose`（finalize）、任意 → `restart`（out/foul）、
   `restart → highlight`（重开发球）。**高亮开始时，事件本身就是新状态首锚点，并清除旧
   `main`**；高亮期间禁止 `main`/`ball`；**高亮结束后的首个 controlled/loose 段**才强制
-  `main`/`ball`（即使零位移）。非高亮的原地拾取、固定点、静止松散球仍按上表首段规则。
+  `main`/`ball`（即使零位移）。非高亮的原地拾取、`Restart{Prep}` 固定点、静止松散球
+  仍按上表首段规则（`Restart{Dead}` 不发 `main`/`ball`）。
 - **高亮参与者不再隐藏（R2-H5）**：接球者/拦截者/门将/抢断双方/重开者与普通球员一样，
   **在该段有非零位移时进入 `movers`**，`action` 标记为 `"highlight"`；零位移段保持上一位置。
   角色由当前高亮事件给出，不新增字段。
 - **状态失效**：`pass` / `shot` / `tackle` / `out` / `whistle` / `foul` 事件在 `t` 时刻
   使其前的 `main` 记忆失效，并推进内部失效 **epoch**（每个事件 +1、清空稀疏判据
   `last_emit`）；`movers`-only beat **不**推进 epoch、不使状态失效。epoch 不序列化。失效后若进入 `highlight`，
-  事件本身是首锚点（不是 `main`/`ball`）；若进入 `restart` / `controlled` / `loose`，
-  按上表首段规则发锚点。
+  事件本身是首锚点（不是 `main`/`ball`）；若进入 `controlled` / `loose`，首段按上表规则
+  发 `main`/`ball`；若进入 `Restart{Prep}`，首个准备段发静止 `ball`；`Restart{Dead}`
+  不发 `main`/`ball`（事件锚定）。
 - **删除的歧义**：「只在状态变化或 decision 拍携带」「若现有条款冲突…再退回每个 decision 拍
-  带一次」这类措辞全部删除。判据是**该段是否有非零位移**，外加**进入非高亮状态的首段**。
+  带一次」这类措辞全部删除。判据是**该段是否有非零位移**，外加**进入 `controlled`/`loose`
+  或 `Restart{Prep}` 的首段**（`Restart{Dead}` 例外：不发 `main`/`ball`）。
 
 **viewer 的 seek / 重建规则**（与 D6.2 同义，协议侧先写死）：
 
@@ -628,7 +633,8 @@ y_norm = pos_m.y / 68.0
 - `currentCarrier()` 必须向前扫描到最近的 `main`，并在遇到失效事件时停止（不能只看当前
   beat——这是 `viewer/game.js:416`–`:420` 的现状缺口）。
 - **seek 断言（R2-H2）**：随机 seek 到任何稳定静止段，回扫必须能命中**该状态的首锚点**
-  （新状态首段已强制发出 main/ball）；不得出现「回扫到旧状态」或「无锚点可用」。
+  （controlled/loose 首段已强制 `main`/`ball`，`Restart{Prep}` 首段已强制静止 `ball`；
+  `Restart{Dead}` 无 `main`/`ball`，回扫到事件锚点）；不得出现「回扫到旧状态」或「无锚点可用」。
   该断言是属性测试，覆盖 save-caught 零速持球、原地拾取、新 loose 球静止三类。
 
 **短 trace（人球一致性的最小证据）**
@@ -1190,7 +1196,7 @@ C1b 前置**。Phase 0 只保留 v11 分母，不提前判这两项；design D12
 | 同上 | ADDED | `落点与时长一致` | 1 | x2/y2 最终计划点；speed 重算；重开 x/y 在 REACH_TOL_M 内 |
 | 同上 | ADDED | `事件提交协议` | 1 | 候选意图→含分离前视计划→原子提交→执行核对 |
 | 同上 | ADDED | `CommittedPlan 执行` | 4 | 首段同迭代接管、覆盖内只消费缓存、拒绝重试、链上限 |
-| 同上 | ADDED | `CommittedPlan 计划内容` | 1 | 完整调度状态/`last_emitted`；仅 cp_commit/cp_end；高亮零事件 RNG |
+| 同上 | ADDED | `CommittedPlan 计划内容` | 1 | 完整调度状态/`last_emit`（S7a 稀疏判据）；仅 cp_commit/cp_end；高亮零事件 RNG |
 | 同上 | ADDED | `P_end 与终场交接` | 6 | P_end decision 归 live/cp_end 在前；dur<P_end 终场截段；悬空高亮终场 finalize；saved shot 计划终点；末端交还；follow-on 无重叠 |
 | 同上 | ADDED | `高亮参与者的可达性检查与修复` | 6 | 真实 T、改落点、门将、抢断、重开、finalize 连续 |
 | 同上 | ADDED | `段边界执行顺序` | 4 | 顺序合同、决策/事件先于 beat、非网格落地、终场排空 |
