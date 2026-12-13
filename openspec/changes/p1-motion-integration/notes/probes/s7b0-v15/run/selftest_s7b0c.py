@@ -150,13 +150,13 @@ def drive(decisions=None, **kw):
         "entry_ticks_left": 0,
         "entry": True,
         "exhausted": False,
-        "entry_decision_index": len(mov),
+        "entry_decision_index": len(mov) + 1,
         "entry_u": 5.0,
         "entry_by_distance": True,
         "entry_by_ticks": False,
         "backward_push_sum": 0.0,
         "deficit_at_reference_entry": 0.0,
-        "ref_entry_index": 12,
+        "ref_entry_index": 13,
         "ref_entry_dist": 2.5,
         "unreachable": False,
         "exhausted_entry": False,
@@ -276,6 +276,10 @@ def main() -> int:
         expect("v12 proxy C' p99=1.000", abs(c_proxy["p99"] - 1.0) < 1e-12)
     else:
         expect("v12 raw proxy source present", False)
+    exhausted_dr = drive([mkdec(decision_idx=i + 2, rem=25.0) for i in range(12)],
+                         exhausted=True)
+    expect("G3 exhausted drive not removed",
+           A.gate3([exhausted_dr])["n"] == 11)
     expect("G3 thresholds unchanged", (A.G3_P10_MIN, A.G3_P99_MAX) == (0.90, 1.052))
     align_dr = drive([mkdec(decision_idx=i + 2, rem=25.0, align_active=True) for i in range(12)])
     expect("G3 align exclusion report-only",
@@ -311,6 +315,24 @@ def main() -> int:
     expect("P5b gate5 counted", A.gate5([p5b], "selection")["p5b_checked"] == 1)
     expect("P5b upper band red", not A.gate5([drive([], entry_dist=3.5, target_dist=3.0,
                                                      p5a=False, p5b=True)], "selection")["pass"])
+    good_win = {"t": 1.0, "class": "hold", "cleared": False, "segment_ran": True,
+                "projection_triggers": 0, "constraint_infeasible_count": 0,
+                "endpoint_min_margin": 0.0, "min_swept": 2.20,
+                "min_margin": 0.01, "carrier_end_y": 34.05}
+    gw = A.gate8_drive(drive([], entry=True, p5a=False, p5b=True,
+                             window_docs=[good_win]))
+    expect("Window hold G8.6 pass", gw["all_decision_ok"] and gw["end_ok"])
+    expect("Window hold end shot-y uses Window endpoint",
+           abs(gw["end_shot_y"] - 0.05) < 1e-12)
+    bad_win_proj = dict(good_win, projection_triggers=1)
+    expect("Window projection red",
+           not A.gate8_drive(drive([], window_docs=[bad_win_proj]))["all_decision_ok"])
+    bad_win_ep = dict(good_win, endpoint_min_margin=-0.1)
+    expect("Window endpoint<2.2 red",
+           not A.gate8_drive(drive([], window_docs=[bad_win_ep]))["all_decision_ok"])
+    bad_win_y = dict(good_win, carrier_end_y=35.0)
+    expect("Window carrier y drift red",
+           not A.gate8_drive(drive([], window_docs=[bad_win_y]))["max_abs_y_ok"])
 
     # ---- G8.3 K_i / joint ----
     for offset, want in ((0.0, 0.378125), (0.1, 0.478125),
@@ -365,6 +387,13 @@ def main() -> int:
     expect("G2 internal 0.79 pass", A.gate2([drive([mkdec(sep_dx_internal=0.0, sep_dx_endpoint=0.0)])])["pass"])
     expect("G2 internal 0.81 red", not A.gate2([drive([mkdec(sep_dx_internal=0.81, sep_dx_endpoint=0.81)])])["pass"])
     expect("G2 consistency red", not A.gate2([drive([mkdec(sep_dx_internal=0.1, sep_dx_endpoint=0.1)])])["pass"])
+    no_end = mkdec(has_end=False)
+    no_end_doc = doc("A_prime", 6901, [drive([mkdec(decision_idx=2), no_end])])
+    expect("movement && !has_end anti-vacuity STOP",
+           not A.anti_vacuity([no_end_doc])["pass"]
+           and A.anti_vacuity([no_end_doc])["fails"])
+    expect("movement && !has_end not filtered",
+           len(A.movement(no_end_doc["drive_docs"][0])) == 2)
 
     # ---- G1 ----
     expect("G1 clean pass", A.gate1([drive()])["pass"])
@@ -375,12 +404,22 @@ def main() -> int:
     expect("G1 heading bit replay red",
            not A.gate1([drive([mkdec(heading_post=1.0)])])["pass"])
     expect("G1 K_REV red", not A.gate1([drive([mkdec(k_rev_used=True)])])["pass"])
+    low_speed = mkdec(v0x=6.17e-4, v0y=0.0, v1x=6.17e-4, v1y=0.0,
+                      heading_start=0.4, heading_post=0.4)
+    expect("G1 low-speed heading not forced",
+           A.gate1([drive([low_speed])])["pass"])
+    expect("G1 low-speed selection no false STOP",
+           not A.analyze_docs(window_docs("A_prime", 6901, 40)
+                              + [doc("A_prime", 6901, [drive([low_speed])])])["stop"])
     run_bad = mkdec(v0x=-1.0, v1x=0.1, actual_dx=-10.0, sep_dx_internal=0.0)
     g1_run = A.gate1([drive([run_bad])])
     expect("G1 transient run-sum red", g1_run["run_sum_fails"] >= 1 and not g1_run["pass"])
 
     # ---- G4/G5 ----
     expect("G4 clean pass", A.gate4([drive()])["pass"])
+    five = [mkdec(decision_idx=i + 2, rem=25.0) for i in range(5)]
+    expect("G4 1-based entry index (n_mov=5 => 6)",
+           A.gate4([drive(five, entry_decision_index=6, ref_entry_index=6)])["pass"])
     expect("G4 exhausted red", not A.gate4([drive(exhausted=True)])["pass"])
     expect("G4 index red", not A.gate4([drive(entry_decision_index=10, ref_entry_index=2,
                                               backward_push_sum=0.0)])["pass"])
@@ -412,6 +451,22 @@ def main() -> int:
     clipped_absorbed[0]["absorbed_m"] = 0.01
     expect("S1 paired clip pass",
            A.s1_gate([drive([mkdec(pairs=clipped_absorbed)])])["pass"])
+    cap_pair = good_pairs()
+    cap_pair[0].update({"cap_clipped": True, "carrier_y_requested_m": 0.02,
+                        "teammate_y_remainder_sign": -1.0})
+    expect("S1 remainder sign correct pass",
+           A.s1_gate([drive([mkdec(pairs=cap_pair, carrier_y_aggregate_m=0.02)])])["pass"])
+    cap_bad = good_pairs()
+    cap_bad[0].update({"cap_clipped": True, "carrier_y_requested_m": 0.02,
+                       "teammate_y_remainder_sign": 1.0})
+    expect("S1 remainder sign wrong red",
+           not A.s1_gate([drive([mkdec(pairs=cap_bad, carrier_y_aggregate_m=0.02)])])["pass"])
+    clip_bad = good_pairs()
+    clip_bad[0].update({"carrier_y_requested_m": 0.02,
+                        "clip_remainder_projected_m": 0.01,
+                        "clip_remainder_sign": 1.0})
+    expect("S1 clip remainder sign wrong red",
+           not A.s1_gate([drive([mkdec(pairs=clip_bad)])])["pass"])
 
     # ---- C1 precision ----
     expect("C1 precision true 0.25", A.c1_precision_ok("A_prime") and A.c1_precision_ok("C_prime"))
@@ -422,8 +477,15 @@ def main() -> int:
     expect("selection floors pass synthetic", A.calibration_floors(docs40)["pass"])
     empty_docs = [doc("A_prime", 6901, [drive(decisions=[], p5a=False, p5b=False)])]
     expect("all-false floors STOP", not A.calibration_floors(empty_docs)["pass"])
-    expect("extension pooled x2 pass", A.extension_pooled(docs40, window_docs("A_prime", 6941, 40))["pass"])
+    expect("extension pooled x2 pass",
+           A.extension_pooled(docs40, window_docs("A_prime", 6941, 40))["pass"])
     expect("extension pooled x2 false STOP", not A.extension_pooled([], docs40)["pass"])
+    ext_only_rep = A.analyze_docs(window_docs("A_prime", 6941, 40))
+    expect("extension requires selection stratum",
+           any("missing selection stratum" in x for x in ext_only_rep["stop"]))
+    both_rep = A.analyze_docs(docs40 + window_docs("A_prime", 6941, 40))
+    expect("selection+extension pooled no STOP",
+           not any("extension" in x and "floors" in x for x in both_rep["stop"]))
     stage_floors = A.stage_stop_decision("selection", {"floors": {"pass": False}})
     expect("selection floors STOP", "selection:floors" in stage_floors)
     cal_g1 = A.stage_stop_decision("calibration", {"g1": {"pass": False}, "g3": {"pass": True},
@@ -447,6 +509,17 @@ def main() -> int:
                      doc("C_prime", 6882, [drive()]),
                      doc("B_prime", 6883, [drive(b_fail_dec)])]
     expect("pilot G1 report-only", A.pilot_scope(pilot_g1_fail)["pass"])
+    bad_pilot_pair = good_pairs()
+    bad_pilot_pair[0]["pair_infeasible"] = True
+    pilot_s1_docs = [doc("A_prime", 6881, [drive([mkdec(pairs=bad_pilot_pair)])]),
+                     doc("C_prime", 6882, [drive()]),
+                     doc("B_prime", 6883, [drive(b_fail_dec)])]
+    pilot_s1_rep = A.analyze_docs(pilot_s1_docs)
+    expect("pilot S1 pair_infeasible STOP",
+           any("S1" in x for x in pilot_s1_rep["stop"]))
+    expect("pilot_floors includes S1 fails",
+           "A_prime" not in str(A.pilot_floors(pilot_s1_docs)["pass"]) and
+           not A.pilot_floors(pilot_s1_docs)["pass"])
     pilot_c_fail = A.pilot_scope([doc("A_prime", 6881, [p5a_drive()]),
                                   doc("C_prime", 6882, [drive(no_sep_end=0.9)]),
                                   doc("B_prime", 6883, [drive(b_fail_dec)])])

@@ -13,7 +13,7 @@ case "$STAGE" in
   pilot)       TEST=s7b0c_pilot_6881_6883;        LO=6881; HI=6883; COUNT=3;   CANDS="A_prime C_prime B_prime A1 A2 A3_alone" ;;
   calibration) TEST=s7b0c_calibration_6801_6840_6880; LO=6801; HI=6880; COUNT=41; CANDS="A_prime C_prime" ;;
   selection)   TEST=s7b0c_selection_6901_6940;    LO=6901; HI=6940; COUNT=40;  CANDS="A_prime C_prime B_prime" ;;
-  extension)   TEST=s7b0c_extension_6941_6980;    LO=6941; HI=6980; COUNT=40;  CANDS="A_prime C_prime B_prime" ;;
+  extension)   TEST=s7b0c_extension_6941_6980;    LO=6901; HI=6980; COUNT=80;  CANDS="A_prime C_prime B_prime" ;;
   terminal)    TEST=s7b0c_terminal_7001_7200;     LO=7001; HI=7200; COUNT=200; CANDS="A_prime C_prime" ;;
   *) echo "unknown stage $STAGE" >&2; exit 2 ;;
 esac
@@ -35,20 +35,30 @@ PY
   || { echo "FREEZE.json incomplete" >&2; exit 2; }
 
 HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD)"
-if [ "$HEAD_SHA" != "$PROBE_COMMIT" ]; then
-  # Only the freeze-record commit (manifest/FREEZE.json/errata) may sit on top of
-  # PROBE_COMMIT; any code or probe change is a new version (no probe-only rerun).
-  CHANGED="$(git -C "$ROOT" diff --name-only "$PROBE_COMMIT..$HEAD_SHA")"
-  ALLOWED="openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/MANIFEST.md
-openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/FREEZE.json
-openspec/changes/p1-motion-integration/notes/s7b0c-probe-freeze.md
-openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-freeze-errata.md"
-  while IFS= read -r f; do
-    [ -z "$f" ] && continue
-    printf '%s\n' "$ALLOWED" | grep -qxF "$f" \
-      || { echo "HEAD $HEAD_SHA differs from PROBE_COMMIT $PROBE_COMMIT at $f" >&2; exit 3; }
-  done <<< "$CHANGED"
-fi
+# Stage runs happen at the freeze-record commit: exactly one commit after
+# PROBE_COMMIT containing only the detached manifest, FREEZE.json and the
+# freeze record. Any later commit or any other changed path is a new version.
+[ "$(git -C "$ROOT" rev-list --count "$PROBE_COMMIT..$HEAD_SHA")" = "1" ] \
+  || { echo "HEAD $HEAD_SHA is not the single freeze-record commit after PROBE_COMMIT $PROBE_COMMIT" >&2; exit 3; }
+CHANGED="$(git -C "$ROOT" diff --name-only "$PROBE_COMMIT..$HEAD_SHA" | sort)"
+ALLOWED="$(printf '%s\n' \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/MANIFEST.md" \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/FREEZE.json" \
+  "openspec/changes/p1-motion-integration/notes/s7b0c-probe-freeze.md" | sort)"
+[ "$CHANGED" = "$ALLOWED" ] \
+  || { echo "freeze-record commit changed unexpected paths: $CHANGED" >&2; exit 3; }
+
+# Detached-manifest signature boundary: MANIFEST.md hash == FREEZE.json.manifest;
+# FREEZE.json hash == freeze-record FREEZE_JSON_SHA256.
+MANIFEST_PATH="$ROOT/openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/MANIFEST.md"
+RECORD_PATH="$ROOT/openspec/changes/p1-motion-integration/notes/s7b0c-probe-freeze.md"
+MANIFEST_SHA_NOW="$(sha256sum "$MANIFEST_PATH" | cut -d' ' -f1)"
+[ "$MANIFEST_SHA_NOW" = "$MANIFEST" ] \
+  || { echo "MANIFEST.md hash $MANIFEST_SHA_NOW != FREEZE.json manifest $MANIFEST" >&2; exit 3; }
+FREEZE_SHA_NOW="$(sha256sum "$FREEZE" | cut -d' ' -f1)"
+FREEZE_SHA_RECORD="$(sed -n 's/.*FREEZE_JSON_SHA256[^0-9a-f]*\([0-9a-f]\{64\}\).*/\1/p' "$RECORD_PATH" | head -1)"
+[ -n "$FREEZE_SHA_RECORD" ] && [ "$FREEZE_SHA_NOW" = "$FREEZE_SHA_RECORD" ] \
+  || { echo "FREEZE.json hash $FREEZE_SHA_NOW != freeze record $FREEZE_SHA_RECORD" >&2; exit 3; }
 [ -z "$(git -C "$ROOT" status --porcelain)" ] \
   || { echo "working tree is dirty; freeze requires a clean tree" >&2; exit 3; }
 TREE_NOW="$(python3 -I "$RUN_DIR/probe_tree_hash.py" --root "$ROOT" --commit "$HEAD_SHA" | sed -n 's/^PROBE_TREE_SHA256=//p')"
@@ -70,6 +80,9 @@ elif stage == "terminal":
 elif stage == "pilot":
     seeds = list(windows["pilot"]["seeds"])
     allowed = ["A_prime", "C_prime", "B_prime", "A1", "A2", "A3_alone"]
+elif stage == "extension":
+    seeds = list(windows["selection"]["seeds"]) + list(windows["extension"]["seeds"])
+    allowed = ["A_prime", "C_prime", "B_prime"]
 else:
     seeds = list(windows[stage]["seeds"])
     allowed = windows[stage].get("candidates", ["A_prime", "C_prime", "B_prime"])

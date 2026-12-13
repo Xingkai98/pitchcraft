@@ -136,7 +136,8 @@
       "deficit_at_reference_entry",
       "ref_entry_index",
       "ref_entry_dist",
-      "unreachable"
+      "unreachable",
+      "window_docs"
     ],
     "per_pair": [
       "a",
@@ -219,7 +220,30 @@
       "call_site_violations",
       "orphan_decisions",
       "boundary_crossings",
-      "drive_docs"
+      "drive_docs",
+      "transient_decisions",
+      "steady_decisions",
+      "first_transient_drives",
+      "cap_drives",
+      "reachable_entries",
+      "long_rem_drives",
+      "zero_crossing_decisions",
+      "high_lateral_decisions",
+      "missing_decision_end",
+      "window_g8_failures"
+    ],
+    "per_window": [
+      "t",
+      "class",
+      "cleared",
+      "segment_ran",
+      "zero_rng_ok",
+      "min_margin",
+      "min_swept",
+      "projection_triggers",
+      "constraint_infeasible_count",
+      "endpoint_min_margin",
+      "carrier_end_y"
     ]
   },
   "round_trip": "shortest round-trip (Rust Display) / 17 significant digits",

@@ -699,7 +699,7 @@ fn s7b0c_s1_finalize_pairs(planned_pos: &[Vec2; 22], planned_vel: &[Vec2; 22]) {
             return;
         }
         let substep = rt.substep;
-        let mut infeasible = rt.pair_infeasible;
+        let mut substep_infeasible = false;
         for p in rt.records.iter_mut().filter(|p| p.substep == substep) {
             let (_, d_min_sq) = closest_approach_sq(
                 planned_pos[p.a],
@@ -718,9 +718,9 @@ fn s7b0c_s1_finalize_pairs(planned_pos: &[Vec2; 22], planned_vel: &[Vec2; 22]) {
             let clipped_unmet = p.pair_below_trigger
                 && (p.cap_clipped || p.projection_capped || material_residual);
             p.pair_infeasible |= hard_fail || clipped_unmet;
-            infeasible |= p.pair_infeasible;
+            substep_infeasible |= p.pair_infeasible;
         }
-        rt.pair_infeasible = infeasible;
+        rt.pair_infeasible |= substep_infeasible;
     });
 }
 
@@ -1004,7 +1004,6 @@ fn s7b0c_s1_apply_pair(
         aggregate_m,
         nominal_vel_y,
         substep,
-        mut pair_infeasible,
         mut cap_violation,
     ) = S7B0C_S1.with(|r| {
         let rt = r.borrow();
@@ -1016,7 +1015,6 @@ fn s7b0c_s1_apply_pair(
             rt.aggregate_m,
             rt.nominal_vel_y,
             rt.substep,
-            rt.pair_infeasible,
             rt.cap_violation,
         )
     });
@@ -1093,6 +1091,9 @@ fn s7b0c_s1_apply_pair(
     let mut applied_rem = (0.0, 0.0);
     let mut budget_clipped = scaled_c || scaled_t || gate_clipped_c || gate_clipped_t;
     let mut proj_capped = false;
+    // Per-pair infeasibility only: never inherit an earlier pair's/ substep's
+    // hard pair state into this clean pair record.
+    let pair_infeasible = false;
     let u_c = unit_of(dir_c);
     if r_t_v.abs() > 1e-9 && u_c.1.abs() > 1e-9 {
         // Signed vector projection of the lost teammate y correction onto u_c.
@@ -1182,7 +1183,10 @@ fn s7b0c_s1_apply_pair(
         prediction_clipped,
         clip_remainder_projected_m: projected_m,
         clip_remainder_residual_m: residual_m,
-        clip_remainder_sign: sign_of(projected_m),
+        // Sign of the teammate's lost y correction (the clipped remainder),
+        // which is opposite the carrier request; projected_m is the carrier
+        // u_c-projected reassignment.
+        clip_remainder_sign: sign_of(r_t_v),
         cap_clipped,
         budget_clipped,
         projection_capped: proj_capped,
@@ -1238,7 +1242,8 @@ fn s7b0c_s1_apply_pair(
         } else {
             rt.records.push(record);
         }
-        rt.pair_infeasible = pair_infeasible || rt.pair_infeasible;
+        // Decision-level infeasibility is set by finalize from per-pair records;
+        // do not feed it back into later pair records.
         rt.cap_violation = cap_violation || rt.cap_violation;
         if rt.step_applied_m > rt.cap_step_m + S7B0C_KIN_EPS {
             rt.cap_violation = true;

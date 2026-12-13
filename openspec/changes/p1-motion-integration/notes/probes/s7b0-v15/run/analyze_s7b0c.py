@@ -35,6 +35,7 @@ DECISION_DT = 0.5
 CARRIER_SPEED_MS = 5.0
 CAP_EPS = 1e-6
 KIN_EPS = 1e-9
+V_EPS = 1e-3
 ALIGN_THRESH = 0.15
 CARRIER_Y_CAP_M = 0.10
 CARRIER_Y_CAP_STEP_M = 0.02
@@ -114,8 +115,13 @@ def finite(v):
 
 
 def movement(dr):
-    return [d for d in dr.get("decisions", [])
-            if d.get("movement") and d.get("has_end", True)]
+    # v15.1: movement decisions are never removed from the population; a missing
+    # endpoint is STOP evidence (anti_vacuity / gate8), not a silent filter.
+    return [d for d in dr.get("decisions", []) if d.get("movement")]
+
+
+def has_end(d):
+    return d.get("has_end") is True
 
 
 def angle_eq(a, b, eps=1e-9):
@@ -134,7 +140,7 @@ def check_heading(d):
         if not finite(vx) or not finite(vy) or not finite(h):
             fails.append(f"heading_{tag}_missing")
             continue
-        if math.hypot(vx, vy) > 1e-9:
+        if math.hypot(vx, vy) > V_EPS:
             if not angle_eq(h, math.atan2(vy, vx)):
                 fails.append(f"heading_{tag}_not_atan2")
     return fails
@@ -179,6 +185,7 @@ def gate8_decision(dec):
     checks["sep_infeasible"] = dec.get("constraint_infeasible_count") == 0
     checks["min_margin"] = finite(min_margin) and min_margin > -1e-9
     checks["sep_dx_recorded"] = dec.get("sep_dx_internal_recorded") is True
+    checks["endpoint_recorded"] = has_end(dec)
     return checks
 
 
@@ -197,6 +204,40 @@ def gate8_drive(dr):
         max_abs_y = 0.0
     no_sep_end = dr.get("no_sep_end")
     completed = bool(dr.get("complete", True))
+    # Window endpoint evidence (hold/expiry/shared Window segment).
+    windows = dr.get("window_docs", []) or []
+    win_fails = []
+    win_max_abs = 0.0
+    win_end_y = None
+    for w in windows:
+        if not w.get("segment_ran", False):
+            continue
+        py = w.get("projection_triggers")
+        ci = w.get("constraint_infeasible_count")
+        ep = w.get("endpoint_min_margin")
+        swept = w.get("min_swept")
+        margin = w.get("min_margin")
+        cy = w.get("carrier_end_y")
+        if py != 0:
+            win_fails.append("Window G8.6 projection_triggers")
+        if ci != 0:
+            win_fails.append("Window G8.6 constraint_infeasible_count")
+        if not finite(ep) or ep < -1e-9:
+            win_fails.append("Window G8.6 endpoint<2.2")
+        if not finite(swept) or swept < SAME_TEAM_SWEPT_MIN_M - 1e-9:
+            win_fails.append("Window G8.6 swept<2.14")
+        if not finite(margin) or margin <= -1e-9:
+            win_fails.append("Window G8.6 min margin")
+        if finite(cy) and finite(y_entry):
+            win_max_abs = max(win_max_abs, abs(cy - y_entry))
+            win_end_y = cy
+    if windows:
+        max_abs_y = max(max_abs_y, win_max_abs)
+        # If the final Window is a hold (not cleared), its emitted endpoint is the
+        # drive's end shot-y, not the last movement decision endpoint.
+        last = windows[-1]
+        if not last.get("cleared") and finite(win_end_y) and finite(y_entry):
+            end_shot_y = win_end_y - y_entry
     return {
         "completed": completed,
         "p5b": (not movs) and bool(dr.get("entry")) and not bool(dr.get("exhausted")),
@@ -207,7 +248,9 @@ def gate8_drive(dr):
         "no_sep_ok": (not completed) or (finite(no_sep_end) and abs(no_sep_end) <= NO_SEP_END_MAX),
         "max_abs_y_ok": (not completed) or (finite(max_abs_y) and abs(max_abs_y) <= MAX_ABS_Y_MAX),
         "decisions": end_checks,
-        "all_decision_ok": all(all(c for c in x.values()) for x in end_checks),
+        "window_fails": win_fails,
+        "all_decision_ok": all(all(c for c in x.values()) for x in end_checks)
+        and not win_fails,
     }
 
 
@@ -222,6 +265,7 @@ def gate8(drives):
         if not g["max_abs_y_ok"]:
             fails.append(f"G8.5 max_abs_y={g['max_abs_y']} >0.60")
         if not g["all_decision_ok"]:
+            fails.extend(g.get("window_fails", []))
             for d, c in zip(movement(dr), g["decisions"]):
                 bad = [k for k, v in c.items() if not v]
                 if bad:
@@ -266,6 +310,9 @@ def gate1(drives):
         if mov and dr.get("dir", mov[0].get("dir", 1.0)) * mov[0].get("v0x", 0.0) <= 0.0:
             out["first_decision_transient"] += 1
         for d in mov:
+            if not has_end(d):
+                out["fails"].append("G1 movement decision missing endpoint")
+                continue
             u0 = d.get("dir", 0.0) * d.get("v0x", 0.0)
             u1 = d.get("dir", 0.0) * d.get("v1x", 0.0)
             if u0 > 0.0 and u1 < 0.0:
@@ -326,6 +373,9 @@ def gate2(drives):
            "checked": 0, "max_abs_internal": 0.0, "max_consistency": 0.0}
     for dr in drives:
         for d in movement(dr):
+            if not has_end(d):
+                out["fails"].append("G2 movement decision missing endpoint")
+                continue
             if d.get("sep_dx_internal_recorded") is not True:
                 out["null_sep"] += 1
                 continue
@@ -376,8 +426,6 @@ def gate3_drive(dr):
             continue
         u0 = d.get("dir", 0.0) * d.get("v0x", 0.0)
         if abs(u0) > CARRIER_SPEED_MS + CAP_EPS:
-            continue
-        if dr.get("exhausted"):
             continue
         planned = d.get("planned_dx")
         if not finite(planned):
@@ -431,8 +479,8 @@ def _g3_eligible(d, dr):
     u0 = d.get("dir", 0.0) * d.get("v0x", 0.0)
     if abs(u0) > CARRIER_SPEED_MS + CAP_EPS:
         return False
-    if dr.get("exhausted"):
-        return False
+    # v12 population excludes the entry/exhaustion decision itself, not the
+    # whole exhausted drive; decision-level eligibility is handled above.
     return True
 
 
@@ -550,6 +598,21 @@ def s1_gate(drives):
                         real_share += 1
                 elif finite(share) and abs(share - 0.5) < 1e-12:
                     fails.append("S1 0.5 share observed")
+                req_y = p.get("carrier_y_requested_m")
+                if finite(req_y) and abs(req_y) > 1e-9 and p.get("cap_clipped"):
+                    want = -1.0 if req_y > 0 else 1.0
+                    sign = p.get("teammate_y_remainder_sign")
+                    if not finite(sign) or sign != want:
+                        fails.append("S1 teammate remainder sign not opposite carrier request")
+                proj = p.get("clip_remainder_projected_m")
+                resid = p.get("clip_remainder_residual_m")
+                if finite(req_y) and abs(req_y) > 1e-9 and (
+                        (finite(proj) and abs(proj) > 1e-9)
+                        or (finite(resid) and resid > 1e-9)):
+                    want = -1.0 if req_y > 0 else 1.0
+                    sign = p.get("clip_remainder_sign")
+                    if not finite(sign) or sign != want:
+                        fails.append("S1 clip remainder sign not opposite carrier request")
                 if p.get("pair_infeasible"):
                     fails.append("S1 pair_infeasible")
                 if p.get("prediction_clipped"):
@@ -576,10 +639,13 @@ def anti_vacuity(docs):
         drives = doc.get("drive_docs", [])
         if not drives:
             fails.append(f"seed {seed}: zero drives")
-        mov = sum(1 for dr in drives for d in movement(dr))
+        mov_decisions = [d for dr in drives for d in movement(dr)]
+        mov = len(mov_decisions)
         p5b = sum(1 for dr in drives if dr.get("p5b"))
         if mov < 1 and p5b < 1:
             fails.append(f"seed {seed}: no movement/P5b")
+        if any(not has_end(d) for d in mov_decisions):
+            fails.append(f"seed {seed}: movement decision missing endpoint")
         for key in ("zero_rng_violations", "call_site_violations",
                     "orphan_decisions", "boundary_crossings"):
             if doc.get(key, 0) != 0:
@@ -687,6 +753,7 @@ def pilot_floors(docs):
         fails.append("pilot real 0.12<1")
     if s1["carrier_pairs"] < 1:
         fails.append("pilot carrier pair<1")
+    fails.extend(s1["fails"])
     return {"pass": not fails, "fails": fails, "aggregates": s1}
 
 
@@ -750,7 +817,7 @@ def stage_stop_decision(stage, gates):
         stops.append(f"{stage}:anti_vacuity")
     if not gates.get("s1", {}).get("pass", True):
         stops.append(f"{stage}:s1")
-    if not gates.get("floors", {}).get("pass", True):
+    if stage != "extension" and not gates.get("floors", {}).get("pass", True):
         stops.append(f"{stage}:floors")
     return stops
 
@@ -818,6 +885,10 @@ def analyze_docs(docs):
                 report["report_only"].append({"stage": stage, "candidate": cand,
                                               "g1": gates["g1"], "g2": gates["g2"],
                                               "g4": gates["g4"], "g5": gates["g5"]})
+                # S1/stop-line 18 remains in pilot STOP scope for A"/C" only.
+                if cand in ("A_prime", "C_prime") and not gates["s1"]["pass"]:
+                    report["stop"].extend(
+                        [f"pilot:{cand}:S1:{x}" for x in gates["s1"]["fails"]])
                 continue
             report["stop"].extend(stage_stop_decision(stage, gates))
             if cand == "B_prime" and stage == "selection":
@@ -828,7 +899,9 @@ def analyze_docs(docs):
                 report["report_only"].append({"stage": stage, "candidate": cand})
     # Extension pooled rule (selection only).
     if "selection" in by_stage and "extension" in by_stage:
-        for cand in ("A_prime", "C_prime"):
+        sel_cands = {d.get("candidate") for d in by_stage["selection"]}
+        ext_cands = {d.get("candidate") for d in by_stage["extension"]}
+        for cand in sorted(sel_cands & ext_cands):
             sel = [d for d in by_stage["selection"] if d.get("candidate") == cand]
             ext = [d for d in by_stage["extension"] if d.get("candidate") == cand]
             pooled = extension_pooled(sel, ext)
@@ -836,12 +909,9 @@ def analyze_docs(docs):
             if not pooled["pass"]:
                 report["stop"].append(f"extension_pooled:{cand}:floors")
     elif "extension" in by_stage:
-        for cand in ("A_prime", "C_prime"):
-            ext = [d for d in by_stage["extension"] if d.get("candidate") == cand]
-            pooled = extension_pooled([], ext)
-            report["gates"].setdefault("extension_only", {})[cand] = pooled
-            if not pooled["pass"]:
-                report["stop"].append(f"extension_only:{cand}:pooled_x2 floors")
+        # Extension is selection-only and requires the selection stratum for the
+        # pooled 80-seed floors; never relax to an extension-alone x2 pass.
+        report["stop"].append("extension:missing selection stratum (pooled x2 floors)")
     if "pilot" in by_stage:
         ps = pilot_scope(by_stage["pilot"])
         report["pilot_scope"] = ps

@@ -216,6 +216,11 @@ struct WindowRec {
     legacy_emits_delta: u64,
     min_margin: f64,
     min_swept: f64,
+    projection_triggers: u64,
+    constraint_infeasible_count: u64,
+    endpoint_min_margin: f64,
+    carrier_end_y: f64,
+    segment_ran: bool,
     sc_before: u64,
     beats_before: u64,
     legacy_before: u64,
@@ -511,6 +516,8 @@ pub(crate) struct SeedSummary {
     pub long_rem_drives: u64,
     pub zero_crossing_decisions: u64,
     pub high_lateral_decisions: u64,
+    pub missing_decision_end: bool,
+    pub window_g8_failures: u64,
     pub open_play_drives: usize,
     pub pass_caught_drives: usize,
     pub natural_contacts: u64,
@@ -730,7 +737,7 @@ pub(super) fn on_shot_setup_decision(
             if let Some(d) = c.current.as_mut() {
                 d.entry = true;
                 d.entry_decision_index =
-                    d.decisions.iter().filter(|x| x.movement).count() as u32;
+                    d.decisions.iter().filter(|x| x.movement).count() as u32 + 1;
                 d.entry_dist = dist;
                 d.entry_u = dir * m.vel_mps.0;
                 d.entry_by_distance = dist <= target_dist + cfg.candidate.entry_tol() + ENTRY_EPS;
@@ -793,6 +800,9 @@ pub(super) fn on_shot_setup_decision(
         };
         COLLECTOR.with(|c| {
             let mut c = c.borrow_mut();
+            if let Some(d) = c.current.as_mut() {
+                d.window_recs.push(window.clone());
+            }
             c.windows.push(window);
             if cleared {
                 finish_drive(&mut c, true);
@@ -813,7 +823,7 @@ pub(super) fn on_shot_setup_decision(
                 d.entry = true;
                 d.exhausted = by_ticks;
                 d.entry_decision_index =
-                    d.decisions.iter().filter(|x| x.movement).count() as u32;
+                    d.decisions.iter().filter(|x| x.movement).count() as u32 + 1;
                 d.entry_dist = dist;
                 d.entry_u = dir * m.vel_mps.0;
                 d.entry_by_distance = by_distance;
@@ -1074,10 +1084,20 @@ pub(super) fn on_segment_done(
                 let Some(mut w) = c.windows.pop() else {
                     return;
                 };
+                let carrier = st.carrier;
                 w.rng_after_segment = rng_after;
                 w.zero_rng_ok = w.rng_before_segment == rng_after;
                 w.min_margin = rep.min_separation_margin_m;
                 w.min_swept = rep.min_swept_separation_m;
+                w.segment_ran = true;
+                w.projection_triggers = rep.projection_triggers;
+                w.constraint_infeasible_count = rep.constraint_infeasible_count;
+                w.endpoint_min_margin = rep.endpoint_min_separation_margin_m;
+                w.carrier_end_y = if carrier >= 0 && (carrier as usize) < 22 {
+                    st.motion[carrier as usize].pos_m.1
+                } else {
+                    f64::NAN
+                };
                 w.shared_calls_delta =
                     mp.s7b_shot_setup_shared_calls.saturating_sub(w.sc_before);
                 w.beats_delta = mp.s7b_shot_setup_beats.saturating_sub(w.beats_before);
@@ -1091,7 +1111,11 @@ pub(super) fn on_segment_done(
                 if w.shared_calls_delta != 1 || w.beats_delta != 1 || w.legacy_emits_delta != 0 {
                     c.call_site_violations += 1;
                 }
-                c.windows.push(w);
+                if let Some(d) = c.current.as_mut() {
+                    if let Some(last) = d.window_recs.last_mut() {
+                        *last = w;
+                    }
+                }
             }
         }
     });
@@ -1528,9 +1552,17 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
     for d in &c.drives {
         s.open_play_drives += usize::from(d.origin == "open_play");
         s.pass_caught_drives += usize::from(d.origin == "pass_caught");
-        let movement: Vec<&DecisionRec> =
-            d.decisions.iter().filter(|x| x.movement && x.has_end).collect();
-        s.movement_decisions += movement.len();
+        let all_movement: Vec<&DecisionRec> =
+            d.decisions.iter().filter(|x| x.movement).collect();
+        let movement: Vec<&DecisionRec> = all_movement
+            .iter()
+            .copied()
+            .filter(|x| x.has_end)
+            .collect();
+        s.movement_decisions += all_movement.len();
+        if all_movement.iter().any(|x| !x.has_end) {
+            s.missing_decision_end = true;
+        }
         let (tr, st, first_tr, zc, hl) = classify_drive_decisions(d);
         s.transient_decisions += tr;
         s.steady_decisions += st;
@@ -1560,7 +1592,33 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
                 s.p5a_entries += 1;
             }
         }
-        let last_end = movement.last().map(|x| x.raw_actual_end_y).unwrap_or(f64::NAN);
+        let mut last_end = movement.last().map(|x| x.raw_actual_end_y).unwrap_or(f64::NAN);
+        let mut window_max_abs = 0.0f64;
+        for w in &d.window_recs {
+            if !w.segment_ran {
+                continue;
+            }
+            if w.projection_triggers != 0
+                || w.constraint_infeasible_count != 0
+                || !(w.endpoint_min_margin >= -1e-9)
+                || !(w.min_swept >= SAME_TEAM_SWEPT_MIN_M - 1e-9)
+                || !(w.min_margin > -1e-9)
+            {
+                s.window_g8_failures += 1;
+            }
+            if w.carrier_end_y.is_finite() {
+                window_max_abs = window_max_abs.max((w.carrier_end_y - d.y_entry).abs());
+            }
+        }
+        s.max_abs_y = s.max_abs_y.max(window_max_abs);
+        if d.complete && window_max_abs > MAX_ABS_Y_MAX {
+            s.g8_max_abs_y_failures += 1;
+        }
+        if let Some(w) = d.window_recs.last() {
+            if !w.cleared && w.carrier_end_y.is_finite() {
+                last_end = w.carrier_end_y;
+            }
+        }
         // G8.1/G8.2/G8.5 end-of-drive gates apply only to completed drives.
         if d.complete && last_end.is_finite() {
             s.max_end_shot_y = s.max_end_shot_y.max((last_end - d.y_entry).abs());
@@ -1617,9 +1675,6 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             }
             let u0 = dec.dir * dec.v0x;
             if u0.abs() > CARRIER_SPEED_MS + CAP_EPS {
-                continue;
-            }
-            if d.exhausted {
                 continue;
             }
             if dec.planned_dx.is_finite() {
@@ -1683,7 +1738,7 @@ fn summary_json(s: &SeedSummary, drives: &[DriveRec]) -> String {
     let mut out = String::new();
     let (probe_commit, probe_tree, manifest) = header_from_env();
     out.push_str(&format!(
-        "{{\"header\":{{\"probe_commit\":{},\"probe_tree\":{},\"manifest\":{}}},\"seed\":{},\"candidate\":{},\"drives\":{},\"movement_decisions\":{},\"entries\":{},\"p5a_entries\":{},\"p5b_entries\":{},\"exhausted_entries\":{},\"transient_decisions\":{},\"steady_decisions\":{},\"first_transient_drives\":{},\"cap_drives\":{},\"reachable_entries\":{},\"long_rem_drives\":{},\"zero_crossing_decisions\":{},\"high_lateral_decisions\":{},\"open_play_drives\":{},\"pass_caught_drives\":{},\"natural_contacts\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"max_end_shot_y\":{},\"max_no_sep_end\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"max_carrier_y_aggregate_m\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"kin_failures\":{},\"joint_failures\":{},\"g8_end_failures\":{},\"g8_nosep_failures\":{},\"g8_sep_guard_failures\":{},\"g8_max_abs_y_failures\":{},\"g3_n\":{},\"g3_median\":{},\"g3_p10\":{},\"g3_p99\":{},\"zero_rng_checks\":{},\"zero_rng_violations\":{},\"call_site_violations\":{},\"orphan_decisions\":{},\"boundary_crossings\":{},\"drive_docs\":[",
+        "{{\"header\":{{\"probe_commit\":{},\"probe_tree\":{},\"manifest\":{}}},\"seed\":{},\"candidate\":{},\"drives\":{},\"movement_decisions\":{},\"entries\":{},\"p5a_entries\":{},\"p5b_entries\":{},\"exhausted_entries\":{},\"transient_decisions\":{},\"steady_decisions\":{},\"first_transient_drives\":{},\"cap_drives\":{},\"reachable_entries\":{},\"long_rem_drives\":{},\"zero_crossing_decisions\":{},\"high_lateral_decisions\":{},\"missing_decision_end\":{},\"window_g8_failures\":{},\"open_play_drives\":{},\"pass_caught_drives\":{},\"natural_contacts\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"max_end_shot_y\":{},\"max_no_sep_end\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"max_carrier_y_aggregate_m\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"kin_failures\":{},\"joint_failures\":{},\"g8_end_failures\":{},\"g8_nosep_failures\":{},\"g8_sep_guard_failures\":{},\"g8_max_abs_y_failures\":{},\"g3_n\":{},\"g3_median\":{},\"g3_p10\":{},\"g3_p99\":{},\"zero_rng_checks\":{},\"zero_rng_violations\":{},\"call_site_violations\":{},\"orphan_decisions\":{},\"boundary_crossings\":{},\"drive_docs\":[",
         js(&probe_commit),
         js(&probe_tree),
         js(&manifest),
@@ -1703,6 +1758,8 @@ fn summary_json(s: &SeedSummary, drives: &[DriveRec]) -> String {
         s.long_rem_drives,
         s.zero_crossing_decisions,
         s.high_lateral_decisions,
+        jb(s.missing_decision_end),
+        s.window_g8_failures,
         s.open_play_drives,
         s.pass_caught_drives,
         s.natural_contacts,
@@ -1869,13 +1926,12 @@ fn drive_min_swept(d: &DriveRec) -> f64 {
 fn drive_json(d: &DriveRec) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "{{\"origin\":{},\"t_start\":{},\"y_entry\":{},\"target_dist\":{},\"entry_index\":{},\"entry_dist\":{},\"entry_ticks_left\":{},\"exhausted\":{},\"ref_end_y\":{},\"no_sep_end\":{},\"complete\":{},\"entry_decision_index\":{},\"entry_dist\":{},\"entry_u\":{},\"entry_by_distance\":{},\"entry_by_ticks\":{},\"backward_push_sum\":{},\"deficit_at_reference_entry\":{},\"ref_entry_index\":{},\"ref_entry_dist\":{},\"unreachable\":{},\"entry\":{},\"exhausted_entry\":{},\"p5a\":{},\"p5b\":{},\"transient\":{},\"steady\":{},\"reachable\":{},\"first_transient\":{},\"long_rem\":{},\"cap_drive\":{},\"end_shot_y\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"carrier_y_aggregate_m\":{},\"natural_contacts\":{},\"predictive_pairs\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"endpoint_min_margin\":{},\"swept_min\":{},\"decisions\":[",
+        "{{\"origin\":{},\"t_start\":{},\"y_entry\":{},\"target_dist\":{},\"entry_index\":{},\"entry_ticks_left\":{},\"exhausted\":{},\"ref_end_y\":{},\"no_sep_end\":{},\"complete\":{},\"entry_decision_index\":{},\"entry_dist\":{},\"entry_u\":{},\"entry_by_distance\":{},\"entry_by_ticks\":{},\"backward_push_sum\":{},\"deficit_at_reference_entry\":{},\"ref_entry_index\":{},\"ref_entry_dist\":{},\"unreachable\":{},\"entry\":{},\"exhausted_entry\":{},\"p5a\":{},\"p5b\":{},\"transient\":{},\"steady\":{},\"reachable\":{},\"first_transient\":{},\"long_rem\":{},\"cap_drive\":{},\"end_shot_y\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"carrier_y_aggregate_m\":{},\"natural_contacts\":{},\"predictive_pairs\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"endpoint_min_margin\":{},\"swept_min\":{},\"decisions\":[",
         js(&d.origin),
         jf(d.t_start),
         jf(d.y_entry),
         jf(d.target_dist),
         d.reference.entry_index,
-        jf(d.reference.entry_dist),
         d.reference.entry_ticks_left,
         jb(d.reference.exhausted),
         jf(d.reference.end_y),
@@ -2011,8 +2067,33 @@ fn drive_json(d: &DriveRec) -> String {
         }
         out.push_str("]}");
     }
+    out.push_str("]");
+    out.push_str(",\"window_docs\":[");
+    for (i, w) in d.window_recs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&window_json(w));
+    }
     out.push_str("]}");
     out
+}
+
+fn window_json(w: &WindowRec) -> String {
+    format!(
+        "{{\"t\":{},\"class\":{},\"cleared\":{},\"zero_rng_ok\":{},\"min_margin\":{},\"min_swept\":{},\"projection_triggers\":{},\"constraint_infeasible_count\":{},\"endpoint_min_margin\":{},\"carrier_end_y\":{},\"segment_ran\":{}}}",
+        jf(w.t),
+        js(&w.class),
+        jb(w.cleared),
+        jb(w.zero_rng_ok),
+        jf(w.min_margin),
+        jf(w.min_swept),
+        w.projection_triggers,
+        w.constraint_infeasible_count,
+        jf(w.endpoint_min_margin),
+        jf(w.carrier_end_y),
+        jb(w.segment_ran),
+    )
 }
 
 fn pair_json(p: &motion::S1PairRecord) -> String {
@@ -2072,6 +2153,7 @@ fn stage_for(seeds: &RangeInclusive<u64>) -> &'static str {
         (6880, 6880) => "calibration",
         (6901, 6940) => "selection",
         (6941, 6980) => "extension",
+        (6901, 6980) => "extension",
         (7001, 7200) => "terminal",
         _ => "unknown",
     }
@@ -2232,21 +2314,36 @@ fn s7b0c_selection_6901_6940() {
     }
 }
 
-/// Extension 6941–6980 (selection only; pooled x2 floors are checked by the
-/// analyzer over both strata).
+/// Extension reruns 6901–6980 (selection + extension strata). v15.1 requires the
+/// two strata **together** to satisfy the 80-seed floors; each stratum is also
+/// reported separately and never relaxed to an extension-alone x2 substitute.
 #[test]
 #[ignore]
 fn s7b0c_extension_6941_6980() {
     let dur = duration_from_env();
     for cand in [Candidate::APrime, Candidate::CPrime, Candidate::BPrime] {
-        let ext = run_window(cand, 6941..=6980, dur);
-        assert_eq!(ext.len(), 40);
-        for s in &ext {
+        let all = run_window(cand, 6901..=6980, dur);
+        assert_eq!(all.len(), 80, "extension rerun must cover 6901-6980");
+        for s in &all {
             assert_seed_floors(s);
         }
+        let (sel, ext): (Vec<_>, Vec<_>) = all
+            .iter()
+            .partition(|s| (6901..=6940).contains(&s.seed));
+        assert_eq!(sel.len(), 40);
+        assert_eq!(ext.len(), 40);
+        let sel_sums: Vec<SeedSummary> = sel.iter().map(|s| (*s).clone()).collect();
+        let ext_sums: Vec<SeedSummary> = ext.iter().map(|s| (*s).clone()).collect();
+        // Separate strata are report-only; the pooled 80-seed floors gate.
+        println!(
+            "S7B0C_EXTENSION_STRATA candidate={} sel_floor={} ext_floor={}",
+            cand.id(),
+            calibration_floors(&sel_sums),
+            calibration_floors(&ext_sums)
+        );
         assert!(
-            pooled_floors(&ext, 2),
-            "extension 6941-6980 must independently satisfy the pooled x2 floors"
+            pooled_floors(&all, 2),
+            "selection+extension together must satisfy the pooled x2 floors"
         );
     }
 }
@@ -2278,6 +2375,16 @@ fn assert_seed_floors(s: &SeedSummary) {
     assert_eq!(s.orphan_decisions, 0, "seed {}: orphan decision => STOP", s.seed);
     assert_eq!(s.boundary_crossings, 0, "seed {}: drive crossing => STOP", s.seed);
     assert_eq!(s.fallback_0_5_count, 0, "seed {}: 0.5 fallback => STOP", s.seed);
+    assert!(
+        !s.missing_decision_end,
+        "seed {}: movement decision missing endpoint => STOP",
+        s.seed
+    );
+    assert_eq!(
+        s.window_g8_failures, 0,
+        "seed {}: Window G8.5/G8.6 failure => STOP",
+        s.seed
+    );
 }
 
 fn calibration_floors(sums: &[SeedSummary]) -> bool {
@@ -2650,7 +2757,24 @@ mod selftests {
         assert!(!p.pair_infeasible);
         assert!(!s1.pair_infeasible);
         assert!(!s1.cap_violation);
-        assert!(p.teammate_y_remainder_sign.abs() <= 1.0);
+        let sgn = |v: f64| if v > 1e-12 { 1.0 } else if v < -1e-12 { -1.0 } else { 0.0 };
+        if p.cap_clipped && p.carrier_y_requested_m.abs() > 1e-9 {
+            assert_eq!(
+                p.teammate_y_remainder_sign,
+                -sgn(p.carrier_y_requested_m),
+                "teammate remainder sign must be opposite the carrier request"
+            );
+        }
+        if p.carrier_y_requested_m.abs() > 1e-9
+            && (p.clip_remainder_projected_m.abs() > 1e-9
+                || p.clip_remainder_residual_m > 1e-9)
+        {
+            assert_eq!(
+                p.clip_remainder_sign,
+                -sgn(p.carrier_y_requested_m),
+                "clip remainder sign must be opposite the carrier request"
+            );
+        }
         assert!((p.carrier_y_requested_m - p.carrier_y_net_m - p.carrier_y_residual_m).abs() < 1e-9);
         assert!(p.clip_remainder_residual_m.is_finite());
         assert!(p.clip_remainder_residual_m >= 0.0);
@@ -2849,6 +2973,173 @@ mod selftests {
         })));
         assert!((s_b.g3_p10 - 0.741).abs() < 1e-12, "B'' 0.741");
         assert!(!(s_b.g3_p10 >= G3_P10_MIN), "B'' must fail G3");
+    }
+
+
+    #[test]
+    fn s7b0c_s1_pair_infeasible_is_per_pair() {
+        let mut states = [MotionState {
+            pos_m: (50.0, 34.0),
+            vel_mps: (0.0, 0.0),
+            heading: 0.0,
+            mode: MotionMode::Hold,
+        }; 22];
+        states[0].pos_m = (50.0, 34.0);
+        states[1].pos_m = (50.0, 34.5); // hard-infeasible pair with carrier
+        states[2].pos_m = (50.0, 36.55); // healthy pair with carrier
+        let mut targets: [Option<Target>; 22] = [None; 22];
+        for i in 0..3 {
+            targets[i] = Some(Target { pos_m: states[i].pos_m });
+        }
+        let mut active = [false; 22];
+        active[0] = true;
+        active[1] = true;
+        active[2] = true;
+        let precision = [false; 22];
+        motion::s7b0c_s1_configure(true, 0, CARRIER_SHARE, 0.02, 0.10, None);
+        let _ = motion::integrate_substeps_masked_ex_flags(
+            &mut states,
+            0.1,
+            &targets,
+            &active,
+            &precision,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+            motion::SolverSegmentFlags { probe_carrier: 0, carrier_precision: true },
+        );
+        let s1 = motion::s7b0c_s1_take_decision_state();
+        motion::s7b0c_s1_clear();
+        let hard = s1.records.iter().find(|p| p.a == 0 && p.b == 1);
+        let clean = s1.records.iter().find(|p| p.a == 0 && p.b == 2);
+        assert!(hard.is_some(), "hard pair must be recorded");
+        assert!(clean.is_some(), "clean pair must be recorded");
+        assert!(hard.unwrap().pair_infeasible, "hard pair must be infeasible");
+        assert!(
+            !clean.unwrap().pair_infeasible,
+            "clean pair must not inherit another pair's infeasibility"
+        );
+    }
+
+    #[test]
+    fn s7b0c_s1_cap_remainder_signs_opposite_request() {
+        let (s1, _) = s1_pair_fixture_with_targets(
+            (50.0, 34.0),
+            (50.0, 36.55),
+            (0.0, 0.0),
+            (50.0, 34.0),
+            (50.0, 36.55),
+            0.001,
+            0.10,
+        );
+        let p = s1.records.iter().find(|p| p.a == 0 && p.b == 1)
+            .expect("carrier pair recorded");
+        assert!(p.cap_clipped, "tiny cap must clip the carrier request");
+        assert!(p.carrier_y_requested_m.abs() > 1e-9);
+        let sgn = |v: f64| if v > 1e-12 { 1.0 } else if v < -1e-12 { -1.0 } else { 0.0 };
+        assert_eq!(p.teammate_y_remainder_sign, -sgn(p.carrier_y_requested_m));
+    }
+
+    #[test]
+    fn s7b0c_window_record_g8_fixtures() {
+        let base = WindowRec {
+            t: 1.0,
+            class: "hold".to_string(),
+            cleared: false,
+            min_margin: 0.01,
+            min_swept: 2.20,
+            projection_triggers: 0,
+            constraint_infeasible_count: 0,
+            endpoint_min_margin: 0.0,
+            carrier_end_y: 34.05,
+            segment_ran: true,
+            ..WindowRec::default()
+        };
+        let mut d = DriveRec::default();
+        d.y_entry = 34.0;
+        d.entry = true;
+        d.complete = true;
+        d.window_recs.push(base.clone());
+        let good = build_summary(
+            1,
+            Candidate::APrime,
+            &Collector { seed: 1, drives: vec![d], ..Collector::default() },
+        );
+        assert_eq!(good.window_g8_failures, 0);
+        assert!((good.max_abs_y - 0.05).abs() < 1e-9);
+        assert_eq!(good.g8_max_abs_y_failures, 0);
+        let mut bad = base;
+        bad.projection_triggers = 1;
+        bad.endpoint_min_margin = -0.1;
+        bad.carrier_end_y = 35.0;
+        let mut d2 = DriveRec::default();
+        d2.y_entry = 34.0;
+        d2.entry = true;
+        d2.complete = true;
+        d2.window_recs.push(bad);
+        let s = build_summary(
+            2,
+            Candidate::APrime,
+            &Collector { seed: 2, drives: vec![d2], ..Collector::default() },
+        );
+        assert!(s.window_g8_failures >= 1, "Window G8.6 bad fields must be red");
+        assert!(s.g8_max_abs_y_failures >= 1, "Window carrier y drift must be red");
+    }
+
+    #[test]
+    fn s7b0c_missing_decision_end_and_g3_exhausted() {
+        let mut d = DriveRec::default();
+        d.y_entry = 34.0;
+        d.entry = true;
+        d.exhausted = true;
+        d.complete = true;
+        for i in 0..12 {
+            let mut dec = DecisionRec::default();
+            dec.movement = true;
+            dec.has_end = i != 5;
+            dec.decision_idx = i as u32 + 2;
+            dec.rem = 25.0;
+            dec.planned_dx = 2.5;
+            dec.actual_dx = 2.5;
+            d.decisions.push(dec);
+        }
+        let s = build_summary(
+            1,
+            Candidate::APrime,
+            &Collector { seed: 1, drives: vec![d], ..Collector::default() },
+        );
+        assert!(s.missing_decision_end, "movement without endpoint must be STOP evidence");
+        assert_eq!(s.movement_decisions, 12, "movement count includes missing-end");
+        // v12 population: exhausted drive decisions are not all excluded.
+        assert!(s.g3_n > 0, "exhausted drive must not be removed from G3 population");
+    }
+
+    #[test]
+    fn s7b0c_entry_decision_index_is_one_based() {
+        set_run(RunConfig { active: true, candidate: Candidate::APrime, duration: 100.0 });
+        let lineup = crate::default_lineup();
+        let mut st = MatchState::new(&lineup);
+        st.segment_mode = true;
+        on_match_start(21, &mut st);
+        let cid = st.carrier as usize;
+        let p = (50.0, 34.0);
+        crate::set_player_pos_norm(&mut st, cid, motion::metric::m_to_norm(p));
+        crate::set_ball_pos_norm(&mut st, motion::metric::m_to_norm(p));
+        crate::start_shot_setup(&mut st, 100.0, true);
+        on_drive_start(&st, 0.5, 100.0, true, "open_play");
+        let mut rng = SeededRng::new(21);
+        let mut events = Vec::new();
+        let mut obs = crate::observation::BehaviorObservationRecorder::disabled();
+        on_shot_setup_decision(&mut st, &mut rng, &mut events, 0.5, &mut obs);
+        let idx = COLLECTOR.with(|c| {
+            c.borrow().current.as_ref().unwrap().entry_decision_index
+        });
+        assert_eq!(idx, 1, "immediate entry index is 1-based (no movement)");
+        COLLECTOR.with(|c| {
+            let mut c = c.borrow_mut();
+            finish_drive(&mut c, false);
+        });
+        set_run(RunConfig { active: false, candidate: Candidate::APrime, duration: 100.0 });
+        motion::s7b0c_s1_clear();
     }
 
     #[test]
@@ -3242,7 +3533,7 @@ mod selftests {
             "\"header\"", "\"probe_commit\"", "\"probe_tree\"", "\"manifest\"",
             "\"drive_docs\"", "\"entry_decision_index\"", "\"backward_push_sum\"",
             "\"p5a\"", "\"p5b\"", "\"has_end\"", "\"sep_dx_internal_recorded\"",
-            "\"projection_triggers\"", "\"endpoint_min_margin\"",
+            "\"projection_triggers\"", "\"endpoint_min_margin\"", "\"window_docs\"",
         ] {
             assert!(json.contains(key), "raw JSON missing {key}");
         }

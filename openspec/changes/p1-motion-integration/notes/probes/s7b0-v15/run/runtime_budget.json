@@ -20,6 +20,12 @@
     "total": "T_total = T_pilot + 82c + 120c + 200c + T_base = 426c + T_base",
     "total_timebox_s": 2102.2
   },
+  "provenance": {
+    "baseline_s": "[P1] notes/probes/s7b0/logs/baseline_l1_401_600.log (986.08 s)",
+    "c_s_per_candidate_seed": "[P1] notes/probes/s7b0-v12/CALIBRATION_STOP_ERRATA.md:34-35 (104.91 s off / 104.44 s on; 20 seeds x 2 candidates => 2.62 s)",
+    "no_600_fallback": "[P3] v15.1 \u00a78",
+    "terminal_hard_stop": "[P3] v15.1 \u00a78 timebox"
+  },
   "stop_lines": [
     "terminal projected > 6 h or any stage over its timebox => STOP/coordinator; no truncation",
     "pilot > 108 s/candidate-seed => STOP"
