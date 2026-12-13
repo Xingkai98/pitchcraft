@@ -8,7 +8,7 @@
 //     （保留为调试/单事件点播工具。）
 
 import { config } from './config.js?v=20261211-1';
-import { buildTimeline } from './interpretation.js?v=20261211-1';
+import { buildTimeline } from './interpretation.js?v=20261213-1';
 import { parseEventStream } from './protocol.js?v=20261211-1';
 
 // 每个锚点是否为其事件（`evt`）的**首 / 末**锚点。

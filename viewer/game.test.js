@@ -352,6 +352,35 @@ test('v2 continuous: beat 事件边界无 snap（球 + 球员位置连续）', (
   assert.ok(maxPlayerJump < 0.1, `球员事件边界跳变过大 maxPlayerJump=${maxPlayerJump}`);
 });
 
+test('v2 continuous: beat 只铺 dt——连续 4 拍 movers 不被旧拍晚锚点回拉', () => {
+  // S3b 引擎 beat dt=0.2，from/to 跨拍连续。旧实现把每拍铺到 0.5s → 旧拍终点锚点排在
+  // 后续拍起点之后，插值器先走到旧拍终点、再折回下一拍起点 → 30fps 上可见来回抽搐。
+  // 本用例直接量 game.players 的逐帧方向反转（旧实现 3/20，本修复 0/23）。
+  const lineup = [{ id: 20, team: 'away', x: 0.30, y: 0.4 }];
+  const beat = (t, x0, x1) => ({
+    t, type: 'beat', dt: 0.2,
+    movers: [{ id: 20, from_x: x0, from_y: 0.4, to_x: x1, to_y: 0.4, speed: 4, action: 'run' }],
+  });
+  const events = [beat(8.0, 0.30, 0.40), beat(8.2, 0.40, 0.50), beat(8.4, 0.50, 0.60), beat(8.6, 0.60, 0.70)];
+  const g = new Game(events, lineup, 'continuous', { textureAmpM: 0 });
+  let prev = null; let prevD = null; let reversals = 0; let steps = 0;
+  for (let k = 0; k <= 24; k++) {
+    g.seekTo(8.0 + k / 30);
+    const p = g.players.find((x) => x.id === 20);
+    if (prev) {
+      const d = { x: p.x - prev.x, y: p.y - prev.y };
+      if (prevD && Math.hypot(d.x, d.y) > 1e-4 && Math.hypot(prevD.x, prevD.y) > 1e-4) {
+        steps++;
+        if (d.x * prevD.x + d.y * prevD.y < 0) reversals++;
+      }
+      prevD = d;
+    }
+    prev = { x: p.x, y: p.y };
+  }
+  assert.ok(steps > 15, `应采样到足够位移，实际 ${steps}`);
+  assert.equal(reversals, 0, `旧拍晚锚点不得回拉：30fps 方向反转 ${reversals}/${steps}`);
+});
+
 // 事件重叠（传球飞行跨过下一拍 tick）——判别性守卫：插值器不得把球冻在飞行中段再瞬移。
 // 复现 e2e-v2 seed1 的失效形态：传球 ballDur 略大于拍间隔 → 末锚点(t=1.0167)排在下一拍
 // 起点锚点(t=1)之后。旧逻辑「相邻锚点 evt 不同即 hold」会把球冻在中点(0.4525)、t=1 瞬移

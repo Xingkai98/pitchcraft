@@ -9,7 +9,8 @@
 // 所有推导值都标 responsibility_source / pass_speed_source，绝不伪装成引擎事实。
 //
 // 无 DOM、无 WASM、无网络。确定性：同一输入产生同一输出。
-// 拍长从 config 读：beat/tackle 的动作区间是一拍（2 Hz 下 0.5 s），不写死 1 s。
+// 拍长：beat 动作区间以事件 `dt` 为准（S3b 开放比赛 0.1/0.2 s；legacy 2Hz beat 缺 dt
+// 回退 config.interpretation.tickSeconds）；tackle 仍按一拍（2 Hz 下 0.5 s）。不写死 1 s。
 // Node 侧（tools/detectors.mjs）以裸路径 import 本模块，是另一个实例（值相同、无状态）——
 // 不要在这条链上做运行时改值。
 import { config } from './config.js?v=20261211-1';
@@ -119,8 +120,10 @@ function onBallActors(events, pitch, defaults) {
   const acts = [];
   for (const e of events ?? []) {
     if (e.type === 'beat') {
-      if (e.main) acts.push({ t0: e.t, t1: e.t + config.interpretation.tickSeconds, participants: [e.main.subject] });
-      else if (e.ball) acts.push({ t0: e.t, t1: e.t + config.interpretation.tickSeconds, participants: [] });
+      // beat 段长按事件 dt（legacy 2Hz 缺 dt 才回退 tickSeconds）。
+      const beatDur = Number.isFinite(e.dt) && e.dt > 0 ? e.dt : config.interpretation.tickSeconds;
+      if (e.main) acts.push({ t0: e.t, t1: e.t + beatDur, participants: [e.main.subject] });
+      else if (e.ball) acts.push({ t0: e.t, t1: e.t + beatDur, participants: [] });
       continue;
     }
     if (e.type === 'tackle') {

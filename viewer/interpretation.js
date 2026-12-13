@@ -322,11 +322,33 @@ function interpretOffBallRun(e, out) {
 
 // ---- v2：beat 节拍演绎（并行节拍）----
 // beat = 固定 tick 的并行动作：main（carrier 带球）+ movers（并行跑位）+ ball（松散球）。
-// 所有动画铺满整拍 [t, t+tickSeconds]（缓动到位，非"距离÷速度"——保证 22 人并行同时动）。
+// 所有动画铺满**本拍** [t, t+dt]（缓动到位，非"距离÷速度"——保证 22 人并行同时动）。
+// S3b 起开放比赛的 beat 带 `dt`（0.1/0.2s，5–10 Hz）；用不到 dt 的长度铺拍会让相邻
+// 2–3 拍的 from/to 锚点重叠、插值器来回抽搐（D6.1 迁移缺口）。
+// 注意：legacy 2Hz 段（shot_setup / shot-expiry，S7 待迁）的 beat **按设计不带 dt**
+//（engine `Event.dt` 文档），其真实拍长就是 0.5s；缺失/非法 dt 回退
+// config.interpretation.tickSeconds 并 warn 一次（不静默，便于发现真正的协议漂移）。
+let warnedMissingBeatDt = false;
+function beatDt(e) {
+  if (Number.isFinite(e.dt) && e.dt > 0) return e.dt;
+  if (!warnedMissingBeatDt) {
+    warnedMissingBeatDt = true;
+    console.warn(
+      `[interpretation] beat 缺少有限的正 dt（t=${e.t}），回退 `
+      + `config.interpretation.tickSeconds=${config.interpretation.tickSeconds}s`
+      + '（legacy shot_setup/expiry 2Hz 段按设计缺省；开放比赛 beat 应带 dt）',
+    );
+  }
+  return config.interpretation.tickSeconds;
+}
+
 // 高亮参与者由 buildTimeline 在 beat 展开前排除（两层合成，spec 要求 viewer 侧防御）。
 function interpretBeat(e, out, excluded = null) {
   const t0 = e.t;
-  const t1 = t0 + config.interpretation.tickSeconds; // 铺满整拍（与引擎 TICK_SECONDS 同步；2 Hz = 0.5s）
+  // 无锚点的 beat（movers 为空且无 main/ball，测试/空拍形态）不消费 warn-once。
+  const hasAnchors = Boolean(e.main) || Boolean(e.ball)
+    || (Array.isArray(e.movers) && e.movers.some((mv) => !(excluded && excluded.has(mv.id))));
+  const t1 = t0 + (hasAnchors ? beatDt(e) : 0); // 铺满本拍（开放比赛用事件 dt；legacy 2Hz 缺 dt 回退）
   // main：carrier 带球。球位置 = carrier（拍边界连续；不做 sep 领先偏移——方向变化会导致拍边界球跳，审阅 minor）
   if (e.main) {
     const m = e.main;

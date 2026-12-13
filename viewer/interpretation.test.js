@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { interpretEvent, buildTimeline } from './interpretation.js';
 
-// beat 演绎铺满一拍 [t, t + tickSeconds]；拍长必须从 interpretation.js 实际使用的
-// config 模块实例读（带 ?v= 查询串的 import 与裸 './config.js' 是两个实例——与
-// app.test.js / debug.test.js 同法：从源码抠说明符，不写死版本号）。
+// beat 演绎铺满本拍 [t, t + e.dt]（legacy 2Hz / 旧 fixture 缺 dt 才回退 tickSeconds）；
+// 拍长必须从 interpretation.js 实际使用的 config 模块实例读（带 ?v= 查询串的 import 与裸
+// './config.js' 是两个实例——与 app.test.js / debug.test.js 同法：从源码抠说明符，不写死版本号）。
 const _interpSrc = readFileSync(new URL('./interpretation.js', import.meta.url), 'utf8');
 const _configSpec = _interpSrc.match(/from '(\.\/config\.js[^']*)'/)?.[1];
 assert.ok(_configSpec, 'interpretation.js 顶层应 import ./config.js（带 ?v=）');
@@ -441,9 +441,9 @@ test('buildTimeline continuous: tackle 前跳过 off_ball_run 找到同被铲者
 
 // ---- v2：beat 节拍演绎 ----
 
-test('beat: movers 铺满整拍 [t, t+tick]，main 人球解耦，ball 滚动', () => {
+test('beat: movers 铺满本拍 [t, t+dt]，main 人球解耦，ball 滚动', () => {
   const e = {
-    t: 10, type: 'beat',
+    t: 10, type: 'beat', dt: 0.2,
     movers: [
       { id: 5, from_x: 0.3, from_y: 0.4, to_x: 0.35, to_y: 0.4, speed: 4, action: 'run' },
       { id: 6, from_x: 0.5, from_y: 0.6, to_x: 0.52, to_y: 0.58, speed: 4, action: 'run' },
@@ -451,11 +451,11 @@ test('beat: movers 铺满整拍 [t, t+tick]，main 人球解耦，ball 滚动', 
     main: { type: 'dribble', subject: 10, x: 0.55, y: 0.5, x2: 0.58, y2: 0.5, speed: 5, touch_freq: 1.5 },
   };
   const anchors = interpretEvent(e);
-  // movers 铺满整拍：起点 t=10，终点 t=10+tick
+  // movers 铺满本拍：起点 t=10，终点 t=10+dt（不是 config.tickSeconds）
   const m5 = anchors.filter((a) => a.kind === 'player' && a.id === 5).sort((a, b) => a.t - b.t);
   assert.equal(m5[0].t, 10);
   assert.equal(m5[0].x, 0.3);
-  assert.equal(m5[m5.length - 1].t, 10 + TICK);
+  assert.equal(m5[m5.length - 1].t, 10.2);
   assert.equal(m5[m5.length - 1].x, 0.35);
   // main：球随 carrier（拍边界连续，不做 sep 领先偏移——避免方向变化导致拍边界球跳）
   const carrier = anchors.filter((a) => a.kind === 'player' && a.id === 10).sort((a, b) => a.t - b.t);
@@ -468,17 +468,62 @@ test('beat: movers 铺满整拍 [t, t+tick]，main 人球解耦，ball 滚动', 
   assert.equal(ball[ball.length - 1].x, carrier[carrier.length - 1].x, 'beat.main 球终点随 carrier');
 });
 
-test('beat: 松散球 ball 铺满整拍', () => {
+test('beat: 松散球 ball 铺满本拍 [t, t+dt]', () => {
   const e = {
-    t: 20, type: 'beat',
+    t: 20, type: 'beat', dt: 0.1,
     ball: { x: 0.4, y: 0.5, x2: 0.42, y2: 0.51, speed: 3, loose: true },
   };
   const anchors = interpretEvent(e);
   const balls = anchors.filter((a) => a.kind === 'ball').sort((a, b) => a.t - b.t);
   assert.equal(balls[0].t, 20);
   assert.equal(balls[0].x, 0.4);
-  assert.equal(balls[balls.length - 1].t, 20 + TICK);
+  assert.equal(balls[balls.length - 1].t, 20.1);
   assert.equal(balls[balls.length - 1].x, 0.42);
+});
+
+test('beat: t1 = t0 + e.dt（dt=0.2 与 dt=0.1，不用 tickSeconds 铺拍）', () => {
+  // S3b 开放比赛的 beat dt ∈ {0.1,0.2}（legacy 2Hz beat 按设计无 dt）；所有锚点终点
+  // 必须是 t+dt，否则相邻 2–3 拍的 from/to 锚点互相重叠，插值器在两条序列间来回抽（visual twitch）。
+  for (const dt of [0.2, 0.1]) {
+    const e = {
+      t: 8, type: 'beat', dt,
+      movers: [{ id: 20, from_x: 0.3, from_y: 0.4, to_x: 0.32, to_y: 0.4, speed: 4, action: 'run' }],
+      main: { type: 'dribble', subject: 10, x: 0.5, y: 0.5, x2: 0.51, y2: 0.5, speed: 5, touch_freq: 1.5 },
+      ball: null,
+    };
+    const anchors = interpretEvent(e);
+    const ends = anchors.filter((a) => a.t > e.t);
+    assert.ok(ends.length > 0, `dt=${dt} 应有终点锚点`);
+    for (const a of ends) {
+      assert.ok(Math.abs(a.t - (e.t + dt)) < 1e-9, `dt=${dt}：锚点终点应为 t+dt=${e.t + dt}，实际 ${a.t}`);
+    }
+    assert.ok(!anchors.some((a) => Math.abs(a.t - (e.t + TICK)) < 1e-9),
+      `dt=${dt} 不得再出现 t+tickSeconds=${e.t + TICK} 的锚点`);
+  }
+});
+
+test('beat: 缺失/非法 dt 回退 tickSeconds，且 console.warn 只一次（legacy 2Hz / 旧 fixture）', async () => {
+  // 开放比赛 beat 应带 dt；legacy shot_setup/expiry 2Hz 段按设计缺省（真实流也会命中），
+  // 回退路径必须出声（不得静默）。用 query 串拿一份全新模块实例，避免其他用例先触发
+  // warn-once 使本断言失效。
+  const fresh = await import('./interpretation.js?dt-fallback-test');
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.join(' '));
+  try {
+    const mk = (t, dt) => ({ t, type: 'beat', dt,
+      movers: [{ id: 20, from_x: 0.3, from_y: 0.4, to_x: 0.32, to_y: 0.4, speed: 4, action: 'run' }] });
+    const missing = fresh.interpretEvent(mk(8, undefined));
+    const zero = fresh.interpretEvent(mk(9, 0));
+    for (const [anchors, t0] of [[missing, 8], [zero, 9]]) {
+      const end = anchors.filter((a) => a.kind === 'player' && a.id === 20).sort((a, b) => a.t - b.t).pop();
+      assert.ok(Math.abs(end.t - (t0 + TICK)) < 1e-9, `缺失/非法 dt 应回退 t+tickSeconds=${t0 + TICK}，实际 ${end.t}`);
+    }
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warns.length, 1, `warn 应只发一次，实际 ${warns.length} 次`);
+  assert.match(warns[0], /缺少有限的正 dt/);
 });
 
 test('buildTimeline 两层合成: 高亮参与者从重叠 beat movers 排除', () => {
@@ -504,15 +549,40 @@ test('buildTimeline 两层合成: 高亮参与者从重叠 beat movers 排除', 
   assert.ok(passAnchors.length > 0, '高亮参与者由高亮事件驱动');
 });
 
+test('buildTimeline: 连续 beat（dt=0.2/0.1）不再交错——同球员锚点 evt 不回退', () => {
+  // 复现 visual twitch 的锚点形态：开放比赛的每个 beat 必须只覆盖自己的 dt，不得用
+  // 0.5s 铺拍（否则会排在后续 beat 的起点之后，插值器在旧拍终点/新拍起点间来回抽）。
+  const beat = (t, dt, x0, x1) => ({
+    t, type: 'beat', dt,
+    movers: [{ id: 20, from_x: x0, from_y: 0.4, to_x: x1, to_y: 0.4, speed: 4, action: 'run' }],
+  });
+  const events = [beat(8.0, 0.2, 0.30, 0.31), beat(8.2, 0.1, 0.31, 0.315), beat(8.3, 0.2, 0.315, 0.33), beat(8.5, 0.1, 0.33, 0.335)];
+  const tl = buildTimeline(events, 'continuous');
+  const m20 = tl.filter((a) => a.kind === 'player' && a.id === 20).sort((a, b) => a.t - b.t || a.evt - b.evt);
+  assert.ok(m20.length >= 8, `应有 4 拍 × 2 锚点，实际 ${m20.length}`);
+  for (let i = 1; i < m20.length; i++) {
+    assert.ok(m20[i].t >= m20[i - 1].t, `锚点时间应非降，${m20[i - 1].t} → ${m20[i].t}`);
+    assert.ok(!(m20[i].evt < m20[i - 1].evt && m20[i].t > m20[i - 1].t),
+      `时间前进时 evt 不得回退（旧拍晚锚点排在后续拍之后）：${JSON.stringify(m20.slice(i - 1, i + 1))}`);
+  }
+  // 同一 t 不应有不同位置的锚点（旧代码 beat0 的 to(8.5) 与 beat3 的 from(8.5) 冲突）
+  const byT = new Map();
+  for (const a of m20) {
+    if (byT.has(a.t)) assert.ok(Math.abs(byT.get(a.t) - a.x) < 1e-9, `同 t=${a.t} 出现不同位置锚点`);
+    else byT.set(a.t, a.x);
+  }
+});
+
 test('buildTimeline 跨 beat 连续: from(N+1)==to(N)', () => {
-  const t1 = 10 + TICK;
+  const dt = 0.2;
+  const t1 = 10 + dt;
   const events = [
-    { t: 10, type: 'beat', movers: [{ id: 5, from_x: 0.3, from_y: 0.4, to_x: 0.35, to_y: 0.4, speed: 4, action: 'run' }] },
-    { t: t1, type: 'beat', movers: [{ id: 5, from_x: 0.35, from_y: 0.4, to_x: 0.38, to_y: 0.42, speed: 4, action: 'run' }] },
+    { t: 10, type: 'beat', dt, movers: [{ id: 5, from_x: 0.3, from_y: 0.4, to_x: 0.35, to_y: 0.4, speed: 4, action: 'run' }] },
+    { t: t1, type: 'beat', dt, movers: [{ id: 5, from_x: 0.35, from_y: 0.4, to_x: 0.38, to_y: 0.42, speed: 4, action: 'run' }] },
   ];
   const tl = buildTimeline(events, 'continuous');
   const m5 = tl.filter((a) => a.kind === 'player' && a.id === 5).sort((a, b) => a.t - b.t);
-  // 锚点序列：10(0.3) → t1(0.35) → t1(0.35) → t1+TICK(0.38)
+  // 锚点序列：10(0.3) → t1(0.35) → t1(0.35) → t1+dt(0.38)
   // 跨拍衔接：beat0 终点 (t1, 0.35) == beat1 起点 (t1, 0.35)
   assert.equal(m5[1].t, t1);
   assert.equal(m5[1].x, 0.35);
