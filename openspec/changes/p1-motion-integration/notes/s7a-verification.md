@@ -39,11 +39,11 @@
 | `cargo test --release --lib drive_state_exclusive_invariant` | PASS（8 seed） | seed1 checks 32,395（脚本 print，日志 `/tmp/s7a-logs/def_lib_skip.log`，本仓内不可自证）；overlap 0；invalid 0；Dead 59；coexist 0；emit 前第二扫描 invalid/coexist/无 carrier 均 0 |
 | `cargo test --release --lib shot_setup_invariant_is_enforced_at_emit_scan` | PASS | 合成 shot_setup+loose / shot_setup 无 carrier **在 emit 扫描点**均报红（F3） |
 | `cargo test --lib from_to_continuity_property` / `open_play_mover_continuity` | PASS | adjacent 34,561 对 / 40 断点 / **class=[40,0,0,0,0,0,0,0]** / max **0.195520013**（断言 ±1e-6）/ unexplained 0；last-known 252 / hl_signed 70 / participant 11 / legal_omitted 59 / defects 0（F7） |
-| `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，final HEAD 532.22s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
-| `cargo test --release --test p124_intent_observations` | PASS（35 passed / 0 failed / 2 ignored，clean-tree 复跑 2010.16s） | 同 t / 同 basis / 相邻 push；首跑唯一红为 worktree_dirty 翻转（见 §4） |
-| `cargo test --release --test p15_behavior_observation` | PASS（12 passed / 0 failed / 2 ignored，final HEAD 1095.74s） | canary/终场/争抢/重开/gap 与 recorder on-off 全绿 |
+| `cargo test --release --test p16_spatial_features` | PASS（35 passed / 0 failed / 4 ignored，F1–F9 后 697.63s） | 两条 S7a `#[ignore]` 已取消且逐位绿；`p16_beat_axis_allow_non_decision` 绿；seed1 legacy=198 / seed2 legacy=175；beats_at_D>10k、main>1k、ball>100、mover>1k |
+| `cargo test --release --test p124_intent_observations` | PASS（35 passed / 0 failed / 2 ignored，F1–F9 后 clean-tree 2261.59s） | 同 t / 同 basis / 相邻 push；首跑唯一红为 worktree_dirty 翻转（见 §4） |
+| `cargo test --release --test p15_behavior_observation` | PASS（12 passed / 0 failed / 2 ignored，F1–F9 后 1327.07s） | canary/终场/争抢/重开/gap 与 recorder on-off 全绿 |
 | `cargo test --test realism l2_beat_gap_allowed_set_is_exact` | PASS | — |
-| `cargo test --release --test realism l2_cross_event_invariants` | PASS | 300 seed；`beat_dt_violations=0`、`n_open_play_beats>0` |
+| `cargo test --release --test realism l2_cross_event_invariants` | PASS（F1–F9 后 4847.69s） | 300 seed；`beat_dt_violations=0`、`n_open_play_beats>0`；M18 dt=0.5 变异在同测试 4.93s 红 |
 | `cargo test --lib s3c_terminal_no_beats_after_dur_and_last_short_dt` | PASS | dur-ending（30.07）+ suppress（55.8；55.7 Highlight→RestartPrep）两分支 |
 | `cargo test --lib terminal_drain_emit_segment_is_noop_in_segment_mode` | PASS | seeds 3/7/16/21/36/40：**drain calls=1、finalizes=1 each**、pending_dropped=0；无 t≥dur beat（F5） |
 | `cargo test --release --lib p6_restart_prep_ball_anchor` | PASS | 本次 restart 的连续 prep run=75（seed1）；首个 prep beat t=947.5，静止 loose ball（F6） |
@@ -93,17 +93,17 @@ final HEAD 上用「skip 套件 + 7 个重窗单跑」补全（下表）。**rel
 
 | target / 命令 | 结果 | 备注 |
 |---|---|---|
-| `cargo test --release --test p15_behavior_observation --no-fail-fast` | **PASS** 12/0/2，1095.74s | final HEAD 复跑 |
-| `cargo test --release --test p16_spatial_features --no-fail-fast` | **PASS** 35/0/4，532.22s | final HEAD 复跑 |
-| `cargo test --release --test p124_intent_observations --no-fail-fast` | **PASS** 35/0/2，2010.16s | 干净树复跑（首跑红线见上） |
-| `cargo test --release --test p18_behavior_gates --no-fail-fast` | **PASS** 6/0/2，11.88s | — |
-| `cargo test --release --test realism --no-fail-fast -- --skip l2_cross_event_invariants` | **6 passed / 1 failed（`gm_canary_seeds`，golden 预期红）/ 11 ignored**，282.78s | `l2_cross` 单跑 **PASS**（1/0，3972.68s） |
-| `cargo test --release --test p17a_behavior_chain_baseline --no-fail-fast` | **PASS** 24/0/2，386.18s | — |
-| `cargo test --release --test p17b_diagnosis_report --no-fail-fast` | **PASS** 30/0/7，1205.17s | — |
-| `cargo test --release --lib --no-fail-fast -- <7 个重窗 skip>` | **PASS** 368/0/14 ignored/7 filtered，2876.46s | 非重窗全绿，含全部 S7a 门与迁移后的 p6 |
-| 重窗单跑 401/601/1001（首轮 lib 部分跑） | **ok** | 三个 A 窗在 final HEAD 上逐窗绿（首轮部分日志） |
-| 重窗单跑 801 / 1601 / 1801 | **1/0 each**，4172.65s / 4131.88s / 4169.76s | 801、1601 属 A 五窗；1801 为额外安全窗 |
-| 重窗单跑 2001–2600（600 seed holdout） | **1/0**，4977.24s | `predictive_accepted=1`（seed2463），base_red=[2047,2236]；判据由该测试自身断言；日志 `/tmp/s7a-logs/holdout_detached.log`（本仓内不可自证） |
+| `cargo test --release --test p15_behavior_observation --no-fail-fast` | **PASS** 12/0/2，1327.07s | F1–F9 修复后 final 树复跑 |
+| `cargo test --release --test p16_spatial_features --no-fail-fast` | **PASS** 35/0/4，697.63s | F1–F9 修复后 final 树复跑 |
+| `cargo test --release --test p124_intent_observations --no-fail-fast` | **PASS** 35/0/2，2261.59s | F1–F9 修复后 clean 树复跑（首跑红线见上） |
+| `cargo test --release --test p18_behavior_gates --no-fail-fast` | **PASS** 6/0/2，10.62s | F1–F9 修复后复跑 |
+| `cargo test --release --test realism --no-fail-fast -- --skip l2_cross_event_invariants` | **6 passed / 1 failed（`gm_canary_seeds`，golden 预期红）/ 11 ignored**，93.41s | F1–F9 修复后复跑；`l2_cross` 在 final 树单跑 **PASS**（1/0，4847.69s；含 M18 dt=0.5 红证据） |
+| `cargo test --release --test p17a_behavior_chain_baseline --no-fail-fast` | **PASS** 24/0/2，164.91s | F1–F9 修复后复跑 |
+| `cargo test --release --test p17b_diagnosis_report --no-fail-fast` | **PASS** 30/0/7，523.66s | F1–F9 修复后复跑 |
+| `cargo test --release --lib --no-fail-fast -- <7 个重窗 skip>` | **PASS** 370/0/14 ignored/7 filtered，4339.37s | F1–F9 修复后 final 树复跑；含全部 S7a 门、p6 与新增 F3/F8 测试 |
+| 重窗单跑 A 五窗 401/601/801/1001/1601（F1–F9 后） | **1/0 each**，3036.62 / 1917.40 / 1960.45 / 1953.49 / 3026.95s | 9dp 安全读数与 §5 表相同、digest 不变、accepted cap 不变（F4 后复跑） |
+| 重窗单跑 1801（F1–F9 前） | **1/0**，4169.76s | 额外安全窗；F3/F4 为不变量检查/等值 restore，l2 300 seed final 绿覆盖 |
+| 重窗单跑 2001–2600（600 seed holdout，F1–F9 前） | **1/0**，4977.24s | `predictive_accepted=1`（seed2463），base_red=[2047,2236]；同上等价性；日志 `/tmp/s7a-logs/holdout_detached.log`（本仓内不可自证） |
 
 **p6 迁移（默认套件暴露的新增必要迁移）**：`p6_restart_prep_ball_anchor` 原断言「角球
 发球前 8 条事件内必有一条带 `loose:true` 的准备期 beat」。S7a 改为 Restart{Prep} 只有
@@ -137,6 +137,10 @@ digest 8/8 逐位相同，证明物理/RNG 未变；若将来要求 bit-exact �
 | 1001–1200 | `8c07f674348296990c671a11c2d26f38eaf44d4886ea405fd313822fc09c8a55` | `fcaa92caf759cf8fc6e79dda4a035f9321afd120f543b0cd5a4ad716bfc37629` | proj=0 sep_inf=0 min=-3.553e-15 @seed1129 pair(0,4)（> -1e-9） | 0（cap 0） |
 | 1601–1800 | `223b4ac0f0f43d20403d3119c09a28531a4fe184af2eae5062ddd209f14c44f6` | `10ad81ae97aff27ae9656b5b02d6730d2cf5dac30a38bcb4d3891fc4e0a18be9` | proj=0 sep_inf=0；min=-8.438e-15 @seed1603、-5.773e-15 @seed1691（> -1e-9）；2/200 ≤5cm | 0（cap 0） |
 
+**F1–F9（含 F4 唯一 restore）后复跑 A 五窗**：401/601/801/1001/1601 全部 PASS
+（3036.62 / 1917.40 / 1960.45 / 1953.49 / 3026.95s）；9dp 安全读数与上表相同、digest
+不变、accepted cap 不变（日志 `/tmp/s7a-logs/fix_A*.log`，本仓内不可自证）。
+
 表中 `e-15` 数值是 **HEAD 记录的精确读数**（旧日志/代码注释），S7a 复跑只确认 9dp 打印
 相同（`-0.000000000`），**未重测精确位**；这些极小负值均 > −1e-9，门不依赖其精确数值。
 
@@ -147,9 +151,10 @@ digest 8/8 逐位相同，证明物理/RNG 未变；若将来要求 bit-exact �
 ## 6. 变异证据（红 → 绿）
 
 工作树：`/tmp/s7a-mut`（detached 于 `2b097ac`；**生产段**与 `47ef693` 逐字节相同）。
-2026-12-13 默认套件后主树新增两处**仅测试体**迁移（p6 稀疏锚、终场 `t<dur` 强化）；
-M12 的红证据在变异树临时套用强化断言后构造。每条变异：应用 → 跑测试（红）→
-`git checkout -- engine/src/lib.rs` → 复跑（绿）。日志 `/tmp/s7a-logs/mut_*.log`。
+M1–M16 在该基线/其测试体迁移上构造；**M17/M18 在同步后的 F1–F9 final 源副本上构造**
+（F3/F4 修复后的生产段）。2026-12-13 默认套件后主树新增两处**仅测试体**迁移（p6 稀疏锚、
+终场 `t<dur` 强化）；M12 的红证据在变异树临时套用强化断言后构造。每条变异：应用 →
+跑测试（红）→ 撤销 → 复跑（绿，或用同测试的 final 绿跑）。日志 `/tmp/s7a-logs/mut_*.log`。
 
 | 变异 | 必红测试 | 结果 |
 |---|---|---|
@@ -182,3 +187,25 @@ shot_expiry_flush 调用点只 flush shot_window 创建的 pending beat（归因
 已由 M10 与 entry-projection 定点测试覆盖）与 **「drain 去重非 beat 事件」**（S7a 已删除
 去重；非 beat digest 8/8 与 HEAD 逐位相同 + p15 行为门覆盖）。S7b 专属行
 （`all_production_beats_have_dt`、mode 变化、legacy 无 dt、ShotSetup dt）不在 S7a 变异范围。
+
+## 7. debug / release 等价性与调试子集（F10）
+
+预注册 §7.1 的字面默认套件命令是 **debug `cargo test`**。本轮 §4 的默认套件按 release
+拆跑，**不把 release split 当作字面 debug 门**。等价性论证：
+
+1. `engine/src` **没有** `cfg(debug_assertions)` / `cfg!(debug)` 行为分支（grep 0 命中）；
+   debug/release 的差异只有 `debug_assert!`、整数溢出检查和优化级别。
+2. 全部 8 个 `debug_assert!` 中，S7a 的 2 个 DriveState（scheduler 入口 + `emit_segment`
+   前）已由 `drive_state_exclusive_invariant`（8 seed 显式 probe 计数）与
+   `shot_setup_invariant_is_enforced_at_emit_scan`（合成非法状态 + 源级钉住 emit 调用）
+   覆盖；其余 6 个是既有 motion/tackle/pass 不变量，由各自既有测试覆盖，S7a 未改条件。
+3. 引擎无并行、无熵源（`SeededRng` 显式种子），同一测试在 debug/release 产生相同事件流；
+   差异仅是运行时间与 debug 断言。
+4. **debug 子集实跑**（覆盖全部 S7a 新增/修改门，含上述 debug_assert 的正常路径）：
+   `cargo test --lib -- first_anchor sparse_stable production_emit_segment drive_state_exclusive shot_setup_invariant highlight_d_snapshot terminal_drain p6_restart last_emitted movers_epsilon entry_projection_covers s3c_terminal s3c_entry_projection from_to_continuity --nocapture`
+   → **16 passed / 0 failed，228.66s**（日志 `/tmp/s7a-logs/debug_fast_subset.log`，
+   本仓内不可自证）。
+5. **未跑字面 debug 全量默认套件**：既有默认套件含 200-seed A 窗（release 单窗 ~52min）
+   与 600-seed holdout（release 4977s），debug 常为多倍；本轮时间盒内不可行。故
+   「字面 debug 全量」仍是**未完成项/风险**，不以 release split 冒充；上述等价性 +
+   debug 子集是替代证据。
