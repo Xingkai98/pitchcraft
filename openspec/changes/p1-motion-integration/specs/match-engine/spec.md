@@ -180,13 +180,13 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 ### Requirement: CommittedPlan 计划内容
 
-计划内容 SHALL 含逐边界完整状态（motion + 球权/冷却/动作机会/活跃高亮/重开/decision 计数 + `last_emitted`）、decision 结果、事件列表、**只有 `cp_commit`/`cp_end` 两个 RNG checkpoint** 与规划轨迹。高亮期 SHALL NOT 有事件决策/事件 RNG，只有零 RNG 目标/模式刷新（G2-Q6）。
+计划内容 SHALL 含逐边界完整状态（motion + 球权/冷却/动作机会/活跃高亮/重开/decision 计数 + `last_emit`（S7a 稀疏判据；兼容位置缓存字段 `last_emitted` 另注））、decision 结果、事件列表、**只有 `cp_commit`/`cp_end` 两个 RNG checkpoint** 与规划轨迹。高亮期 SHALL NOT 有事件决策/事件 RNG，只有零 RNG 目标/模式刷新（G2-Q6）。
 
 #### Scenario: 计划内容完整
 
 - **GIVEN** 一个覆盖 `[1.0,1.7]` 的 `CommittedPlan`
 - **WHEN** 检查计划内容
-- **THEN** 每个边界 SHALL 有完整调度状态（含 `last_emitted`）；RNG checkpoint SHALL 只有 `cp_commit`/`cp_end`（无 per-decision `cp_s`）；高亮期 SHALL NOT 有事件 RNG 消耗
+- **THEN** 每个边界 SHALL 有完整调度状态（含 `last_emit`；兼容位置缓存 `last_emitted` 另注）；RNG checkpoint SHALL 只有 `cp_commit`/`cp_end`（无 per-decision `cp_s`）；高亮期 SHALL NOT 有事件 RNG 消耗
 
 ### Requirement: P_end 与终场交接
 
@@ -311,7 +311,7 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 ### Requirement: 段边界执行顺序
 
-在一个段边界上，引擎 SHALL 按「上段终态 → finalize/事件 → decision → snapshot → 下一段积分/缓存 → 发出下一段 beat」执行；beat SHALL 描述事件之后的段。非 beat 事件与 beat 同时间戳时，事件 SHALL 排在 beat 之前。球的飞行终点 `t_end = t + dist/speed` 不要求落在段边界上：事件自身的锚点仍用真实 `t_end`；高亮 SHALL 在**第一个 ≥ `t_end` 的 0.1s 网格 sim step** finalize（该步进入段边界集合 `E`）。终场排空期（`t ≥ dur`）SHALL NOT 产 beat；同一 `dur` 上的链式 finalize SHALL 只保留一个**终态事件**，不新增段；终场前最后一段以 `dur` 结束，允许 `dt = dur − t_last`（0 < dt ≤ 0.2）。
+在一个段边界上，引擎 SHALL 按「上段终态 → finalize/事件 → decision → snapshot → 下一段积分/缓存 → 发出下一段 beat」执行；beat SHALL 描述事件之后的段。非 beat 事件与 beat 同时间戳时，事件 SHALL 排在 beat 之前。球的飞行终点 `t_end = t + dist/speed` 不要求落在段边界上：事件自身的锚点仍用真实 `t_end`；高亮 SHALL 在**第一个 ≥ `t_end` 的 0.1s 网格 sim step** finalize（该步进入段边界集合 `E`）。终场排空期（`t ≥ dur`）SHALL NOT 产 beat；同一 `dur` 上的链式 finalize SHALL 只保留一个**终态 beat**，不新增段；finalize 产生的**非 beat 事件全部保留**。最后一条 beat SHALL 满足 `t + dt ≤ dur`；若 `dur−0.1` 的 finalize 进入 RestartPrep（判定段 suppress beat），最后 beat 可以早于 `dur`。
 
 #### Scenario: 顺序合同
 
@@ -335,7 +335,7 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 - **GIVEN** 比赛在 `dur` 结束且仍有悬空高亮
 - **WHEN** 终场 finalize
-- **THEN** `t ≥ dur` 不产 beat；同一 `dur` 上的链式 finalize 只保留一个终态事件、不新增段；终场前最后一段以 `dur` 结束（`dt` 可为 `dur − t_last`，0 < dt ≤ 0.2）
+- **THEN** `t ≥ dur` 不产 beat；同一 `dur` 上的链式 finalize 只保留一个**终态 beat**、不新增段；finalize 的非 beat 事件全部保留；最后 beat 满足 `t + dt ≤ dur`（可因 `dur−0.1` finalize→RestartPrep suppress 而早于 `dur`）
 
 ### Requirement: 计划覆盖边界的执行
 
@@ -363,7 +363,7 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 #### Scenario: beat 节拍固定
 - **WHEN** 引擎产出 beat 事件序列
-- **THEN** 按路径/边界类型判定（不是单一常量集合）：开放比赛/重开准备的**相邻已发 beat** `t` 差 SHALL ∈ {0.1, 0.2} ± 0.001（0.1 = 决策/事件/高亮终点切段，0.2 = 名义；**0.4 不合法**）；死球窗口允许 gap ≤ 2.0s，且若窗口 > 2.0s 引擎 SHALL 至少每 2.0s 产一条静态 beat（使**每一对相邻已发 beat** 都 ≤ 2.0s）；终场最后一段例外，`dt = dur − t_last`（0 < dt ≤ 0.2）且 `t+dt=dur`；终场排空期（`t ≥ dur`）不产 beat，不受本断言约束
+- **THEN** 按路径/边界类型判定（不是单一常量集合）：开放比赛/重开准备的**相邻已发 beat** `t` 差 SHALL ∈ {0.1, 0.2} ± 0.001（0.1 = 决策/事件/高亮终点切段，0.2 = 名义；**0.4 不合法**）；死球窗口内**相邻已发 beat** 的 gap SHALL ≤ 2.0s，允许空/movers-only beat（**不再要求**每 2.0s 一条静态 beat）；最后一条 beat SHALL `t+dt ≤ dur`（`0 < dt ≤ 0.2`，可因 `dur−0.1` finalize→RestartPrep suppress 而早于 `dur`）；终场排空期（`t ≥ dur`）不产 beat，不受本断言约束
 
 #### Scenario: 速度不超物理量
 - **WHEN** 引擎产出带 speed 的事件
@@ -406,7 +406,7 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 #### Scenario: carrier 参与分离
 - **GIVEN** carrier 带球推进逼近同队队友至 <2m
-- **THEN** 分离后 carrier 与队友米制间距 ≥ 2m，且 `main.x2/y2`、`st.pos[carrier]`、`ball_pos`、`carrier_from`、`last_emitted[carrier]` 全部与分离后终点一致（`main.x/y` 保留起点）
+- **THEN** 分离后 carrier 与队友米制间距 ≥ 2m，且 `main.x2/y2`、`st.pos[carrier]`、`ball_pos`、`carrier_from`、`last_emitted[carrier]`（位置缓存；稀疏判据是 `last_emit`）全部与分离后终点一致（`main.x/y` 保留起点）
 
 #### Scenario: 特殊站位兜底
 - **GIVEN** 角球包抄 / close_down / chase / anticipate 目标使同队球员 <2m
@@ -436,7 +436,7 @@ pass 的 `x2/y2` SHALL 用最终计划点；改落点后 SHALL 重算 `speed = d
 
 #### Scenario: 状态与事件一致
 - **GIVEN** 任一段边界结束
-- **THEN** 每名未罚下球员的 `st.pos` SHALL 等于其最近一次发射位置（`last_emitted`），不得出现状态与 viewer 所见错位
+- **THEN** 每名未罚下球员的 `st.pos` SHALL 等于其最近一次发射位置（位置缓存 `last_emitted`；稀疏判据见 `last_emit`），不得出现状态与 viewer 所见错位
 
 ### Requirement: 球相关队形目标
 

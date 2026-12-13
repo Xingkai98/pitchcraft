@@ -3358,14 +3358,21 @@ struct MotionProbe {
     emit_none_drive: u64,
     #[cfg(all(test))]
     emit_none_shot_window: u64,
+    /// 保留分类：S7a 不应有 flush/drain **来源**的 None beat；恒 0 是停止线断言，
+    /// 不是 load-bearing 计数（真正的来源分布见 drive/shot_window）。
     #[cfg(all(test))]
     emit_none_flush_origin: u64,
     #[cfg(all(test))]
     emit_none_drain: u64,
-    /// 归因佐证：由 `shot_expiry_flush` 调用点 flush 的 None emit 数（这些 pending beat
-    /// 的来源仍是 shot_window；flush_origin 必须为 0）。
+    /// **emit 调用点**计数（N1，与 pending 来源口径并存）：`emit_segment(...,None)`
+    /// 只允许 ShotSetup 与 shot_expiry_flush 两个调用点；其余调用点计入
+    /// `emit_none_callsite_other`（必须 0）。
+    #[cfg(all(test))]
+    emit_none_setup_call_site: u64,
     #[cfg(all(test))]
     emit_none_flush_call_site: u64,
+    #[cfg(all(test))]
+    emit_none_callsite_other: u64,
     #[cfg(all(test))]
     emit_none_other: u64,
     /// `predictive_adjust_at_decision` 入口的球位（t, ball_pos）：证明快照后已在
@@ -8813,10 +8820,12 @@ fn emit_segment(st: &mut MatchState, events: &mut Vec<Event>, s: f64, dt: Option
             ));
             if st.segment_mode && p.dt.is_none() {
                 st.motion_probe.emit_none_total += 1;
-                if st.beat_emit_source == 1 {
-                    // 归因佐证：flush 调用点只 flush 窗口创建的 pending beat，
-                    // 不改变其来源（preflight §7.C 把 261 条记 shot_window）。
-                    st.motion_probe.emit_none_flush_call_site += 1;
+                // N1：**调用点**口径（与 pending 来源口径并存）。allowlist 只有
+                // ShotSetup（source=2）与 shot_expiry_flush（source=1）；其它调用点必须 0。
+                match st.beat_emit_source {
+                    1 => st.motion_probe.emit_none_flush_call_site += 1,
+                    2 => st.motion_probe.emit_none_setup_call_site += 1,
+                    _ => st.motion_probe.emit_none_callsite_other += 1,
                 }
                 match st.pending_beat_origin {
                     1 => st.motion_probe.emit_none_drive += 1,
@@ -24499,6 +24508,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 probe.terminal_drain_finalizes >= 1,
                 "seed {seed}: drain 固定点循环未执行（无悬空高亮被 finalize，测试空转）"
             );
+            assert_eq!(
+                probe.terminal_drain_pending_dropped, 0,
+                "seed {seed}: preflight 记录 drain 期 pending_beat 恒 None；实测有 {} 次待发 beat 被丢弃",
+                probe.terminal_drain_pending_dropped
+            );
             assert!(
                 !events
                     .iter()
@@ -25813,7 +25827,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         // preflight §7.C 的**来源**分布（不是 emit 调用点分布）。
         const DRIVE: [u64; 8] = [163, 153, 162, 121, 112, 164, 69, 87];
         const WINDOW: [u64; 8] = [35, 22, 31, 36, 23, 58, 29, 27];
-        // 归因佐证：由 shot_expiry_flush 调用点 flush、但来源仍是 shot_window 的条数。
+        // **调用点**分布（N1）：ShotSetup 调用点 + shot_expiry_flush 调用点；other 必须 0。
+        const SETUP_CALL_SITE: [u64; 8] = [193, 173, 190, 151, 132, 211, 93, 109];
         const FLUSH_CALL_SITE: [u64; 8] = [5, 2, 3, 6, 3, 11, 5, 5];
         for (i, seed) in (1u64..=8).enumerate() {
             let (events, probe) = probe_run(seed, 5400.0, false);
@@ -25828,14 +25843,24 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 .count() as u64;
             println!(
                 "[emit-src origin] seed={seed} total={} drive={} window={} \
-                 flush_origin={} drain={} other={} flush_call_site={} legacy={legacy_events}",
+                 flush_origin={} drain={} other={} callsite_setup={} callsite_flush={} \
+                 callsite_other={} legacy={legacy_events}",
                 probe.emit_none_total,
                 probe.emit_none_drive,
                 probe.emit_none_shot_window,
                 probe.emit_none_flush_origin,
                 probe.emit_none_drain,
                 probe.emit_none_other,
+                probe.emit_none_setup_call_site,
                 probe.emit_none_flush_call_site,
+                probe.emit_none_callsite_other,
+            );
+            // N1：**调用点** allowlist 独立断言（不得被 pending 来源口径替代）；放在来源
+            // 断言之前，保证非 allowlist 第三调用点首先按调用点口径报红。
+            assert_eq!(
+                probe.emit_none_callsite_other, 0,
+                "seed {seed}: 出现 {} 条非 allowlist 调用点的 emit_segment(...,None)",
+                probe.emit_none_callsite_other
             );
             assert_eq!(
                 probe.emit_none_other, 0,
@@ -25875,10 +25900,22 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 "seed {seed}: None emit 数 {}({}) != 事件流 legacy D beat 数 {legacy_events}",
                 probe.emit_none_total, LEGACY[i]
             );
+            // N1：**调用点** allowlist 分布（callsite_other==0 已在上方首先断言）。
+            assert_eq!(
+                probe.emit_none_setup_call_site, SETUP_CALL_SITE[i],
+                "seed {seed}: ShotSetup 调用点 {} != 实测基线 {}",
+                probe.emit_none_setup_call_site, SETUP_CALL_SITE[i]
+            );
             assert_eq!(
                 probe.emit_none_flush_call_site, FLUSH_CALL_SITE[i],
-                "seed {seed}: flush 调用点归因佐证 {} != 实测基线 {}",
+                "seed {seed}: flush 调用点 {} != 实测基线 {}",
                 probe.emit_none_flush_call_site, FLUSH_CALL_SITE[i]
+            );
+            assert_eq!(
+                probe.emit_none_setup_call_site + probe.emit_none_flush_call_site,
+                legacy_events,
+                "seed {seed}: 调用点 setup+flush 之和 {} != legacy D beat 数 {legacy_events}",
+                probe.emit_none_setup_call_site + probe.emit_none_flush_call_site
             );
             assert!(
                 probe.emit_none_flush_call_site <= probe.emit_none_shot_window,
@@ -26627,6 +26664,142 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             .any(|e| e.t > t0 + 1e-9 && e.t <= t1 + 1e-9 && pred(e))
     }
 
+    /// 确定性红牌签名：事件类型必须是 foul 且 `card=="red"`（不是「任意 foul」大类）。
+    fn s7a_red_card_between<'a>(
+        events: &'a [Event],
+        t0: f64,
+        t1: f64,
+    ) -> Option<&'a Event> {
+        events.iter().find(|e| {
+            e.t > t0 + 1e-9
+                && e.t <= t1 + 1e-9
+                && e.type_ == EventType::Foul
+                && e.card.as_deref() == Some("red")
+        })
+    }
+
+    /// 红牌移除的全局签名：被罚下实体此后不得再出现任何表示。
+    fn s7a_red_card_removal_ok(reps: &[S7aRep], events: &[Event]) -> bool {
+        for red in events.iter().filter(|e| {
+            e.type_ == EventType::Foul && e.card.as_deref() == Some("red")
+        }) {
+            if reps
+                .iter()
+                .any(|r| r.id == red.subject && r.beat_t > red.t + 1e-9)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// adjacent 断点的 0–7 类确定性分类；255 = 未解释。
+    ///
+    /// 第 5 类（红牌移除）**先于**第 1 类（kickoff/死球重开）判定，且第 1 类的普通
+    /// foul 分支显式排除 `card=="red"`，避免红牌被普通 Foul 大类遮蔽。签名要求
+    /// `foul + card=="red"` + `next.from == 引擎位` + 被打断实体不是被罚下者；
+    /// 被罚下者此后不得出现由 [`s7a_red_card_removal_ok`] 单独断言。
+    fn s7a_classify_adjacent_break(
+        a: &S7aRep,
+        b: &S7aRep,
+        events: &[Event],
+        probe: &MotionProbe,
+        delta: f64,
+        last_beat_t: f64,
+    ) -> u8 {
+        let pos_matches = |beat_t: f64, id: i32, from: (f64, f64)| {
+            id >= 0
+                && (id as usize) < 22
+                && s7a_pos_at(&probe.boundary_positions, beat_t)
+                    .map_or(false, |p| s7a_bit_eq(from, p[id as usize]))
+        };
+        // 第 0 类：beat-suppressed transition segment。
+        if let Some((t_s, _, _)) = probe
+            .suppressed_boundaries
+            .iter()
+            .find(|(t, _, _)| *t > a.beat_t + 1e-9 && *t <= b.beat_t + 1e-9)
+        {
+            if let (Some(ps), Some(pn)) = (
+                s7a_pos_at(&probe.boundary_positions, *t_s),
+                s7a_pos_at(&probe.boundary_positions, b.beat_t),
+            ) {
+                let span = b.beat_t - *t_s;
+                if s7a_bit_eq(a.to, ps[a.id as usize])
+                    && s7a_bit_eq(b.from, pn[b.id as usize])
+                    && span > 1e-9
+                    && span <= 0.3
+                    && delta <= motion::V_MAX * span + 1e-6
+                {
+                    return 0;
+                }
+            }
+        }
+        // 第 5 类（先于普通 Foul/重开）：确定性 red-card 签名。
+        if let Some(red) = s7a_red_card_between(events, a.beat_t, b.beat_t) {
+            if red.subject != b.id && pos_matches(b.beat_t, b.id, b.from) {
+                return 5;
+            }
+        }
+        // 第 1 类：kickoff / 死球重开（普通 foul；红牌已被第 5 类先判并在此排除）。
+        if s7a_event_between(events, a.beat_t, b.beat_t, |e| {
+            e.type_ == EventType::Kickoff
+                || (e.type_ == EventType::Pass && e.result.as_deref() == Some("out"))
+                || (e.type_ == EventType::Foul && e.card.as_deref() != Some("red"))
+                || (e.type_ == EventType::Whistle
+                    && e.detail.as_deref() == Some("kickoff_again"))
+        }) && pos_matches(b.beat_t, b.id, b.from)
+        {
+            return 1;
+        }
+        // 第 2 类：save-caught。
+        if s7a_event_between(events, a.beat_t, b.beat_t, |e| {
+            e.type_ == EventType::Shot && e.result.as_deref() == Some("saved")
+        }) && pos_matches(b.beat_t, b.id, b.from)
+        {
+            return 2;
+        }
+        // 第 3 类：高亮交接。
+        if a.beat_kind != 1
+            && b.beat_kind == 1
+            && s7a_event_between(events, a.beat_t, b.beat_t, |e| {
+                matches!(
+                    e.type_,
+                    EventType::Pass | EventType::Shot | EventType::Tackle
+                )
+            })
+            && pos_matches(b.beat_t, b.id, b.from)
+        {
+            return 3;
+        }
+        // 第 4 类：交接点 entry projection。
+        if let Some((_, before, after)) = probe
+            .entry_projection_log
+            .iter()
+            .find(|(t, _, _)| *t > a.beat_t + 1e-9 && *t <= b.beat_t + 1e-9)
+        {
+            if s7a_bit_eq(a.to, before[a.id as usize])
+                && s7a_bit_eq(b.from, after[b.id as usize])
+                && delta <= motion::A_MAX * motion::SIM_DT * motion::SIM_DT + 1e-6
+            {
+                return 4;
+            }
+        }
+        // 第 6 类：进球后回中圈。
+        if s7a_event_between(events, a.beat_t, b.beat_t, |e| {
+            e.type_ == EventType::Shot && e.result.as_deref() == Some("goal")
+        }) && pos_matches(b.beat_t, b.id, b.from)
+        {
+            return 6;
+        }
+        // 第 7 类：终场无新段（最后一个 beat 上的断点）。
+        if (b.beat_t - last_beat_t).abs() <= 1e-9
+            && pos_matches(b.beat_t, b.id, b.from)
+        {
+            return 7;
+        }
+        255
+    }
+
     /// adjacent 全合同（seed42/300s）+ last-known signed（Highlight→Highlight 70/defects=0）
     /// + 合成 fixture 覆盖 Loose/Restart/Dead 起始 entry projection（快照 == beat.from）。
     ///
@@ -26635,6 +26808,79 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     #[test]
     fn from_to_continuity_property() {
         s7a_run_continuity_gate(42, 300.0);
+    }
+
+    /// F7 红牌分类非空转：同一几何断点，`foul+card=red` 必须归 class 5（先于普通
+    /// foul/重开的 class 1）；黄牌同一几何归 class 1；无事件归 255。另测移除签名。
+    #[test]
+    fn continuity_red_card_break_is_class5_not_class1() {
+        let mut probe = MotionProbe::default();
+        let mut pos = [(0.5f64, 0.5f64); 22];
+        pos[12] = (0.6, 0.5);
+        probe.boundary_positions.push((10.5, pos, 0));
+        let a = S7aRep {
+            id: 12,
+            from: (0.5, 0.5),
+            to: (0.5, 0.5),
+            beat_t: 10.0,
+            kind: RepKind::Mover,
+            action: "run".to_string(),
+            beat_kind: 0,
+        };
+        let b = S7aRep {
+            id: 12,
+            from: (0.6, 0.5),
+            to: (0.6, 0.5),
+            beat_t: 10.5,
+            kind: RepKind::Mover,
+            action: "run".to_string(),
+            beat_kind: 0,
+        };
+        let delta = motion::metric::distance_m(
+            motion::metric::norm_to_m(a.to.0, a.to.1),
+            motion::metric::norm_to_m(b.from.0, b.from.1),
+        );
+        let red = Event {
+            t: 10.2,
+            type_: EventType::Foul,
+            subject: 13,
+            card: Some("red".to_string()),
+            ..Event::default()
+        };
+        assert_eq!(
+            s7a_classify_adjacent_break(&a, &b, &[red.clone()], &probe, delta, 11.0),
+            5,
+            "红牌断点必须归 class 5（不得被普通 Foul/重开 class 1 遮蔽）"
+        );
+        let mut yellow = red.clone();
+        yellow.card = Some("yellow".to_string());
+        assert_eq!(
+            s7a_classify_adjacent_break(&a, &b, &[yellow], &probe, delta, 11.0),
+            1,
+            "黄牌同一几何应归普通重开 class 1"
+        );
+        assert_eq!(
+            s7a_classify_adjacent_break(&a, &b, &[], &probe, delta, 11.0),
+            255,
+            "无签名事件必须未解释"
+        );
+        let victim_after = S7aRep {
+            id: 13,
+            from: (0.6, 0.5),
+            to: (0.6, 0.5),
+            beat_t: 10.6,
+            kind: RepKind::Mover,
+            action: "run".to_string(),
+            beat_kind: 0,
+        };
+        assert!(
+            !s7a_red_card_removal_ok(&[victim_after], &[red.clone()]),
+            "被罚下实体红牌后仍有表示——移除签名应红"
+        );
+        assert!(
+            s7a_red_card_removal_ok(&[], &[red]),
+            "无被罚下实体后续表示时移除签名应绿"
+        );
     }
 
     /// S7a `open_play_mover_continuity`：adjacent 硬合同 + last-known signed 指标
@@ -26710,102 +26956,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 if delta > max_delta {
                     max_delta = delta;
                 }
-                // 第 0 类：beat-suppressed transition segment（dead restart cadence gap）。
-                let sup = probe.suppressed_boundaries.iter().find(|(t, _, _)| {
-                    *t > a.beat_t + 1e-9 && *t <= b.beat_t + 1e-9
-                });
-                if let Some((t_s, _, _)) = sup {
-                    let ps = s7a_pos_at(&probe.boundary_positions, *t_s);
-                    let pn = s7a_pos_at(&probe.boundary_positions, b.beat_t);
-                    if let (Some(ps), Some(pn)) = (ps, pn) {
-                        let span = b.beat_t - *t_s;
-                        if s7a_bit_eq(a.to, ps[a.id as usize])
-                            && s7a_bit_eq(b.from, pn[b.id as usize])
-                            && span > 1e-9
-                            && span <= 0.3
-                            && delta <= motion::V_MAX * span + 1e-6
-                        {
-                            class[0] += 1;
-                            continue;
-                        }
-                    }
-                }
-                // 白名单 1–7 的公共签名：next.from 必须等于引擎在 next beat 边界的位。
-                let pos_matches = |beat_t: f64, id: i32, from: (f64, f64)| {
-                    id >= 0
-                        && (id as usize) < 22
-                        && s7a_pos_at(&probe.boundary_positions, beat_t)
-                            .map_or(false, |p| s7a_bit_eq(from, p[id as usize]))
-                };
-                // 第 1 类：kickoff / 死球重开（out/goal kick/corner/throw-in/free kick）。
-                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
-                    e.type_ == EventType::Kickoff
-                        || (e.type_ == EventType::Pass && e.result.as_deref() == Some("out"))
-                        || e.type_ == EventType::Foul
-                        || (e.type_ == EventType::Whistle
-                            && e.detail.as_deref() == Some("kickoff_again"))
-                }) && pos_matches(b.beat_t, b.id, b.from)
-                {
-                    class[1] += 1;
-                    continue;
-                }
-                // 第 2 类：save-caught（射门被扑）速度/状态重置。
-                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
-                    e.type_ == EventType::Shot && e.result.as_deref() == Some("saved")
-                }) && pos_matches(b.beat_t, b.id, b.from)
-                {
-                    class[2] += 1;
-                    continue;
-                }
-                // 第 3 类：高亮交接的 last-known 首次重现（进入高亮段）。
-                if a.beat_kind != 1
-                    && b.beat_kind == 1
-                    && s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
-                        matches!(
-                            e.type_,
-                            EventType::Pass | EventType::Shot | EventType::Tackle
-                        )
-                    })
-                    && pos_matches(b.beat_t, b.id, b.from)
-                {
-                    class[3] += 1;
-                    continue;
-                }
-                // 第 4 类：交接点 entry projection（D3 后发生在快照/from 之前）。
-                let entry = probe.entry_projection_log.iter().find(|(t, _, _)| {
-                    *t > a.beat_t + 1e-9 && *t <= b.beat_t + 1e-9
-                });
-                if let Some((_, before, after)) = entry {
-                    if s7a_bit_eq(a.to, before[a.id as usize])
-                        && s7a_bit_eq(b.from, after[b.id as usize])
-                        && delta <= motion::A_MAX * motion::SIM_DT * motion::SIM_DT + 1e-6
-                    {
-                        class[4] += 1;
-                        continue;
-                    }
-                }
-                // 第 5 类：红牌移除（被罚下实体此后不得出现；几何位移由 pos_matches 对账）。
-                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
-                    e.type_ == EventType::Foul && e.card.as_deref() == Some("red")
-                }) && pos_matches(b.beat_t, b.id, b.from)
-                {
-                    class[5] += 1;
-                    continue;
-                }
-                // 第 6 类：进球后回中圈。
-                if s7a_event_between(&events, a.beat_t, b.beat_t, |e| {
-                    e.type_ == EventType::Shot && e.result.as_deref() == Some("goal")
-                }) && pos_matches(b.beat_t, b.id, b.from)
-                {
-                    class[6] += 1;
-                    continue;
-                }
-                // 第 7 类：终场无新段（最后一个 beat 上的断点）。
                 let last_beat_t = beats.last().map(|x| x.t).unwrap_or(f64::NAN);
-                if (b.beat_t - last_beat_t).abs() <= 1e-9
-                    && pos_matches(b.beat_t, b.id, b.from)
-                {
-                    class[7] += 1;
+                let c = s7a_classify_adjacent_break(
+                    a,
+                    b,
+                    &events,
+                    &probe,
+                    delta,
+                    last_beat_t,
+                );
+                if c != 255 {
+                    class[c as usize] += 1;
                     continue;
                 }
                 unexplained.push(format!(
@@ -26846,18 +27007,14 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "adjacent max_delta 基线应为 0.195520m，实得 {max_delta:.9}"
         );
         // 第 5 类签名（红牌移除）的全局部分：被罚下实体此后不得再出现。
-        let mut red_cards = 0usize;
-        for e in &events {
-            if e.card.as_deref() == Some("red") {
-                red_cards += 1;
-                assert!(
-                    !reps.iter().any(|r| r.id == e.subject && r.beat_t > e.t + 1e-9),
-                    "红牌移除后 id={} 仍出现表示（t={}）",
-                    e.subject,
-                    e.t
-                );
-            }
-        }
+        let red_cards = events
+            .iter()
+            .filter(|e| e.type_ == EventType::Foul && e.card.as_deref() == Some("red"))
+            .count();
+        assert!(
+            s7a_red_card_removal_ok(&reps, &events),
+            "红牌移除后仍有被罚下实体的表示（seed={seed}）"
+        );
         println!("[s7a adjacent red-card removals checked] {red_cards}");
         assert!(
             unexplained.is_empty(),
@@ -28829,6 +28986,20 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
              wall_below_5cm={wall_below_5cm}/{n} worst5=[{}] stream_digest={stream_digest}",
             worst.join(", ")
         );
+        // 精确余量（F10/F3）：17 位十进制 + f64 bits；不含 9dp 舍入。
+        println!(
+            "[{label} EXACT] min_margin_m={:.17e} bits={:016x} seed={min_margin_seed} pair={min_margin_pair:?}",
+            min_margin_m,
+            min_margin_m.to_bits()
+        );
+        for (seed, m) in &margins {
+            if *m <= 0.05 {
+                println!(
+                    "[{label} EXACT-SEED] seed={seed} min_margin_m={m:.17e} bits={:016x}",
+                    m.to_bits()
+                );
+            }
+        }
         for line in &thin {
             println!("[{label} THIN] {line}");
         }

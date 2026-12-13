@@ -1083,7 +1083,8 @@ fixture/合成流缺字段时才回退 `tackleSeconds`；`derive-audit-features`
 - `l2_cross_event_invariants` 的 beat gap 断言**按路径/边界类型**判定，不写死单一集合：
   - 开放比赛/重开准备：`dt ∈ {0.1, 0.2}`（0.1 = 切段，0.2 = 名义）；
   - 死球窗口：**相邻已发 beat** 的 gap ≤ 2.0s（窗口内可跳过名义边界）；
-  - 终场末段：`0 < dt ≤ 0.2` 且 `t+dt = dur`；
+  - 终场末段：`0 < dt ≤ 0.2` 且 `t+dt ≤ dur`；可因 `dur−0.1` 的 finalize 进入
+    RestartPrep（判定段 suppress beat）而早于 `dur`；
   - **0.4 不属于开放比赛合法 gap**；不得用 `{BEAT_DT, 2×BEAT_DT, …}` 的不分场景常量集合
     代替协议（那会把 0.4 假绿）。
   - `realism.rs:453` 的 `ok_step` 同样按上述路径/边界类型派生，**不得**再用
