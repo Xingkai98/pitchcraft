@@ -1,0 +1,199 @@
+diff --git a/engine/src/lib.rs b/engine/src/lib.rs
+index 535e7fe..c92dd0b 100644
+--- a/engine/src/lib.rs
++++ b/engine/src/lib.rs
+@@ -2858,6 +2858,10 @@ fn execute_action_resolution(
+                 // P29（D1）：不再「到射程即射」——带球推进只是**推进**到射程的手段，
+                 // 落点接起脚窗口（`module_shot_pending` 只在窗口 hazard 提交时置位）。
+                 st.shot_setup = Some(ShotSetup::new(target_dist, false));
++                #[cfg(all(test))]
++                crate::s7b0_probe::note_shot_setup_created(
++                    st, t, "open_play", false, target_dist,
++                );
+                 advance_shot_setup(st, rng, events, t, obs);
+             }
+             // P29 起脚窗口：已到射程 → 进入窗口（本 tick 只带球一拍，不射）。hazard 掷定
+@@ -2866,6 +2870,10 @@ fn execute_action_resolution(
+             CarrierExecution::EnterShotWindow { target_dist } => {
+                 st.opportunity_tally.exec_enter_shot_window += 1;
+                 st.shot_setup = Some(ShotSetup::new(target_dist, false));
++                #[cfg(all(test))]
++                crate::s7b0_probe::note_shot_setup_created(
++                    st, t, "open_play", false, target_dist,
++                );
+                 advance_shot_setup(st, rng, events, t, obs);
+             }
+             CarrierExecution::ContinueDribble => {
+@@ -8883,6 +8891,10 @@ fn tick_inner(
+         let target = sample_shot_target(rng);
+         let already_in_range = dist <= target;
+         st.shot_setup = Some(ShotSetup::new(target, already_in_range));
++        #[cfg(all(test))]
++        crate::s7b0_probe::note_shot_setup_created(
++            st, t, "pass_caught", already_in_range, target,
++        );
+         if already_in_range {
+             enter_shot_window(st, dist);
+         }
+@@ -10648,6 +10660,134 @@ fn advance_shot_setup(
+     };
+     let carrier = st.carrier;
+     let dist = dist_to_goal_m(st, carrier);
++    // ===== S7b-0 probe injection: deterministic candidate drive prototype =====
++    //
++    // Compiled only in the injected scratch tree; active only when S7B0_CANDIDATE is
++    // set. The committed probe branch contains no such branch (MANIFEST residual 4).
++    // Drive phase is zero-RNG: target planning/integration/beat construction here
++    // consume no RNG (the only RNG change downstream comes from entry timing).
++    if let Some(cand) = s7b0_inject::Candidate::from_env() {
++        let mask = s7b0_inject::mask_on_from_env();
++        s7b0_inject::marker_once(cand, mask);
++        #[cfg(all(test))]
++        crate::s7b0_probe::on_drive_decision_start(st, t, target, dist);
++        let entry_tol = cand.entry_tol();
++        if dist <= target + entry_tol + 1e-9 || ticks_left == 0 {
++            #[cfg(all(test))]
++            crate::s7b0_probe::on_entry(st, t, dist, target, ticks_left);
++            enter_shot_window(st, dist);
++            emit_shot_window_beat(st, rng, events, t);
++            #[cfg(all(test))]
++            {
++                st.pending_beat_origin = 1;
++            }
++            return;
++        }
++        let home = st.possession == 0;
++        let dir = if home { 1.0 } else { -1.0 };
++        let p_m = st.pos_m[carrier as usize];
++        let rem = (dist - target).max(0.0);
++        let target_x = cand.target_x(p_m.0, dir, rem);
++        let planned_x = s7b0_inject::planned_step_end_x(p_m.0, dir, rem);
++        let planned_step_m = (planned_x, p_m.1);
++        let start_m = st.pos_m;
++        let start_pos = st.pos;
++        let start_motion: [motion::MotionState; 22] = st.motion;
++        // Ball pre-write uses the legacy-equivalent planned_step_end_m (per §2.2),
++        // regardless of the candidate's far/waypoint target. Planning input only.
++        set_ball_pos_norm(st, motion::metric::m_to_norm(planned_step_m));
++        let _ = plan_mover_targets(st, rng, t, &[carrier]);
++        st.targets[carrier as usize] = Some(Target {
++            pos_m: (target_x, p_m.1),
++        });
++        st.target_action[carrier as usize] = ActionKind::Run;
++        st.target_mode[carrier as usize] = MotionMode::Hold;
++        // Restore the ball to the carrier's decision-start position before integration.
++        set_ball_pos_norm(st, start_pos[carrier as usize]);
++        for id in 0..22usize {
++            st.motion[id].mode = st.target_mode[id];
++        }
++        let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
++        let mut precision = [false; 22];
++        precision[carrier as usize] = cand.precision();
++        let rep = motion::integrate_substeps_masked_ex(
++            &mut st.motion,
++            DECISION_DT,
++            &st.targets,
++            &active,
++            &precision,
++            s7b0_inject::EXTRA_ITERS,
++            s7b0_inject::WALL_TANGENT_FIX,
++        );
++        project_open_play_motion(st);
++        let pred_m = st.pos_m[carrier as usize];
++        let pred_vel = st.motion[carrier as usize].vel_mps;
++        // Calibration mask (gate 8): ON restores the carrier's lateral position and
++        // velocity to the x-only nominal, mirroring the legacy swept-light exemption.
++        if mask {
++            st.motion[carrier as usize].pos_m.1 = start_m[carrier as usize].1;
++            st.motion[carrier as usize].vel_mps.1 = 0.0;
++            st.pos_m[carrier as usize] = st.motion[carrier as usize].pos_m;
++            st.pos[carrier as usize] = motion::metric::m_to_norm(st.pos_m[carrier as usize]);
++            set_ball_pos_norm(st, st.pos[carrier as usize]);
++        }
++        let actual_m = st.pos_m[carrier as usize];
++        let mut movers: Vec<Mover> = Vec::new();
++        for id in 0..22usize {
++            if id as i32 == carrier || st.sent_off[id] || st.targets[id].is_none() {
++                continue;
++            }
++            if !mover_moved_enough(start_m[id], st.pos_m[id]) {
++                continue;
++            }
++            movers.push(Mover {
++                id: id as i32,
++                from_x: start_pos[id].0,
++                from_y: start_pos[id].1,
++                to_x: st.pos[id].0,
++                to_y: st.pos[id].1,
++                speed: st.target_mode[id].speed_cap(),
++                action: st.target_action[id].as_str().to_string(),
++            });
++        }
++        let main = MainAction {
++            subject: carrier,
++            x: start_pos[carrier as usize].0,
++            y: start_pos[carrier as usize].1,
++            x2: st.pos[carrier as usize].0,
++            y2: st.pos[carrier as usize].1,
++            speed: CARRIER_SPEED_MS,
++            touch_freq: 1.5,
++        };
++        st.last_emitted[carrier as usize] = st.pos[carrier as usize];
++        for m in &movers {
++            st.last_emitted[m.id as usize] = (m.to_x, m.to_y);
++        }
++        st.set_pending_beat(Some(main), None, movers);
++        st.shot_setup.as_mut().unwrap().drive_ticks_left -= 1;
++        #[cfg(all(test))]
++        {
++            st.pending_beat_origin = 1;
++        }
++        #[cfg(all(test))]
++        crate::s7b0_probe::on_drive_decision_end(
++            start_m[carrier as usize],
++            start_motion[carrier as usize].vel_mps,
++            target_x,
++            planned_step_m,
++            pred_m,
++            pred_vel,
++            actual_m,
++            rep.projection_triggers,
++            rep.constraint_infeasible_count,
++            rep.min_separation_margin_m,
++            pred_vel.0.abs() >= CARRIER_SPEED_MS - 1e-6,
++        );
++        #[cfg(not(test))]
++        let _ = (&start_motion, &rep, &pred_m, &pred_vel, &actual_m);
++        let _ = events;
++        return;
++    }
+     if dist <= target + 1e-6 || ticks_left == 0 {
+         // 到达目标距离 / 步数耗尽 → 进入起脚窗口（**不立即射**，D1）
+         enter_shot_window(st, dist);
+@@ -14682,6 +14822,26 @@ fn sync_pos_m_from_pos(st: &mut MatchState) {
+     st.ball_motion.vel_mps = (0.0, 0.0);
+ }
+ 
++// ===== S7b-0 probe injection (deterministic patch; NOT part of the probe commit) =====
++//
++// The two `#[path]` modules live under
++// `openspec/changes/p1-motion-integration/notes/probes/s7b0/harness/` so the probe
++// source is committed with the probe artifacts. `s7b0_inject` is compiled in all
++// builds of this patched scratch tree (integration tests need the candidate logic);
++// `s7b0_probe` is unit-test-only instrumentation. Neither exists on the clean
++// probe branch before/after the probe runs.
++#[path = "../../openspec/changes/p1-motion-integration/notes/probes/s7b0/harness/s7b0_inject.rs"]
++mod s7b0_inject;
++
++#[cfg(all(test))]
++#[path = "../../openspec/changes/p1-motion-integration/notes/probes/s7b0/harness/s7b0_probe.rs"]
++mod s7b0_probe;
++
++/// Compile-time proof that the probe injection is present (only referenced from the
++/// test-only probe harness, so clean trees do not need it).
++#[allow(dead_code)]
++const S7B0_INJECTION_ACTIVE: bool = true;
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

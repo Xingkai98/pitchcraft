@@ -1,0 +1,34 @@
+diff --git a/engine/tests/realism.rs b/engine/tests/realism.rs
+index cece312..10f0ce6 100644
+--- a/engine/tests/realism.rs
++++ b/engine/tests/realism.rs
+@@ -945,6 +945,29 @@ fn l1_shot_result_distributions() {
+     // 2.9 逐 seed 输出（只打印；断言/模拟不变）。
+     for (i, s) in stats.iter().enumerate() {
+         let seed = SEEDS_L1_START + i as u64;
++        // S7b-0 test-only per-seed counts print (probe artifact; no assertion/SIM change).
++        // `notes/probes/s7b0/MANIFEST.md` R3: aggregate by sum(num)/sum(den).
++        println!(
++            "S7B0_SEED_COUNTS seed={} box={} box_goal={} box_saved={} box_off={} \
++             arc={} arc_goal={} arc_saved={} arc_off={} far={} far_goal={} far_saved={} \
++             far_off={} regular={} n_goal_in_rect={} goals={}",
++            seed,
++            s.n_box,
++            s.n_box_goal,
++            s.n_box_saved,
++            s.n_box_off,
++            s.n_arc,
++            s.n_arc_goal,
++            s.n_arc_saved,
++            s.n_arc_off,
++            s.n_far,
++            s.n_far_goal,
++            s.n_far_saved,
++            s.n_far_off,
++            s.n_box + s.n_arc + s.n_far,
++            s.n_goal_in_rect,
++            s.n_goal_home + s.n_goal_away
++        );
+         if s.n_box > 0 {
+             let d = s.n_box as f64;
+             print_l1_seed_metric(seed, "box_goal_r", s.n_box_goal as f64 / d);

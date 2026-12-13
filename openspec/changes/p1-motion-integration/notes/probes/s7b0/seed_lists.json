@@ -1,0 +1,8 @@
+{
+  "frozen": "2026-12-14",
+  "prereg": "notes/s7b-prereg.md v5",
+  "calibration": {"start": 401, "end": 420, "count": 20, "purpose": "mask ON/OFF calibration proxy (PROXY)"},
+  "candidates": {"start": 401, "end": 420, "count": 20, "purpose": "A/C hard gates + B negative control + report-only paired metrics"},
+  "terminal_paired": {"start": 401, "end": 600, "count": 200, "purpose": "selected candidate only 11-metric paired selection gate"},
+  "anti_vacuity_extension_if_needed": {"start": 401, "end": 440, "count": 40, "rule": "deterministic extension inside 401-600; never shrink or cross windows"}
+}
