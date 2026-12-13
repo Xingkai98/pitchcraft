@@ -77,4 +77,16 @@ TBD
 
 ## 6. 变异证据（红 → 绿）
 
-TBD
+工作树：`/tmp/s7a-mut`（detached 于 `2b097ac`；`engine/src` 与最终 `47ef693` **逐字节相同**，
+见 `git diff --stat 2b097ac 47ef693 -- engine tests` 为空）。每条变异：应用 → 跑测试（红）→
+`git checkout -- engine/src/lib.rs` → 复跑（绿）。日志 `/tmp/s7a-logs/mutations.log`。
+
+| 变异 | 必红测试 | 结果 |
+|---|---|---|
+| M1 去掉首锚点强制（`moved \|\| anchor`→`moved`；RestartPrep `anchor`→`false`） | `first_anchor_` | `first_anchor_loose_zero` / `_restart_static_ball` **FAILED**，`_controlled...` ok；revert 后 3/3 ok |
+| M2 每段都发 main/ball（三个 `if`→`true`） | `sparse_stable_segment_omits_main_ball` | **FAILED**；revert 后 ok |
+| M3 mover 用 2m dead-zone（`MOVER_EPS_MOVE_M=2.0`） | `movers_epsilon_1e_3` | **FAILED**（0.01s）；revert 后 ok |
+| M4 恢复终场 drain emit | `terminal_drain_emit_segment_is_noop_in_segment_mode` | **FAILED**（source scan，17.04s）；revert 后 ok（行为侧 drain 仍 0 beat，见 preflight §4） |
+| M5 p15 顺序（`suspend(false)` 提前到 finalize 前） | `p15_compaction_boundary_is_actually_registered` | **FAILED**（0.00s，源扫描）；revert 后 ok |
+| M6 高亮 D snapshot.ball 用规划终点（删 `ball_boundary` 赋值） | `highlight_d_snapshot_ball_is_boundary_not_planned_endpoint` | **FAILED**（0.00s）；revert 后 ok |
+| M7 改一条非 beat 事件（final whistle `half_time`→`full_time`） | `s7a_nonbeat_event_digest_matches_head` | PENDING（主树 release 缓存） |
