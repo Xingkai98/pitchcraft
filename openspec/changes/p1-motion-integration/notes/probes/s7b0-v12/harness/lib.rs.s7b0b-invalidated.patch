@@ -1,0 +1,352 @@
+diff --git a/engine/src/lib.rs b/engine/src/lib.rs
+index b676789..f7df3da 100644
+--- a/engine/src/lib.rs
++++ b/engine/src/lib.rs
+@@ -11,6 +11,10 @@
+ 
+ mod motion;
+ mod rng;
++// S7B0B_TEST_ONLY_BEGIN
++#[cfg(all(test))]
++mod s7b0b_probe;
++// S7B0B_TEST_ONLY_END
+ #[cfg(target_arch = "wasm32")]
+ mod wasm;
+ 
+@@ -2858,6 +2862,12 @@ fn execute_action_resolution(
+                 // P29（D1）：不再「到射程即射」——带球推进只是**推进**到射程的手段，
+                 // 落点接起脚窗口（`module_shot_pending` 只在窗口 hazard 提交时置位）。
+                 start_shot_setup(st, target_dist, false);
++// S7B0B_TEST_ONLY_BEGIN
++                #[cfg(all(test))]
++                if s7b0b_probe::active() {
++                    s7b0b_probe::on_drive_start(st, t, target_dist, false, "open_play");
++                }
++// S7B0B_TEST_ONLY_END
+                 advance_shot_setup(st, rng, events, t, obs);
+             }
+             // P29 起脚窗口：已到射程 → 进入窗口（本 tick 只带球一拍，不射）。hazard 掷定
+@@ -2866,6 +2876,12 @@ fn execute_action_resolution(
+             CarrierExecution::EnterShotWindow { target_dist } => {
+                 st.opportunity_tally.exec_enter_shot_window += 1;
+                 start_shot_setup(st, target_dist, false);
++// S7B0B_TEST_ONLY_BEGIN
++                #[cfg(all(test))]
++                if s7b0b_probe::active() {
++                    s7b0b_probe::on_drive_start(st, t, target_dist, false, "open_play");
++                }
++// S7B0B_TEST_ONLY_END
+                 advance_shot_setup(st, rng, events, t, obs);
+             }
+             CarrierExecution::ContinueDribble => {
+@@ -3434,6 +3450,9 @@ struct MotionProbe {
+     /// 最近一次共享 ShotSetup 段的 `IntegrationReport`（Probe fixtures 读取）。
+     #[cfg(all(test))]
+     s7b_last_shot_setup_report: Option<motion::IntegrationReport>,
++    /// S7b-0b：最近一次共享 ShotSetup 段的权威 `planned_end_m`（gate 2/4 读数）。
++    #[cfg(all(test))]
++    s7b_shot_setup_planned_end: (f64, f64),
+     // S7B0A_TEST_ONLY_END
+ }
+ 
+@@ -4424,6 +4443,9 @@ fn match_events_with_probe(
+     {
+         st.suppress_open_play_beats = suppress_open_play_beats;
+         st.motion_probe.record_boundary_positions = record_boundary_positions;
++// S7B0B_TEST_ONLY_BEGIN
++        s7b0b_probe::on_match_start(seed, &mut st);
++// S7B0B_TEST_ONLY_END
+     }
+     #[cfg(not(test))]
+     {
+@@ -4522,6 +4544,10 @@ fn match_events_with_probe(
+         st.away_score,
+         "half_time",
+     ));
++// S7B0B_TEST_ONLY_BEGIN
++    #[cfg(all(test))]
++    s7b0b_probe::on_match_end(seed);
++// S7B0B_TEST_ONLY_END
+     (events, st.motion_probe.clone())
+ }
+ 
+@@ -5101,6 +5127,10 @@ fn scheduler_advance(
+                     st.shot_setup_probe_swept_light,
+                     st.shot_setup_probe_mutation,
+                 );
++                // S7B0B_TEST_ONLY_BEGIN
++                #[cfg(all(test))]
++                s7b0b_probe::on_segment_done(st, phase, dt, rng_state_of(rng));
++                // S7B0B_TEST_ONLY_END
+                 st.motion_valid = true;
+                 advance_segment_clock(s + dt, dur)
+             } else {
+@@ -9382,6 +9412,9 @@ fn integrate_shot_setup_segment(
+                 dt,
+                 phase,
+             );
++            // S7B0B_TEST_ONLY_BEGIN
++            st.motion_probe.s7b_shot_setup_planned_end = planned_end;
++            // S7B0B_TEST_ONLY_END
+             let actual_dx = dir * (actual_x - start_x);
+             let planned_dx = dir * (planned_end.0 - start_x);
+             let predicted_dx = dir * (predicted_x - start_x);
+@@ -11172,6 +11205,14 @@ fn enter_shot_window(st: &mut MatchState, dist_m: f64) {
+ /// 起脚窗口的过渡 beat（主 beat 落在 carrier 当前点，无位移）：进窗口 tick 与「转」tick 的
+ /// 通用输出，保持 tick 有 beat（beat 间隙契约）。
+ fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut Vec<Event>, t: f64) {
++// S7B0B_TEST_ONLY_BEGIN
++    // S7b-0b Probe: the shared segment owns the single beat; the legacy transition
++    // beat is suppressed (v12 §5.2 step 0: no legacy `emit_shot_window_beat`).
++    #[cfg(all(test))]
++    if s7b0b_probe::suppress_legacy_window_beat() {
++        return;
++    }
++// S7B0B_TEST_ONLY_END
+     #[cfg(all(test))]
+     {
+         st.motion_probe.s7b_shot_setup_legacy_emits += 1;
+@@ -11212,6 +11253,16 @@ fn advance_shot_setup(
+     // 不产 `emit_shot_window_beat`、不做第二 movement/beat；共享连续段由
+     // `scheduler_advance` 的 ShotSetup 臂调用一次。生产默认 Off，不进本分支。
+     if st.shot_setup_mode == ShotSetupMode::Probe {
++// S7B0B_TEST_ONLY_BEGIN
++        // S7b-0b candidate probe: when the run config is active, the probe owns the
++        // drive/window decision math (drive step, entry predicate, window hazard) while
++        // the shared segment remains the only movement/emit path.
++        #[cfg(all(test))]
++        if s7b0b_probe::active() {
++            s7b0b_probe::on_shot_setup_decision(st, rng, events, t, obs);
++            return;
++        }
++// S7B0B_TEST_ONLY_END
+         // `--lib` probe 可以预先设置 candidate targets；未设置时给一个 legacy 等价
+         // 的 x-only 名义步长目标，保证 Probe 路径可执行（不消费 RNG）。该 fallback
+         // 是**测试构建**的注入逻辑；默认（非 test）构建的 Probe 分支是纯 no-op。
+@@ -11793,6 +11844,12 @@ fn finalize_highlight(
+                 // P29 D1：已到射程 → 进入起脚窗口（不直接射）；否则带球推进到射程
+                 let already_in_range = dist <= target;
+                 start_shot_setup(st, target, already_in_range);
++// S7B0B_TEST_ONLY_BEGIN
++                #[cfg(all(test))]
++                if s7b0b_probe::active() {
++                    s7b0b_probe::on_drive_start(st, t, target, already_in_range, "pass_caught");
++                }
++// S7B0B_TEST_ONLY_END
+                 if already_in_range {
+                     enter_shot_window(st, dist);
+                 }
+@@ -31373,13 +31430,14 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
+     /// 只移除 S7b-0a 新增的 `// S7B0A_TEST_ONLY_BEGIN`…`END` 标记段（`IntegrationReport`
+     /// 的 cfg(test) 读数/访问器、solver 插桩、`MotionProbe` 探针字段）；**不**移除既有
+     /// `#[cfg(all(test))]` 项。主行为 identity 仍是全流 sha256，本哈希只是补充。
+-    const S7B0A_STRIP_SCRIPT: &str = "S7b-0a marker-strip v1: in engine/src/lib.rs and \
++    const S7B0A_STRIP_SCRIPT: &str = "S7b-0a/b marker-strip v2: in engine/src/lib.rs and \
+         engine/src/motion.rs (1) truncate at the pre-existing `#[cfg(test)]\\nmod tests {` \
+         marker (production source only); (2) remove every span from a line whose trimmed \
+-        content is `// S7B0A_TEST_ONLY_BEGIN` through the next line whose trimmed content is \
+-        `// S7B0A_TEST_ONLY_END` (inclusive); sha256(concat(stripped_lib, NUL, stripped_motion))";
++        content is `// S7B0A_TEST_ONLY_BEGIN` or `// S7B0B_TEST_ONLY_BEGIN` through the next \
++        line whose trimmed content is the matching `..._END` (inclusive); \
++        sha256(concat(stripped_lib, NUL, stripped_motion))";
+     const S7B0A_STRIP_SCRIPT_SHA256: &str =
+-        "fa8bad6dd50083b139c4d19c041a14132541a009fe58b2c7edf8fbe2bd9feb12";
++        "f9db7c5f5490cc3f23a60ec023278c1464381028fcb028505b673c9d61b1615c";
+     const S7B0A_STRIPPED_SOURCE_SHA256: &str =
+         "9f7c075340ec675bed6046e633acc57d3bf6b709c737f86b43eb267a0b1914e5";
+ 
+@@ -31392,11 +31450,11 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
+         let mut skipping = false;
+         for line in src.lines() {
+             let t = line.trim();
+-            if t == "// S7B0A_TEST_ONLY_BEGIN" {
++            if t == "// S7B0A_TEST_ONLY_BEGIN" || t == "// S7B0B_TEST_ONLY_BEGIN" {
+                 skipping = true;
+                 continue;
+             }
+-            if t == "// S7B0A_TEST_ONLY_END" {
++            if t == "// S7B0A_TEST_ONLY_END" || t == "// S7B0B_TEST_ONLY_END" {
+                 skipping = false;
+                 continue;
+             }
+@@ -32555,4 +32613,180 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
+         assert!(rep_drive.sep_dx_internal_recorded());
+         require(&rep_drive);
+     }
++
++}
++
++// S7B0B_TEST_ONLY_BEGIN
++// ===================== S7b-0b candidate probe (v12 §5/§9) =====================
++//
++// All three stages call the same `s7b0b_probe::run_window` function (path identity:
++// only the seed window and candidate set differ). This is a `--lib` probe; no
++// `engine/tests/realism.rs` path, no Cargo feature.
++
++#[cfg(all(test))]
++fn s7b0b_candidates_from_env(default: &[&str]) -> Vec<s7b0b_probe::Candidate> {
++    let raw = std::env::var("S7B0B_CANDIDATE").unwrap_or_default();
++    if raw.trim().is_empty() {
++        default
++            .iter()
++            .map(|s| s7b0b_probe::Candidate::from_env(s).expect("known candidate"))
++            .collect()
++    } else {
++        raw.split(',')
++            .map(|s| {
++                s7b0b_probe::Candidate::from_env(s.trim())
++                    .unwrap_or_else(|| panic!("unknown S7B0B_CANDIDATE={s}"))
++            })
++            .collect()
++    }
++}
++
++#[cfg(all(test))]
++fn s7b0b_protection_from_env() -> bool {
++    matches!(
++        std::env::var("S7B0B_PROTECTION").ok().as_deref(),
++        Some("on") | Some("ON") | Some("true") | Some("1")
++    )
++}
++
++#[cfg(all(test))]
++fn s7b0b_duration_from_env() -> f64 {
++    std::env::var("S7B0B_DUR")
++        .ok()
++        .and_then(|v| v.parse::<f64>().ok())
++        .unwrap_or(5400.0)
++}
++
++#[cfg(all(test))]
++fn s7b0b_assert_seed_evidence(sums: &[s7b0b_probe::SeedSummary], expected: usize) {
++    assert_eq!(sums.len(), expected, "seed summary count mismatch");
++    let mut contacts = 0u32;
++    for s in sums {
++        println!(
++            "S7B0B_HARNESS candidate={} seed={} drives={} movement={} entries={} p5a={} p5b={} windows={} contacts={} max_dec_r1={:.6} max_cum_r1={:.6} min_swept={:.6}",
++            s.candidate,
++            s.seed,
++            s.drives,
++            s.movement_decisions,
++            s.entries,
++            s.p5a_entries,
++            s.p5b_entries,
++            s.window_decisions,
++            s.natural_contacts,
++            s.max_decision_r1,
++            s.max_cumulative_r1,
++            s.min_swept
++        );
++        assert!(
++            s.drives >= 1,
++            "seed {}: per-seed floor failed (0 drives) => STOP",
++            s.seed
++        );
++        assert!(
++            s.movement_decisions >= 1 || s.entries >= 1,
++            "seed {}: per-seed floor failed (no movement decision and no entry) => STOP",
++            s.seed
++        );
++        assert_eq!(
++            s.zero_rng_violations, 0,
++            "seed {}: zero-RNG violation => STOP",
++            s.seed
++        );
++        assert!(
++            s.zero_rng_checks > 0,
++            "seed {}: no zero-RNG checks => STOP",
++            s.seed
++        );
++        assert_eq!(
++            s.call_site_violations, 0,
++            "seed {}: ShotSetup call-site guard violation => STOP",
++            s.seed
++        );
++        contacts += s.natural_contacts;
++    }
++    println!(
++        "S7B0B_HARNESS candidate={} seeds={} natural_contacts={}",
++        sums.first().map(|s| s.candidate).unwrap_or("none"),
++        sums.len(),
++        contacts
++    );
++}
++
++/// v12 §9 calibration screen: seeds 7201..7220, A′/C′ only, production all-player
++/// path, no mask, no PROXY. PROTECTION=off first (`S7B0B_PROTECTION=off`).
++#[test]
++#[ignore]
++#[cfg(all(test))]
++fn s7b0b_calibration_7201_7220() {
++    let cands = s7b0b_candidates_from_env(&["A_prime", "C_prime"]);
++    let protection = s7b0b_protection_from_env();
++    let dur = s7b0b_duration_from_env();
++    for cand in &cands {
++        assert!(
++            cand.selectable(),
++            "calibration runs A'/C' only (B' is the negative control)"
++        );
++        println!(
++            "S7B0B_HARNESS stage=calibration candidate={} seed_start=7201 seed_end=7220 dur={} protection={}",
++            cand.id(),
++            dur,
++            if protection { "on" } else { "off" }
++        );
++        let sums = s7b0b_probe::run_window(*cand, 7201..=7220, dur, protection);
++        s7b0b_assert_seed_evidence(&sums, 20);
++        let contacts: u32 = sums.iter().map(|s| s.natural_contacts).sum();
++        assert!(
++            contacts >= 10,
++            "calibration window {}: natural contacts {} < 10 => STOP/report \
++             (v12 §7.1; no silent extension for calibration)",
++            cand.id(),
++            contacts
++        );
++    }
++}
++
++/// v12 §10 selection (not run in S7b-0b stage 1/2). Fixed order A′→C′; B′ is
++/// the non-selectable negative control. Same shared probe path.
++#[test]
++#[ignore]
++#[cfg(all(test))]
++fn s7b0b_selection_7221_7260() {
++    let cands = s7b0b_candidates_from_env(&["A_prime", "C_prime", "B_prime"]);
++    let protection = s7b0b_protection_from_env();
++    let dur = s7b0b_duration_from_env();
++    for cand in &cands {
++        println!(
++            "S7B0B_HARNESS stage=selection candidate={} seed_start=7221 seed_end=7260 dur={} protection={}",
++            cand.id(),
++            dur,
++            if protection { "on" } else { "off" }
++        );
++        let sums = s7b0b_probe::run_window(*cand, 7221..=7260, dur, protection);
++        s7b0b_assert_seed_evidence(&sums, 40);
++    }
++}
++
++/// v12 §11 terminal paired gate (not run in S7b-0b stage 1/2). Selected
++/// candidate only; same shared probe path as selection.
++#[test]
++#[ignore]
++#[cfg(all(test))]
++fn s7b_terminal_7301_7500_paired_gate() {
++    let cands = s7b0b_candidates_from_env(&[]);
++    assert_eq!(
++        cands.len(),
++        1,
++        "terminal runs the selected candidate only (set S7B0B_CANDIDATE)"
++    );
++    let protection = s7b0b_protection_from_env();
++    let dur = s7b0b_duration_from_env();
++    println!(
++        "S7B0B_HARNESS stage=terminal candidate={} seed_start=7301 seed_end=7500 dur={} protection={}",
++        cands[0].id(),
++        dur,
++        if protection { "on" } else { "off" }
++    );
++    let sums = s7b0b_probe::run_window(cands[0], 7301..=7500, dur, protection);
++    s7b0b_assert_seed_evidence(&sums, 200);
+ }
++// S7B0B_TEST_ONLY_END
