@@ -24203,9 +24203,9 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             .collect();
         assert!(beats.len() > 100, "beat 样本不足（{}）——测试空转", beats.len());
         assert!(
-            beats.iter().all(|b| b.t <= dur + 1e-9),
-            "t > dur 仍产 beat：{:?}",
-            beats.iter().filter(|b| b.t > dur + 1e-9).map(|b| b.t).collect::<Vec<_>>()
+            beats.iter().all(|b| b.t < dur - 1e-9),
+            "t ≥ dur 仍产 beat：{:?}",
+            beats.iter().filter(|b| b.t >= dur - 1e-9).map(|b| b.t).collect::<Vec<_>>()
         );
         assert!(
             beats.iter().all(|b| b.dt.map_or(true, |dt| b.t + dt <= dur + 1e-9)),
@@ -24255,8 +24255,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             .filter(|e| e.type_ == EventType::Beat)
             .collect();
         assert!(
-            beats2.iter().all(|b| b.t <= dur2 + 1e-9),
-            "suppress 分支出现 t>dur beat"
+            beats2.iter().all(|b| b.t < dur2 - 1e-9),
+            "suppress 分支出现 t≥dur beat"
         );
         assert!(
             beats2.iter().all(|b| b.dt.map_or(true, |dt| b.t + dt <= dur2 + 1e-9)),

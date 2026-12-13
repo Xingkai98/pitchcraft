@@ -104,6 +104,10 @@
 `cargo test --release --lib p6_restart_prep_ball_anchor` → PASS（9.30s）；全量 skip 套件中
 亦绿。默认套件除 `gm_canary_seeds`（golden，S8b 重基线）外无其它红。
 
+另：变异 M12 暴露 `s3c_terminal...` 旧断言允许 `t == dur` beat（与 §7.3 的 `t ≥ dur`
+停止线不符），已强化为 `t < dur − 1e-9`（两分支）；强化后单跑 PASS（0.06s）。该改动仅
+测试体，skip 套件其余结果不受影响。
+
 ## 5. A 五窗（before → after）
 
 首轮（旧 expected_digest，仅 digest 断言红；安全读数在 summary 中）：
@@ -125,9 +129,10 @@
 
 ## 6. 变异证据（红 → 绿）
 
-工作树：`/tmp/s7a-mut`（detached 于 `2b097ac`；`engine/src` 与最终 `47ef693` **逐字节相同**，
-见 `git diff --stat 2b097ac 47ef693 -- engine tests` 为空）。每条变异：应用 → 跑测试（红）→
-`git checkout -- engine/src/lib.rs` → 复跑（绿）。日志 `/tmp/s7a-logs/mutations.log`。
+工作树：`/tmp/s7a-mut`（detached 于 `2b097ac`；**生产段**与 `47ef693` 逐字节相同）。
+2026-12-13 默认套件后主树新增两处**仅测试体**迁移（p6 稀疏锚、终场 `t<dur` 强化）；
+M12 的红证据在变异树临时套用强化断言后构造。每条变异：应用 → 跑测试（红）→
+`git checkout -- engine/src/lib.rs` → 复跑（绿）。日志 `/tmp/s7a-logs/mut_*.log`。
 
 | 变异 | 必红测试 | 结果 |
 |---|---|---|
@@ -138,3 +143,17 @@
 | M5 p15 顺序（`suspend(false)` 提前到 finalize 前） | `p15_compaction_boundary_is_actually_registered` | **FAILED**（0.00s，源扫描）；revert 后 ok |
 | M6 高亮 D snapshot.ball 用规划终点（删 `ball_boundary` 赋值） | `highlight_d_snapshot_ball_is_boundary_not_planned_endpoint` | **FAILED**（0.00s）；revert 后 ok |
 | M7 改一条非 beat 事件（final whistle `half_time`→`full_time`） | `s7a_nonbeat_event_digest_matches_head` | **FAILED**（5.84s）；revert 后 ok（40.48s，release） |
+| M1b 去掉 open-play 首锚（`... \|\| anchor \|\| moved`→`moved`） | `first_anchor_controlled_zero_displacement` | **FAILED**（0.21s）；revert 后 ok |
+| M8 高亮段发 ball（`Highlight => (None,None)`→带静止 ball） | `highlight_start_event_is_anchor_no_main_ball` | **FAILED**（0.23s，t=5.5 高亮拍携带 ball）；revert 后 ok |
+| M9 快照轴每 beat（C 块 `if decided`→`if true`） | `p16_beat_axis_allow_non_decision`（release） | **FAILED**（2.69s，t=0.7 有同 t 快照）；revert 后 ok（2.70s） |
+| M10 快照位置用规划终点（`st.pos`→`targets` 端点，即对 `to`） | `state_snapshot_positions_match_the_beat_projection_bit_for_bit`（release） | **FAILED**（2.72s，t=0.5 id=10 快照≠from）；revert 后 ok（2.77s） |
+| M12 终场 drain beat（`dur+0.1`）+ 强化断言 `t<dur` | `s3c_terminal_no_beats_after_dur_and_last_short_dt` | **FAILED**（0.03s，t=30.17）；撤变异、保留强化断言后 ok（0.06s） |
+| M13 Loose 稀疏判据读 `last_emitted` | `last_emitted_not_emission_criterion` | **FAILED**（0.00s）；revert 后 ok |
+| M14 连续 mover `from_x + 0.01` | `from_to_continuity_property` | **FAILED**（0.24s）；revert 后 ok |
+| M15 连续段 `emit_segment(...,None)`（非 allowlist） | `production_emit_segment_never_none_in_segment_mode` | **FAILED**（2.74s，11410 条 other）；revert 后 ok（20.53s） |
+| M16 `drive_state_option_overlap` 恒 +1 | `drive_state_exclusive_invariant` | **FAILED**（2.81s，"overlap 非 0"）；revert 后 ok（2.85s） |
+
+未单独构造的两行：**「快照挪到积分后」**（结构性重排；其可观测形态 = 快照用段末/`to`，
+已由 M10 与 entry-projection 定点测试覆盖）与 **「drain 去重非 beat 事件」**（S7a 已删除
+去重；非 beat digest 8/8 与 HEAD 逐位相同 + p15 行为门覆盖）。S7b 专属行
+（`all_production_beats_have_dt`、mode 变化、legacy 无 dt、ShotSetup dt）不在 S7a 变异范围。
