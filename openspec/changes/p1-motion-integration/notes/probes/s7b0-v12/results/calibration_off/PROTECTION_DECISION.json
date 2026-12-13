@@ -1,0 +1,42 @@
+{
+  "analyzer_sha256": "2dd6e28fa5a5293cacea40641b0e1e33c6edd60924f08e32e83b09b5e95922e6",
+  "artifact": "PROTECTION_DECISION",
+  "basis": "r1_total",
+  "calibration_raw": {
+    "A_prime": {
+      "files": 20,
+      "sha256": "4accb722043175b20f8e0b9e8f5f5fc848474147a1299439f37d0c60f736c33d"
+    },
+    "C_prime": {
+      "files": 20,
+      "sha256": "4731000c2de4e50a24652dfeb7db8027fd8638081923b77726313f0480d8f115"
+    }
+  },
+  "certified": false,
+  "date_utc": "2026-12-13T21:08:46Z",
+  "freeze_commit": "bc404697e6ba4b70ad9be461d4918ad877e1557c",
+  "manifest_sha256": "c096356cd0aa5b8c2b462d9a63d8f94d6c8b7b2e22448ef01991fd8dd691126b",
+  "mode_rule_result": "on",
+  "post_exemption": null,
+  "probe_commit": "eaa34742294101c54951604f5c5552eaf18f8e55",
+  "probe_tree_sha256": "bc2f1eadd8c9ef840147a0fa137e4b180a8b98627da4795677de4219876d2d20",
+  "reasons": [
+    "A_prime:per_decision_r1>0.10",
+    "A_prime:cumulative_end_r1>0.30",
+    "C_prime:per_decision_r1>0.10",
+    "C_prime:cumulative_end_r1>0.30"
+  ],
+  "seed_list_sha256": "177f431a0d9b51b5880871524c63f3ae51ae966a202ebea27f1b9e01f94bbf62",
+  "seeds": [
+    7201,
+    7220
+  ],
+  "selection_or_terminal_run": false,
+  "stage": "S7b-0b calibration 7201-7220",
+  "stop_reason": "probe_failure: segment-mode pass-caught ShotSetup creation path not hooked; pass_caught origin population = 0 in the frozen PROBE_COMMIT; anti-vacuity floors fail (pass_caught, long_rem_share, A_prime high_lateral_reversal); v12 \u00a714/stop-line 15 => STOP/new version; no post-seed probe change, no ON rerun, no selection/terminal",
+  "thresholds": {
+    "cumulative_end_r1": 0.3,
+    "eps_sep_x": 0.8,
+    "per_decision_r1": 0.1
+  }
+}

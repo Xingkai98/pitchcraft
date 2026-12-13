@@ -1,0 +1,62 @@
+{
+  "analyzer_sha256": "2dd6e28fa5a5293cacea40641b0e1e33c6edd60924f08e32e83b09b5e95922e6",
+  "artifact": "PROTECTION_DECISION",
+  "basis": "r1_total (from the protection-off calibration)",
+  "certified": false,
+  "date_utc": "2026-12-13T21:11:13Z",
+  "freeze_commit": "bc404697e6ba4b70ad9be461d4918ad877e1557c",
+  "manifest_sha256": "c096356cd0aa5b8c2b462d9a63d8f94d6c8b7b2e22448ef01991fd8dd691126b",
+  "mode_rule_result": "on",
+  "positive_control": {
+    "log": "results/calibration_on/POSITIVE_CONTROL.log",
+    "share_0_12": {
+      "min_swept": 2.14,
+      "pass": true,
+      "pre_share_y": -0.38922314924834395,
+      "r1_off": -0.19964606127413909,
+      "r1_on": -0.04791505470579338
+    },
+    "share_0_5": {
+      "min_swept": 1.311258903607883,
+      "r1": 1.82078227783974,
+      "result": "registered STOP risk (cannot satisfy R1/swept)"
+    }
+  },
+  "post_exemption": {
+    "A_prime": {
+      "max_cumulative_r1": 1.9718566333845544,
+      "max_decision_r1": 1.3164107222100299
+    },
+    "C_prime": {
+      "max_cumulative_r1": 4.7322921328153456,
+      "max_decision_r1": 1.4127408778756134
+    },
+    "fails": [
+      "A_prime:post_exemption_per_decision",
+      "A_prime:post_exemption_cumulative",
+      "C_prime:post_exemption_per_decision",
+      "C_prime:post_exemption_cumulative"
+    ]
+  },
+  "probe_commit": "eaa34742294101c54951604f5c5552eaf18f8e55",
+  "probe_tree_sha256": "bc2f1eadd8c9ef840147a0fa137e4b180a8b98627da4795677de4219876d2d20",
+  "seeds": [
+    7201,
+    7220
+  ],
+  "selection_or_terminal_run": false,
+  "stage": "S7b-0b calibration 7201-7220, protection ON re-run",
+  "stop_reasons": [
+    "probe_failure: segment-mode pass-caught ShotSetup creation not hooked; pass_caught population 0; anti-vacuity floors fail",
+    "post_exemption_STOP: R1 per-decision/cumulative still >0.10/0.30 with protection ON; swept-light requested no correction (0 shares), so \u00a78.7/\u00a79 require STOP/redesign",
+    "protection-ON anti-vacuity: 0 decisions with the 0.12 share (and no 0.5 fallback), so gate 8 is vacuous under ON"
+  ],
+  "swept_share_observations": {
+    "applied_shares": [
+      0.0
+    ],
+    "decisions_with_0_12": 0,
+    "decisions_with_0_5": 0,
+    "note": "the legacy swept layer was invoked but requested no correction (pre-share correction 0; min_swept already >=2.14), so protection ON is a no-op on A_prime/C_prime and R1 is unchanged"
+  }
+}
