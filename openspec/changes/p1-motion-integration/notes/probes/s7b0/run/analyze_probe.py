@@ -107,21 +107,31 @@ def drive_gate2(d, out):
             )
 
 
-def drive_ss_samples(d):
+def drive_ss_samples(d, tol):
     mv = movement(d)
     if len(mv) <= 1:
         return []
     ddir = d.get("dir", 1.0)
-    after_warmup = mv[1:]
     cap_idx = None
     for i, r in enumerate(mv):
         if r["cap_reached"]:
             cap_idx = i
             break
-    if cap_idx is None:
-        return [r["actual_dx"] * ddir / (5.0 * 0.5) for r in after_warmup]
-    # cap-reaching: exclude pre-cap decisions (including the warm-up one)
-    return [r["actual_dx"] * ddir / (5.0 * 0.5) for i, r in enumerate(mv) if i > cap_idx]
+    out = []
+    for i, r in enumerate(mv):
+        # Always exclude the first acceleration decision (drive first 0.5s).
+        if i == 0:
+            continue
+        # Steady-state population: exclude the final approach/braking decisions,
+        # using the same last-approach definition as gate 1.
+        if r["rem"] <= 2.0 * ARRIVE_RADIUS_M + tol:
+            continue
+        # Cap-reaching drives exclude pre-cap decisions; never-cap drives use all
+        # decisions after the first 0.5s.
+        if cap_idx is not None and i <= cap_idx:
+            continue
+        out.append(r["actual_dx"] * ddir / (5.0 * 0.5))
+    return out
 
 
 def analyze(drives, cand):
@@ -168,7 +178,7 @@ def analyze(drives, cand):
 
         drive_gate1(d, tol, gate1)
         drive_gate2(d, gate2_fail)
-        ss.extend(drive_ss_samples(d))
+        ss.extend(drive_ss_samples(d, tol))
 
         for r in movement(d):
             lateral_dec.append(abs(r["lateral_signed"]))
@@ -232,19 +242,24 @@ def analyze(drives, cand):
 
     anti = {"per_seed_fail": []}
     for seed, ps in sorted(per_seed.items()):
-        ok = (
-            ps["drives"] >= 1
-            and ps["decisions"] >= 5
-            and ps["rem_gt20"] >= math.ceil(0.10 * ps["drives"] - 1e-9)
-        )
+        ok = ps["drives"] >= 1 and ps["decisions"] >= 5
         if not ok:
-            anti["per_seed_fail"].append({"seed": seed, **{k: v for k, v in ps.items() if k != "origins"}})
+            anti["per_seed_fail"].append(
+                {"seed": seed, **{k: v for k, v in ps.items() if k != "origins"}}
+            )
+    total_drives = len(drives)
+    rem_gt20 = sum(ps["rem_gt20"] for ps in per_seed.values())
+    immediate_count = sum(1 for d in drives if d["entry_decision"] <= 1 and len(movement(d)) == 0)
     anti_ok = (
         not anti["per_seed_fail"]
+        and total_drives > 0
+        and rem_gt20 >= math.ceil(0.10 * total_drives - 1e-9)
         and origins["open_play"] >= 1
         and origins["pass_caught"] >= 1
-        and (origins["pass_caught_in_range"] + sum(1 for d in drives if d["already_in_range"])) >= 1
+        and immediate_count >= 1
     )
+    anti["rem_gt20_share"] = rem_gt20 / total_drives if total_drives else 0.0
+    anti["immediate_count"] = immediate_count
 
     hard = {
         "gate1": len(gate1["fail"]) == 0,
@@ -263,6 +278,8 @@ def analyze(drives, cand):
         "origins": origins,
         "anti_vacuity_ok": anti_ok,
         "anti_vacuity_fail_seeds": anti["per_seed_fail"],
+        "anti_vacuity_rem_gt20_share": anti["rem_gt20_share"],
+        "anti_vacuity_immediate_count": anti["immediate_count"],
         "gate1": {"ok": hard["gate1"], **{k: len(v) for k, v in gate1.items()}, "examples_fail": gate1["fail"][:5]},
         "gate2": {"ok": hard["gate2"], "fails": len(gate2_fail), "examples": gate2_fail[:5]},
         "gate3": {

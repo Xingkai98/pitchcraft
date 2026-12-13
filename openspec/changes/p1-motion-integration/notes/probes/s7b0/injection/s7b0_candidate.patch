@@ -1,5 +1,5 @@
 diff --git a/engine/src/lib.rs b/engine/src/lib.rs
-index 535e7fe..3143784 100644
+index 535e7fe..df29f86 100644
 --- a/engine/src/lib.rs
 +++ b/engine/src/lib.rs
 @@ -2858,6 +2858,10 @@ fn execute_action_resolution(
@@ -35,7 +35,7 @@ index 535e7fe..3143784 100644
          if already_in_range {
              enter_shot_window(st, dist);
          }
-@@ -10648,6 +10660,131 @@ fn advance_shot_setup(
+@@ -10648,6 +10660,154 @@ fn advance_shot_setup(
      };
      let carrier = st.carrier;
      let dist = dist_to_goal_m(st, carrier);
@@ -86,6 +86,10 @@ index 535e7fe..3143784 100644
 +        let mut precision = [false; 22];
 +        precision[carrier as usize] = cand.precision();
 +        nominal_states[carrier as usize].mode = MotionMode::Hold;
++        // Drive heading anchor: face the x-only target (drive is a straight run; the
++        // target's y equals the decision-start y).
++        let target_heading = (p_m.1 - p_m.1).atan2(target_x - p_m.0);
++        nominal_states[carrier as usize].heading = target_heading;
 +        let _rep = motion::integrate_substeps_masked_ex(
 +            &mut nominal_states,
 +            DECISION_DT,
@@ -103,12 +107,35 @@ index 535e7fe..3143784 100644
 +        let to_norm = motion::metric::m_to_norm(pred_m);
 +        let proj_before = st.separation_tally.projection_count;
 +        let infeas_before = st.separation_tally.constraint_infeasible_count;
-+        // Full mover planning + endpoint/separation commit; mask ON = legacy
-+        // swept-light carrier exemption (lateral sweep), OFF = no exemption.
++        // Full mover planning + endpoint/separation commit. The calibration mask
++        // decides whether separation may displace the carrier off the x-only nominal
++        // line: ON = keep the nominal integrated x and the decision-start y (no
++        // separation displacement; protects the shot point); OFF = keep the committed
++        // separation endpoint.
 +        let movers = beat_movers_main(st, rng, t, carrier, to_norm, mask);
 +        let proj_delta = st.separation_tally.projection_count - proj_before;
 +        let infeas_delta = st.separation_tally.constraint_infeasible_count - infeas_before;
-+        // Local separation invariant: min same-team endpoint margin after commit.
++        let actual_m = if mask {
++            let masked_m = (pred_m.0, start_m[carrier as usize].1);
++            st.pos_m[carrier as usize] = masked_m;
++            st.pos[carrier as usize] = motion::metric::m_to_norm(masked_m);
++            st.motion[carrier as usize].pos_m = masked_m;
++            st.last_emitted[carrier as usize] = st.pos[carrier as usize];
++            set_ball_pos_norm(st, st.pos[carrier as usize]);
++            masked_m
++        } else {
++            st.pos_m[carrier as usize]
++        };
++        // Keep the carrier's nominal forward velocity/heading across decisions
++        // (legacy commit zeroes velocities; mask ON zeroes lateral velocity).
++        st.motion[carrier as usize].vel_mps = if mask {
++            (pred_vel.0, 0.0)
++        } else {
++            pred_vel
++        };
++        st.motion[carrier as usize].heading = target_heading;
++        // Local separation invariant: min same-team endpoint margin after the final
++        // carrier position (mask ON therefore reports the masked configuration).
 +        let mut min_margin = f64::INFINITY;
 +        for a in 0..22usize {
 +            if st.sent_off[a] {
@@ -122,10 +149,6 @@ index 535e7fe..3143784 100644
 +                min_margin = min_margin.min(d - SAME_TEAM_MIN_DIST_M);
 +            }
 +        }
-+        let actual_m = st.pos_m[carrier as usize];
-+        // Keep the carrier's nominal forward velocity across decisions (position is
-+        // the separated endpoint; legacy commit zeroes velocities).
-+        st.motion[carrier as usize].vel_mps = pred_vel;
 +        let main = sync_main_after_commit(
 +            st,
 +            MainAction {
@@ -167,7 +190,7 @@ index 535e7fe..3143784 100644
      if dist <= target + 1e-6 || ticks_left == 0 {
          // 到达目标距离 / 步数耗尽 → 进入起脚窗口（**不立即射**，D1）
          enter_shot_window(st, dist);
-@@ -14682,6 +14819,26 @@ fn sync_pos_m_from_pos(st: &mut MatchState) {
+@@ -14682,6 +14842,26 @@ fn sync_pos_m_from_pos(st: &mut MatchState) {
      st.ball_motion.vel_mps = (0.0, 0.0);
  }
  
