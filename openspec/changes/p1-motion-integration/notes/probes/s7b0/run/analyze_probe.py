@@ -59,10 +59,12 @@ def movement(d):
 
 def drive_gate1(d, tol, out):
     mv = movement(d)
+    ddir = d.get("dir", 1.0)
     for i, r in enumerate(mv):
         if i == 0:
             continue  # exclude first acceleration decision
-        if r["actual_dx"] >= -0.05:
+        adv = r["actual_dx"] * ddir  # attack-direction progress
+        if adv >= -0.05:
             continue
         turn = r["heading_err_deg"] > 30.0
         last_approach = r["rem"] <= 2.0 * ARRIVE_RADIUS_M + tol
@@ -70,7 +72,7 @@ def drive_gate1(d, tol, out):
         ev = {
             "drive_id": d["drive_id"],
             "decision_idx": r["decision_idx"],
-            "actual_dx": r["actual_dx"],
+            "actual_dx_attack": adv,
             "heading_err_deg": r["heading_err_deg"],
             "rem": r["rem"],
             "last_approach": last_approach,
@@ -79,7 +81,7 @@ def drive_gate1(d, tol, out):
         }
         if turn:
             out["turn_in_place"].append(ev)
-        elif r["actual_dx"] < -0.25:
+        elif adv < -0.25:
             out["fail"].append(ev)
         elif last_approach:
             out["last_approach_report"].append(ev)
@@ -90,14 +92,17 @@ def drive_gate1(d, tol, out):
 
 
 def drive_gate2(d, out):
+    ddir = d.get("dir", 1.0)
     for r in movement(d):
-        if r["actual_dx"] > r["planned_dx"] + 0.05 + 1e-9:
+        adv = r["actual_dx"] * ddir
+        plandx = r["planned_dx"] * ddir
+        if adv > plandx + 0.05 + 1e-9:
             out.append(
                 {
                     "drive_id": d["drive_id"],
                     "decision_idx": r["decision_idx"],
-                    "actual_dx": r["actual_dx"],
-                    "planned_dx": r["planned_dx"],
+                    "actual_dx_attack": adv,
+                    "planned_dx_attack": plandx,
                 }
             )
 
@@ -106,6 +111,7 @@ def drive_ss_samples(d):
     mv = movement(d)
     if len(mv) <= 1:
         return []
+    ddir = d.get("dir", 1.0)
     after_warmup = mv[1:]
     cap_idx = None
     for i, r in enumerate(mv):
@@ -113,9 +119,9 @@ def drive_ss_samples(d):
             cap_idx = i
             break
     if cap_idx is None:
-        return [r["ss"] for r in after_warmup]
+        return [r["actual_dx"] * ddir / (5.0 * 0.5) for r in after_warmup]
     # cap-reaching: exclude pre-cap decisions (including the warm-up one)
-    return [r["ss"] for i, r in enumerate(mv) if i > cap_idx]
+    return [r["actual_dx"] * ddir / (5.0 * 0.5) for i, r in enumerate(mv) if i > cap_idx]
 
 
 def analyze(drives, cand):
@@ -130,6 +136,7 @@ def analyze(drives, cand):
     drive_lateral = []
     sep = {"max_proj": 0, "max_infeas": 0, "min_margin": float("inf")}
     offsets = []
+    immediate_entries = []
     entries = 0
     exhausted_entries = 0
     incomplete = 0
@@ -178,11 +185,18 @@ def analyze(drives, cand):
 
         if d["entry"]:
             entries += 1
-            if d["exhausted"]:
+            off = d["entry_dist"] - d["target_dist"]
+            immediate = d["entry_decision"] <= 1 and len(movement(d)) == 0
+            if immediate:
+                # Immediate entries enter without a drive step; reported separately
+                # (anti-vacuity class) and outside the drive arrival-offset band.
+                immediate_entries.append(
+                    {"seed": seed, "drive_id": d["drive_id"], "offset": off, "origin": d["origin"]}
+                )
+            elif d["exhausted"]:
                 exhausted_entries += 1
             else:
                 gate5_checked += 1
-                off = d["entry_dist"] - d["target_dist"]
                 offsets.append(off)
                 if off < -STEP_M - 1e-9 or off > tol + 0.05 + 1e-9:
                     gate5_fail.append(
@@ -275,6 +289,8 @@ def analyze(drives, cand):
             "p95_offset": pct(offsets, 0.95),
             "median_offset": pct(offsets, 0.50),
             "raw_entry_offsets": offsets,
+            "immediate_entries": immediate_entries,
+            "immediate_count": len(immediate_entries),
         },
         "gate8": {
             "ok": gate8_ok,

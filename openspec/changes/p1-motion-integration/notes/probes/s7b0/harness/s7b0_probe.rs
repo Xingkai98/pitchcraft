@@ -62,6 +62,7 @@ pub struct DriveRec {
     pub seed: u64,
     pub drive_id: u32,
     pub t_start: f64,
+    pub dir: f64,
     pub origin: String,
     pub already_in_range: bool,
     pub target_dist: f64,
@@ -147,6 +148,7 @@ pub fn note_shot_setup_created(
             seed: c.seed,
             drive_id: cid,
             t_start: t,
+            dir,
             origin: origin.to_string(),
             already_in_range,
             target_dist,
@@ -330,8 +332,8 @@ fn f(v: f64) -> String {
 fn drive_json(d: &DriveRec, idx: usize) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "{{\"seed\":{},\"drive_id\":{},\"idx\":{},\"t_start\":{},\"origin\":\"{}\",\"already_in_range\":{},\"target_dist\":{},\"start_dist\":{},\"start_rem\":{},\"start_vx\":{},\"start_vy\":{},\"r16\":{},\"reachable\":{},\"entry\":{},\"exhausted\":{},\"entry_decision\":{},\"entry_dist\":{},\"entry_ticks_left\":{},\"entry_y_drift\":{},\"cumulative_lateral\":{},\"max_decision_lateral\":{},\"max_substep_lateral\":{},\"complete\":{},\"decisions\":[",
-        d.seed, d.drive_id, idx, f(d.t_start), d.origin, d.already_in_range, f(d.target_dist), f(d.start_dist), f(d.start_rem), f(d.start_vx), f(d.start_vy), f(d.r16), d.reachable, d.entry, d.exhausted, d.entry_decision, f(d.entry_dist), d.entry_ticks_left, f(d.entry_y_drift), f(d.cumulative_lateral), f(d.max_decision_lateral), f(d.max_substep_lateral), d.complete
+        "{{\"seed\":{},\"drive_id\":{},\"idx\":{},\"t_start\":{},\"dir\":{},\"origin\":\"{}\",\"already_in_range\":{},\"target_dist\":{},\"start_dist\":{},\"start_rem\":{},\"start_vx\":{},\"start_vy\":{},\"r16\":{},\"reachable\":{},\"entry\":{},\"exhausted\":{},\"entry_decision\":{},\"entry_dist\":{},\"entry_ticks_left\":{},\"entry_y_drift\":{},\"cumulative_lateral\":{},\"max_decision_lateral\":{},\"max_substep_lateral\":{},\"complete\":{},\"decisions\":[",
+        d.seed, d.drive_id, idx, f(d.t_start), f(d.dir), d.origin, d.already_in_range, f(d.target_dist), f(d.start_dist), f(d.start_rem), f(d.start_vx), f(d.start_vy), f(d.r16), d.reachable, d.entry, d.exhausted, d.entry_decision, f(d.entry_dist), d.entry_ticks_left, f(d.entry_y_drift), f(d.cumulative_lateral), f(d.max_decision_lateral), f(d.max_substep_lateral), d.complete
     ));
     for (i, r) in d.decisions.iter().enumerate() {
         if i > 0 {
