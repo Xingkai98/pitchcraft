@@ -398,6 +398,793 @@ impl Default for SolverSegmentFlags {
     }
 }
 
+// S7B0C_TEST_ONLY_BEGIN
+// ===================== S7b-0c S1 / A2 probe machinery (v15.1 §3) =====================
+//
+// This entire span is removed by the frozen marker-strip; it exists only under
+// `#[cfg(all(test))]` and never in production builds. It implements the v15.1 S1
+// carrier predictive share (0.12/0.88), the canonical m/decision cap (0.10 m, with
+// its derived 0.02 m/substep value), the net-applied aggregate after Gauss-Seidel,
+// the remainder sign/direction rules, and the A2 align/brake-first law. The probe
+// module (`crate::s7b0c_probe`) configures it per candidate/decision.
+#[cfg(all(test))]
+const S7B0C_KIN_EPS: f64 = 1e-9;
+
+#[cfg(all(test))]
+#[derive(Debug, Clone)]
+pub(crate) struct S1PairRecord {
+    pub pair_id: u64,
+    pub substep: usize,
+    pub a: usize,
+    pub b: usize,
+    pub carrier_is_a: bool,
+    pub carrier: i32,
+    pub required_correction_m: f64,
+    pub pre_share_vec_m: Vec2,
+    pub carrier_share: f64,
+    pub teammate_share: f64,
+    pub carrier_delta_m: Vec2,
+    pub teammate_delta_m: Vec2,
+    pub carrier_y_requested_m: f64,
+    pub carrier_y_capped_m: f64,
+    pub carrier_y_net_m: f64,
+    pub carrier_y_residual_m: f64,
+    pub teammate_y_remainder_sign: f64,
+    /// Carrier-cap remainder absorbed by the teammate (meters, signed).
+    pub absorbed_m: f64,
+    pub prediction_clipped: bool,
+    pub clip_remainder_projected_m: f64,
+    pub clip_remainder_residual_m: f64,
+    pub clip_remainder_sign: f64,
+    pub cap_clipped: bool,
+    pub budget_clipped: bool,
+    pub pair_infeasible: bool,
+    pub wall_a: bool,
+    pub wall_b: bool,
+    pub pair_pre_m: f64,
+    pub pair_post_m: f64,
+    pub pre_min_m: f64,
+    pub post_min_m: f64,
+    pub swept_min_m: f64,
+    pub triggered: bool,
+}
+
+/// S7b-0c test-only S1 decision state snapshot (read by the probe after each
+/// shared segment). All lengths/units are canonical: meters, meters/decision.
+#[cfg(all(test))]
+#[derive(Debug, Clone, Default)]
+pub(crate) struct S1DecisionState {
+    pub active: bool,
+    pub carrier: i32,
+    pub carrier_share: f64,
+    pub cap_step_m: f64,
+    pub cap_total_m: f64,
+    pub aggregate_m: f64,
+    pub substep_net_m: Vec<f64>,
+    pub carrier_substep_y_m: Vec<f64>,
+    pub records: Vec<S1PairRecord>,
+    pub pair_infeasible: bool,
+    pub cap_violation: bool,
+    pub fallback_0_5_observed: bool,
+    pub align_threshold: Option<f64>,
+}
+
+#[cfg(all(test))]
+#[derive(Debug, Clone)]
+struct S1Runtime {
+    active: bool,
+    carrier: i32,
+    carrier_share: f64,
+    cap_step_m: f64,
+    cap_total_m: f64,
+    substep: usize,
+    aggregate_m: f64,
+    decision_step_applied_m: f64,
+    step_applied_m: f64,
+    step_requested_m: f64,
+    step_capped_m: f64,
+    nominal_vel_y: f64,
+    records: Vec<S1PairRecord>,
+    pair_counter: u64,
+    pair_infeasible: bool,
+    cap_violation: bool,
+    fallback_0_5_observed: bool,
+    carrier_substep_y_m: Vec<f64>,
+    substep_net_m: Vec<f64>,
+    align_threshold: Option<f64>,
+    align_carrier: i32,
+}
+
+#[cfg(all(test))]
+impl Default for S1Runtime {
+    fn default() -> Self {
+        S1Runtime {
+            active: false,
+            carrier: -1,
+            carrier_share: 0.5,
+            cap_step_m: 0.02,
+            cap_total_m: 0.10,
+            substep: 0,
+            aggregate_m: 0.0,
+            decision_step_applied_m: 0.0,
+            step_applied_m: 0.0,
+            step_requested_m: 0.0,
+            step_capped_m: 0.0,
+            nominal_vel_y: 0.0,
+            records: Vec::new(),
+            pair_counter: 0,
+            pair_infeasible: false,
+            cap_violation: false,
+            fallback_0_5_observed: false,
+            carrier_substep_y_m: Vec::new(),
+            substep_net_m: Vec::new(),
+            align_threshold: None,
+            align_carrier: -1,
+        }
+    }
+}
+
+#[cfg(all(test))]
+thread_local! {
+    static S7B0C_S1: std::cell::RefCell<S1Runtime> =
+        std::cell::RefCell::new(S1Runtime::default());
+    /// Align-only config: (probe carrier id or -1, threshold radians).
+    static S7B0C_ALIGN: std::cell::Cell<(i32, f64)> = std::cell::Cell::new((-1, 0.0));
+    /// Quiet scope: nominal/reference integrations must not touch S1 accounting.
+    static S7B0C_QUIET: std::cell::Cell<bool> = std::cell::Cell::new(false);
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_align_set(carrier: i32, thresh: Option<f64>) {
+    let cfg = match thresh {
+        Some(t) => (carrier, t),
+        None => (-1, 0.0),
+    };
+    S7B0C_ALIGN.with(|c| c.set(cfg));
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_align_get() -> (i32, Option<f64>) {
+    S7B0C_ALIGN.with(|c| {
+        let (id, t) = c.get();
+        (id, if id >= 0 { Some(t) } else { None })
+    })
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_quiet_set(quiet: bool) {
+    S7B0C_QUIET.with(|c| c.set(quiet));
+}
+
+#[cfg(all(test))]
+fn s7b0c_quiet() -> bool {
+    S7B0C_QUIET.with(|c| c.get())
+}
+
+/// Probe entry: configure S1/align for one shared decision segment and reset the
+/// per-decision aggregate/records. `active=false` disables S1 (A1/A2/A3-alone and
+/// every production/default path).
+#[cfg(all(test))]
+pub(crate) fn s7b0c_s1_configure(
+    active: bool,
+    carrier: i32,
+    carrier_share: f64,
+    cap_step_m: f64,
+    cap_total_m: f64,
+    align_threshold: Option<f64>,
+) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        rt.active = active;
+        rt.carrier = if active { carrier } else { -1 };
+        rt.carrier_share = carrier_share;
+        rt.cap_step_m = cap_step_m;
+        rt.cap_total_m = cap_total_m;
+        rt.substep = 0;
+        rt.aggregate_m = 0.0;
+        rt.decision_step_applied_m = 0.0;
+        rt.step_applied_m = 0.0;
+        rt.step_requested_m = 0.0;
+        rt.step_capped_m = 0.0;
+        rt.nominal_vel_y = 0.0;
+        rt.records.clear();
+        rt.pair_infeasible = false;
+        rt.cap_violation = false;
+        rt.fallback_0_5_observed = false;
+        rt.carrier_substep_y_m.clear();
+        rt.substep_net_m.clear();
+        rt.align_threshold = align_threshold;
+        rt.align_carrier = if align_threshold.is_some() { carrier } else { -1 };
+    });
+    s7b0c_align_set(
+        if align_threshold.is_some() && carrier >= 0 {
+            carrier
+        } else {
+            -1
+        },
+        align_threshold,
+    );
+}
+
+/// Probe entry: clear probe config after a segment (so identity/other tests are
+/// never affected by a previous probe run).
+#[cfg(all(test))]
+pub(crate) fn s7b0c_s1_clear() {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        rt.active = false;
+        rt.carrier = -1;
+        rt.align_threshold = None;
+        rt.align_carrier = -1;
+        rt.records.clear();
+    });
+    s7b0c_align_set(-1, None);
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_s1_take_decision_state() -> S1DecisionState {
+    S7B0C_S1.with(|r| {
+        let rt = r.borrow();
+        S1DecisionState {
+            active: rt.active,
+            carrier: rt.carrier,
+            carrier_share: rt.carrier_share,
+            cap_step_m: rt.cap_step_m,
+            cap_total_m: rt.cap_total_m,
+            aggregate_m: rt.aggregate_m,
+            substep_net_m: rt.substep_net_m.clone(),
+            carrier_substep_y_m: rt.carrier_substep_y_m.clone(),
+            records: rt.records.clone(),
+            pair_infeasible: rt.pair_infeasible,
+            cap_violation: rt.cap_violation,
+            fallback_0_5_observed: rt.fallback_0_5_observed,
+            align_threshold: s7b0c_align_get().1,
+        }
+    })
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_s1_budget_snapshot() -> (f64, f64, bool, bool) {
+    S7B0C_S1.with(|r| {
+        let rt = r.borrow();
+        (
+            rt.aggregate_m,
+            rt.step_applied_m,
+            rt.pair_infeasible,
+            rt.cap_violation,
+        )
+    })
+}
+
+#[cfg(all(test))]
+fn s7b0c_s1_enabled() -> bool {
+    S7B0C_S1.with(|r| r.borrow().active)
+}
+
+/// True when the probe carrier participates in this pair and S1 is active.
+#[cfg(all(test))]
+fn s7b0c_s1_should_handle(a: usize, b: usize) -> bool {
+    S7B0C_S1.with(|r| {
+        let rt = r.borrow();
+        !s7b0c_quiet()
+            && rt.active
+            && rt.carrier >= 0
+            && (rt.carrier as usize == a || rt.carrier as usize == b)
+    })
+}
+
+#[cfg(all(test))]
+fn s7b0c_s1_begin_substep(nominal: &[MotionState; 22]) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        if s7b0c_quiet() || !rt.active || rt.carrier < 0 || (rt.carrier as usize) >= 22 {
+            return;
+        }
+        rt.nominal_vel_y = nominal[rt.carrier as usize].vel_mps.1;
+        rt.step_applied_m = 0.0;
+        rt.step_requested_m = 0.0;
+        rt.step_capped_m = 0.0;
+    });
+}
+
+#[cfg(all(test))]
+fn s7b0c_s1_end_substep(
+    planned_vel: &[Vec2; 22],
+    _nominal: &[MotionState; 22],
+    dt: f64,
+) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        if s7b0c_quiet() {
+            return;
+        }
+        if !rt.active || rt.carrier < 0 || (rt.carrier as usize) >= 22 {
+            rt.substep += 1;
+            return;
+        }
+        let cid = rt.carrier as usize;
+        // Net applied after all Gauss-Seidel iterations: final planned velocity y minus
+        // the pre-prediction nominal velocity y, converted with *dt.
+        let net_m = (planned_vel[cid].1 - rt.nominal_vel_y) * dt;
+        rt.substep_net_m.push(net_m);
+        rt.aggregate_m += net_m.abs();
+        if net_m.abs() > rt.cap_step_m + S7B0C_KIN_EPS {
+            rt.cap_violation = true;
+        }
+        if rt.aggregate_m > rt.cap_total_m + S7B0C_KIN_EPS {
+            rt.cap_violation = true;
+        }
+        if rt.step_applied_m > rt.cap_step_m + S7B0C_KIN_EPS {
+            rt.cap_violation = true;
+        }
+        rt.decision_step_applied_m += rt.step_applied_m;
+        rt.substep += 1;
+    });
+}
+
+#[cfg(all(test))]
+fn s7b0c_record_carrier_substep_y(probe_carrier: i32, states: &[MotionState; 22]) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        if s7b0c_quiet()
+            || !rt.active
+            || probe_carrier < 0
+            || (probe_carrier as usize) >= states.len()
+        {
+            return;
+        }
+        rt.carrier_substep_y_m.push(states[probe_carrier as usize].pos_m.1);
+    });
+}
+
+
+#[cfg(all(test))]
+fn s7b0c_maybe_aligned_step(
+    state: &MotionState,
+    target: Vec2,
+    dt: f64,
+    precision_arrive: bool,
+    is_probe_carrier: bool,
+    step_out: StepOutcome,
+) -> StepOutcome {
+    if !is_probe_carrier {
+        return step_out;
+    }
+    let thresh = S7B0C_ALIGN.with(|c| {
+        let (cid, t) = c.get();
+        if cid >= 0 {
+            Some(t)
+        } else {
+            None
+        }
+    });
+    match thresh {
+        Some(t) => s7b0c_step_motion_aligned(state, target, dt, precision_arrive, t),
+        None => step_out,
+    }
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_align_step_for_test(
+    state: &MotionState,
+    target: Vec2,
+    dt: f64,
+    precision_arrive: bool,
+    thresh: f64,
+) -> StepOutcome {
+    s7b0c_step_motion_aligned(state, target, dt, precision_arrive, thresh)
+}
+
+/// A2 align/brake-first: an exact copy of [`step_motion`] with one extra rule:
+/// when `|theta_err| > ALIGN_THRESH` and `speed > V_REVERSE`, `v_des = 0` (brake in
+/// place). Heading stays solver-derived; no position/velocity/heading write.
+#[cfg(all(test))]
+fn s7b0c_step_motion_aligned(
+    state: &MotionState,
+    target: Vec2,
+    dt: f64,
+    precision_arrive: bool,
+    align_thresh: f64,
+) -> StepOutcome {
+    let vel_before = state.vel_mps;
+    let speed = norm(vel_before);
+    if !(dt > 0.0) {
+        return StepOutcome {
+            state: *state,
+            v_des: 0.0,
+            turn_allowed: true,
+            accel_cmd: 0.0,
+            motion_delta_v: (0.0, 0.0),
+            motion_clipped: false,
+            motion_clip_rate: 0.0,
+            boundary_reset: false,
+            constraint_infeasible: false,
+        };
+    }
+    let d = dist(state.pos_m, target);
+    let r = if precision_arrive {
+        PRECISION_ARRIVE_RADIUS_M
+    } else {
+        ARRIVE_RADIUS_M
+    };
+    let mut v_des = if d <= r {
+        0.0
+    } else {
+        (2.0 * A_BRAKE * (d - r))
+            .sqrt()
+            .min(state.mode.speed_cap())
+            .min(V_MAX)
+    };
+    let dir = (target.1 - state.pos_m.1).atan2(target.0 - state.pos_m.0);
+    let theta_err = wrap_angle(dir - state.heading);
+    let mut turn_allowed = true;
+    if theta_err.abs() > FRAC_PI_2 && speed > V_REVERSE {
+        v_des = 0.0;
+        turn_allowed = false;
+    }
+    // A2: align/brake-first before translating.
+    if theta_err.abs() > align_thresh && speed > V_REVERSE {
+        v_des = 0.0;
+    }
+    let mut heading = state.heading;
+    if turn_allowed {
+        let omega_max = MAX_TURN_RATE.min(A_LAT / speed.max(V_REVERSE));
+        heading += clamp(theta_err, -omega_max * dt, omega_max * dt);
+    }
+    let accel_cmd = clamp(
+        v_des - speed,
+        -A_BRAKE * dt,
+        A0 * (1.0 - speed / S0) * dt,
+    );
+    let speed_next = (speed + accel_cmd).max(0.0);
+    let vel_cmd = (speed_next * heading.cos(), speed_next * heading.sin());
+    let motion = budget_clip(sub(vel_cmd, vel_before), dt);
+    let vel_after = add(vel_before, motion.dv);
+    let speed_after = norm(vel_after);
+    let heading_after = if speed_after > V_EPS {
+        vel_after.1.atan2(vel_after.0)
+    } else {
+        heading
+    };
+    let pos_after = (
+        state.pos_m.0 + vel_after.0 * dt,
+        state.pos_m.1 + vel_after.1 * dt,
+    );
+    let boundary = resolve_boundary(pos_after, vel_after, vel_before, dt);
+    let speed_final = norm(boundary.vel);
+    let heading_final = if speed_final > V_EPS {
+        boundary.vel.1.atan2(boundary.vel.0)
+    } else {
+        heading_after
+    };
+    StepOutcome {
+        state: MotionState {
+            pos_m: boundary.pos,
+            vel_mps: boundary.vel,
+            heading: heading_final,
+            mode: state.mode,
+        },
+        v_des,
+        turn_allowed,
+        accel_cmd,
+        motion_delta_v: motion.dv,
+        motion_clipped: motion.clipped,
+        motion_clip_rate: motion.clip_rate,
+        boundary_reset: boundary.boundary_reset,
+        constraint_infeasible: boundary.constraint_infeasible,
+    }
+}
+
+/// One side of a pair through the existing prioritized-budget + official-gate path.
+/// Returns (applied velocity delta, scaled, gate_clipped).
+#[cfg(all(test))]
+fn s7b0c_apply_side(
+    id: usize,
+    delta: Vec2,
+    dt: f64,
+    planned_pos: &mut [Vec2; 22],
+    planned_vel: &mut [Vec2; 22],
+    vel_before: &[Vec2; 22],
+    report: &mut IntegrationReport,
+) -> (Vec2, bool, bool) {
+    let target_part = sub(planned_vel[id], vel_before[id]);
+    let (new_delta, scaled) = prioritized_budget_delta(target_part, delta, A_MAX * dt);
+    let gate = apply_separation_correction(vel_before[id], vel_before[id], new_delta, dt);
+    if !gate.feasible {
+        return ((0.0, 0.0), scaled, false);
+    }
+    if scaled || gate.clipped {
+        report.prediction_clipped += 1;
+    }
+    let change = sub(gate.vel_final, planned_vel[id]);
+    if norm(change) > 0.0 {
+        planned_pos[id] = metric::clamp_to_pitch_m(add(planned_pos[id], scale(change, dt)));
+        planned_vel[id] = gate.vel_final;
+        report.prediction_corrections += 1;
+    }
+    (change, scaled, gate.clipped)
+}
+
+#[cfg(all(test))]
+fn sign_of(v: f64) -> f64 {
+    if v > 1e-12 {
+        1.0
+    } else if v < -1e-12 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+#[cfg(all(test))]
+fn unit_of(v: Vec2) -> Vec2 {
+    let n = norm(v);
+    if n > 1e-12 {
+        scale(v, 1.0 / n)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+/// Apply the v15.1 S1 pair law for a carrier-involving pair. Called instead of the
+/// default `(0.5,0.5)` loop body when S1 is active, so no share is ever silently
+/// overwritten by a later pair: the aggregate is the net applied correction after
+/// Gauss-Seidel, and every cap/remainder is recorded per pair.
+#[cfg(all(test))]
+#[allow(clippy::too_many_arguments)]
+fn s7b0c_s1_apply_pair(
+    a: usize,
+    b: usize,
+    dir_a: Vec2,
+    dir_b: Vec2,
+    v_req: f64,
+    dt: f64,
+    wall_near: bool,
+    movable_a: bool,
+    movable_b: bool,
+    fallback_share_a: f64,
+    fallback_share_b: f64,
+    pair_trigger_m: f64,
+    d_min_sq: f64,
+    planned_pos: &mut [Vec2; 22],
+    planned_vel: &mut [Vec2; 22],
+    vel_before: &[Vec2; 22],
+    report: &mut IntegrationReport,
+) {
+    let (
+        carrier,
+        carrier_share,
+        cap_step_m,
+        cap_total_m,
+        aggregate_m,
+        step_applied_m,
+        substep,
+        mut pair_infeasible,
+        mut cap_violation,
+    ) = S7B0C_S1.with(|r| {
+        let rt = r.borrow();
+        (
+            rt.carrier,
+            rt.carrier_share,
+            rt.cap_step_m,
+            rt.cap_total_m,
+            rt.aggregate_m,
+            rt.step_applied_m,
+            rt.substep,
+            rt.pair_infeasible,
+            rt.cap_violation,
+        )
+    });
+    if carrier < 0 || (carrier as usize) >= 22 {
+        return;
+    }
+    let cid = carrier as usize;
+    let carrier_is_a = cid == a;
+    let tid = if carrier_is_a { b } else { a };
+    let (dir_c, dir_t) = if carrier_is_a {
+        (dir_a, dir_b)
+    } else {
+        (dir_b, dir_a)
+    };
+    // Wall/frozen overrides keep the existing (1,0)/(0,1) rule; otherwise S1 sets
+    // the carrier share 0.12 / teammate 0.88.
+    let (share_c, share_t) = if movable_a && movable_b {
+        (carrier_share, 1.0 - carrier_share)
+    } else if carrier_is_a {
+        (fallback_share_a, fallback_share_b)
+    } else {
+        (fallback_share_b, fallback_share_a)
+    };
+    let pre_a = planned_pos[a];
+    let pre_b = planned_pos[b];
+    let pair_pre_m = dist(pre_a, pre_b);
+    let required_correction_m = (pair_trigger_m - d_min_sq.max(0.0).sqrt()).max(0.0);
+
+    let requested_c = scale(dir_c, v_req * share_c);
+    let mut requested_t = scale(dir_t, v_req * share_t);
+    let remaining_total_m =
+        (cap_total_m - aggregate_m - step_applied_m).max(0.0);
+    let cap_m = cap_step_m.min(remaining_total_m);
+    let cap_v = if dt > 1e-12 { cap_m / dt } else { 0.0 };
+    let req_y_v = requested_c.1;
+    let cap_y_v = clamp(req_y_v, -cap_v, cap_v);
+    let rem_y_v = req_y_v - cap_y_v;
+    let cap_clipped = (req_y_v - cap_y_v).abs() > 1e-12;
+    let delta_c = (requested_c.0, cap_y_v);
+    // Capped carrier-y remainder goes to the teammate with the opposite sign.
+    requested_t.1 -= rem_y_v;
+    let teammate_y_remainder_sign = sign_of(-rem_y_v);
+
+    let (applied_c, scaled_c, gate_clipped_c) = s7b0c_apply_side(
+        cid,
+        delta_c,
+        dt,
+        planned_pos,
+        planned_vel,
+        vel_before,
+        report,
+    );
+    let base_teammate_y_v = requested_t.1 + rem_y_v;
+    let (applied_t, scaled_t, gate_clipped_t) = s7b0c_apply_side(
+        tid,
+        requested_t,
+        dt,
+        planned_pos,
+        planned_vel,
+        vel_before,
+        report,
+    );
+    let absorbed_m = (applied_t.1 - base_teammate_y_v) * dt;
+    // Teammate clip remainder: r_t = requested_y - applied_y (velocity). Reassign to
+    // the carrier along the carrier separation direction u_c, within the aggregate cap.
+    let r_t_v = requested_t.1 - applied_t.1;
+    let mut projected_m = 0.0f64;
+    let mut projected_capped_m = 0.0f64;
+    let mut residual_m = 0.0f64;
+    let mut applied_rem = (0.0, 0.0);
+    let mut budget_clipped = scaled_c || scaled_t || gate_clipped_c || gate_clipped_t;
+    if r_t_v.abs() > 1e-9 {
+        let dir_t_unit = unit_of(dir_t);
+        let u_c = unit_of(dir_c);
+        // Project the lost teammate correction onto u_c (the math is negative of the
+        // teammate's y shortfall because u_c is opposite dir_t).
+        let shortfall_vec = scale(dir_t_unit, r_t_v / dir_t_unit.1.abs().max(1e-12));
+        let proj_v = dot(shortfall_vec, u_c);
+        let own_used_m = cap_y_v.abs() * dt;
+        let remaining2_m = (cap_step_m - own_used_m)
+            .min(
+                cap_total_m
+                    - aggregate_m
+                    - step_applied_m
+                    - own_used_m,
+            )
+            .max(0.0);
+        let cap2_m = remaining2_m;
+        let cap2_v = if dt > 1e-12 { cap2_m / dt } else { 0.0 };
+        let proj_y_v = proj_v * u_c.1;
+        let proj_y_cap_v = clamp(proj_y_v, -cap2_v, cap2_v);
+        projected_capped_m = proj_y_cap_v * dt;
+        let delta_rem = (u_c.0 * proj_v, u_c.1 * proj_v);
+        let delta_rem = (delta_rem.0, proj_y_cap_v + (delta_rem.1 - proj_y_v));
+        let (applied_r, scaled_r, gate_clipped_r) = s7b0c_apply_side(
+            cid,
+            delta_rem,
+            dt,
+            planned_pos,
+            planned_vel,
+            vel_before,
+            report,
+        );
+        budget_clipped |= scaled_r || gate_clipped_r;
+        applied_rem = applied_r;
+        projected_m = proj_v * dt;
+        residual_m = (proj_v - applied_r.1 / u_c.1.max(1e-12)).abs() * dt;
+        if (proj_y_v - proj_y_cap_v).abs() > 1e-12 {
+            cap_violation = true;
+        }
+        if residual_m > 1e-9 {
+            pair_infeasible = true;
+        }
+    }
+    let pair_post_m = dist(planned_pos[a], planned_pos[b]);
+    let carrier_requested_m = req_y_v * dt + projected_m;
+    let carrier_capped_m = cap_y_v * dt + projected_capped_m;
+    let carrier_net_m = applied_c.1 * dt + applied_rem.1 * dt;
+    let carrier_residual_m = carrier_requested_m - carrier_net_m;
+    let prediction_clipped = cap_clipped || budget_clipped;
+    // Pair id is stable across Gauss-Seidel iterations of the same substep/pair.
+    let pair_id = S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        // Carrier-y authority only: the teammate's applied y is not part of the cap.
+        rt.step_applied_m += applied_c.1.abs() * dt + applied_rem.1.abs() * dt;
+        rt.step_requested_m += req_y_v.abs() * dt;
+        if let Some(existing) = rt
+            .records
+            .iter()
+            .find(|p| p.substep == substep && p.a == a && p.b == b)
+        {
+            existing.pair_id
+        } else {
+            let id = rt.pair_counter;
+            rt.pair_counter += 1;
+            id
+        }
+    });
+    let record = S1PairRecord {
+        pair_id,
+        substep,
+        a,
+        b,
+        carrier_is_a,
+        carrier,
+        required_correction_m,
+        pre_share_vec_m: scale(dir_c, v_req * dt),
+        carrier_share: share_c,
+        teammate_share: share_t,
+        carrier_delta_m: (applied_c.0 * dt + applied_rem.0 * dt, carrier_net_m),
+        teammate_delta_m: (applied_t.0 * dt, applied_t.1 * dt),
+        carrier_y_requested_m: carrier_requested_m,
+        carrier_y_capped_m: carrier_capped_m,
+        carrier_y_net_m: carrier_net_m,
+        carrier_y_residual_m: carrier_residual_m,
+        teammate_y_remainder_sign,
+        absorbed_m,
+        prediction_clipped,
+        clip_remainder_projected_m: projected_m,
+        clip_remainder_residual_m: residual_m,
+        clip_remainder_sign: sign_of(projected_m),
+        cap_clipped,
+        budget_clipped,
+        pair_infeasible: pair_infeasible || residual_m > 1e-9,
+        wall_a: near_pitch_wall(pre_a),
+        wall_b: near_pitch_wall(pre_b),
+        pair_pre_m,
+        pair_post_m,
+        pre_min_m: pair_pre_m,
+        post_min_m: pair_post_m,
+        swept_min_m: pair_pre_m.min(pair_post_m),
+        triggered: true,
+    };
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        if let Some(existing) = rt
+            .records
+            .iter_mut()
+            .find(|p| p.substep == substep && p.a == a && p.b == b)
+        {
+            existing.required_correction_m =
+                existing.required_correction_m.max(record.required_correction_m);
+            existing.carrier_y_requested_m += record.carrier_y_requested_m;
+            existing.carrier_y_capped_m =
+                existing.carrier_y_capped_m.max(record.carrier_y_capped_m.abs());
+            existing.carrier_y_net_m += record.carrier_y_net_m;
+            existing.carrier_y_residual_m += record.carrier_y_residual_m;
+            existing.clip_remainder_projected_m += record.clip_remainder_projected_m;
+            existing.clip_remainder_residual_m += record.clip_remainder_residual_m;
+            existing.carrier_delta_m.0 += record.carrier_delta_m.0;
+            existing.carrier_delta_m.1 += record.carrier_delta_m.1;
+            existing.teammate_delta_m.0 += record.teammate_delta_m.0;
+            existing.teammate_delta_m.1 += record.teammate_delta_m.1;
+            existing.absorbed_m += record.absorbed_m;
+            existing.prediction_clipped |= record.prediction_clipped;
+            existing.cap_clipped |= record.cap_clipped;
+            existing.budget_clipped |= record.budget_clipped;
+            existing.pair_infeasible |= record.pair_infeasible;
+            existing.pair_post_m = record.pair_post_m;
+            existing.post_min_m = existing.post_min_m.min(record.post_min_m);
+            existing.swept_min_m = existing.swept_min_m.min(record.swept_min_m);
+        } else {
+            rt.records.push(record);
+        }
+        rt.pair_infeasible = pair_infeasible || rt.pair_infeasible;
+        rt.cap_violation = cap_violation || rt.cap_violation;
+        if rt.step_applied_m > rt.cap_step_m + S7B0C_KIN_EPS {
+            rt.cap_violation = true;
+        }
+        let _ = wall_near;
+    });
+}
+// S7B0C_TEST_ONLY_END
 #[inline]
 fn add(a: Vec2, b: Vec2) -> Vec2 {
     (a.0 + b.0, a.1 + b.1)
@@ -1735,6 +2522,17 @@ pub fn integrate_substeps_masked_ex_flags(
             if let Some(t) = targets[id] {
                 // 名义子步：目标响应（零预测偏置），作为层 2 的起点。
                 let step_out = step_motion(&states[id], t.pos_m, dt, precision[id]);
+                // S7B0C_TEST_ONLY_BEGIN
+                #[cfg(all(test))]
+                let step_out = s7b0c_maybe_aligned_step(
+                    &states[id],
+                    t.pos_m,
+                    dt,
+                    precision[id],
+                    flags.probe_carrier >= 0 && id == flags.probe_carrier as usize,
+                    step_out,
+                );
+                // S7B0C_TEST_ONLY_END
                 let nominal_state = step_out.state;
                 nominal[id] = nominal_state;
                 let nb = resolve_boundary(
@@ -1861,6 +2659,10 @@ pub fn integrate_substeps_masked_ex_flags(
         }
         // S7B0A_TEST_ONLY_END
 
+        // S7B0C_TEST_ONLY_BEGIN
+        #[cfg(all(test))]
+        s7b0c_record_carrier_substep_y(flags.probe_carrier, states);
+        // S7B0C_TEST_ONLY_END
         // 实际（投影后）同队最小间距余量：`d − 2.2m`。这是 0/200 门的真实余量读数；
         // 预测层的 `d_min` 会因轨迹交叉接近 0，不能当作该余量。
         let measure_m = SEPARATION_MIN_DIST_M + SEPARATION_MARGIN_MEASURE_M;
@@ -1964,6 +2766,10 @@ fn plan_predictive_separation(
         planned_pos[id] = nominal[id].pos_m;
         planned_vel[id] = nominal[id].vel_mps;
     }
+    // S7B0C_TEST_ONLY_BEGIN
+    #[cfg(all(test))]
+    s7b0c_s1_begin_substep(nominal);
+    // S7B0C_TEST_ONLY_END
     // 预注册的预测**提前量**：检测门不是硬 2.2m，而是 2.2m + margin（见 plan §S5a
     // 预注册条目）；硬投影门仍是 2.2m。margin 的作用是让 10Hz 离散步进在到达硬门
     // 前就有足够时间改变速度（严格 2.2m 触发的 ablation 见 note）。
@@ -2074,6 +2880,32 @@ fn plan_predictive_separation(
                     let t_eff = t_close.max(dt_pos);
                     let v_req = (deficit / t_eff * SEPARATION_PREDICT_GAIN).min(V_MAX);
                     report.max_prediction_bias_mps = report.max_prediction_bias_mps.max(v_req);
+                    // S7B0C_TEST_ONLY_BEGIN
+                    #[cfg(all(test))]
+                    if s7b0c_s1_should_handle(a, b) {
+                        s7b0c_s1_apply_pair(
+                            a,
+                            b,
+                            dir_a,
+                            dir_b,
+                            v_req,
+                            dt,
+                            wall_near,
+                            movable_a,
+                            movable_b,
+                            share_a,
+                            share_b,
+                            pair_trigger_m,
+                            d_min_sq,
+                            &mut planned_pos,
+                            &mut planned_vel,
+                            vel_before,
+                            report,
+                        );
+                        changed = true;
+                        continue;
+                    }
+                    // S7B0C_TEST_ONLY_END
                     for (id, dir, share) in [(a, dir_a, share_a), (b, dir_b, share_b)] {
                         if share <= 0.0 {
                             continue;
@@ -2121,6 +2953,10 @@ fn plan_predictive_separation(
             break;
         }
     }
+    // S7B0C_TEST_ONLY_BEGIN
+    #[cfg(all(test))]
+    s7b0c_s1_end_substep(&planned_vel, nominal, dt);
+    // S7B0C_TEST_ONLY_END
     (planned_pos, planned_vel)
 }
 

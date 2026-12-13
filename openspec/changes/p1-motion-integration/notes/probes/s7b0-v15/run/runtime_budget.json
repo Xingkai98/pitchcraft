@@ -1,0 +1,27 @@
+{
+  "candidate_seed_equivalents": {
+    "baseline": 1,
+    "calibration": 82,
+    "forced": 6,
+    "pilot": 18,
+    "selection": 120,
+    "terminal": 200
+  },
+  "constants": {
+    "baseline_s": 986.08,
+    "c_s_per_candidate_seed": 2.62,
+    "pilot_s_per_candidate_seed_stop_s": 108,
+    "terminal_hard_stop_s": 21600
+  },
+  "formula": {
+    "pilot": "T_pilot = 18c + T_forced",
+    "pilot_timebox_s": 62.88,
+    "terminal_projection_s": 1510.08,
+    "total": "T_total = T_pilot + 82c + 120c + 200c + T_base = 426c + T_base",
+    "total_timebox_s": 2102.2
+  },
+  "stop_lines": [
+    "terminal projected > 6 h or any stage over its timebox => STOP/coordinator; no truncation",
+    "pilot > 108 s/candidate-seed => STOP"
+  ]
+}

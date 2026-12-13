@@ -11,6 +11,10 @@
 
 mod motion;
 mod rng;
+// S7B0C_TEST_ONLY_BEGIN
+#[cfg(all(test))]
+mod s7b0c_probe;
+// S7B0C_TEST_ONLY_END
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -2858,6 +2862,12 @@ fn execute_action_resolution(
                 // P29（D1）：不再「到射程即射」——带球推进只是**推进**到射程的手段，
                 // 落点接起脚窗口（`module_shot_pending` 只在窗口 hazard 提交时置位）。
                 start_shot_setup(st, target_dist, false);
+                // S7B0C_TEST_ONLY_BEGIN
+                #[cfg(all(test))]
+                if s7b0c_probe::active() {
+                    s7b0c_probe::on_drive_start(st, t, target_dist, false, "open_play");
+                }
+                // S7B0C_TEST_ONLY_END
                 advance_shot_setup(st, rng, events, t, obs);
             }
             // P29 起脚窗口：已到射程 → 进入窗口（本 tick 只带球一拍，不射）。hazard 掷定
@@ -2866,6 +2876,12 @@ fn execute_action_resolution(
             CarrierExecution::EnterShotWindow { target_dist } => {
                 st.opportunity_tally.exec_enter_shot_window += 1;
                 start_shot_setup(st, target_dist, false);
+                // S7B0C_TEST_ONLY_BEGIN
+                #[cfg(all(test))]
+                if s7b0c_probe::active() {
+                    s7b0c_probe::on_drive_start(st, t, target_dist, false, "open_play");
+                }
+                // S7B0C_TEST_ONLY_END
                 advance_shot_setup(st, rng, events, t, obs);
             }
             CarrierExecution::ContinueDribble => {
@@ -3434,6 +3450,10 @@ struct MotionProbe {
     /// 最近一次共享 ShotSetup 段的 `IntegrationReport`（Probe fixtures 读取）。
     #[cfg(all(test))]
     s7b_last_shot_setup_report: Option<motion::IntegrationReport>,
+    /// S7b-0c：最近一次共享段在 A2 align / y_entry 目标下的 carrier-only 名义终点
+    /// （米；R1 分解 `kin_dy = planned_y - start_y` 的 authoritative 来源）。
+    #[cfg(all(test))]
+    s7b0c_planned_end: Option<(f64, f64)>,
     // S7B0A_TEST_ONLY_END
 }
 
@@ -4424,6 +4444,9 @@ fn match_events_with_probe(
     {
         st.suppress_open_play_beats = suppress_open_play_beats;
         st.motion_probe.record_boundary_positions = record_boundary_positions;
+        // S7B0C_TEST_ONLY_BEGIN
+        s7b0c_probe::on_match_start(seed, &mut st);
+        // S7B0C_TEST_ONLY_END
     }
     #[cfg(not(test))]
     {
@@ -4522,6 +4545,10 @@ fn match_events_with_probe(
         st.away_score,
         "half_time",
     ));
+    // S7B0C_TEST_ONLY_BEGIN
+    #[cfg(all(test))]
+    s7b0c_probe::on_match_end(seed);
+    // S7B0C_TEST_ONLY_END
     (events, st.motion_probe.clone())
 }
 
@@ -5101,6 +5128,10 @@ fn scheduler_advance(
                     st.shot_setup_probe_swept_light,
                     st.shot_setup_probe_mutation,
                 );
+                // S7B0C_TEST_ONLY_BEGIN
+                #[cfg(all(test))]
+                s7b0c_probe::on_segment_done(st, phase, dt, rng_state_of(rng));
+                // S7B0C_TEST_ONLY_END
                 st.motion_valid = true;
                 advance_segment_clock(s + dt, dur)
             } else {
@@ -9059,6 +9090,20 @@ fn shot_setup_carrier_only_nominal_end(
     phase: ShotSetupSegmentPhase,
 ) -> (f64, f64) {
     let cid = carrier as usize;
+    // S7B0C_TEST_ONLY_BEGIN
+    #[cfg(all(test))]
+    if let Some(p) = crate::s7b0c_probe::nominal_end_with_probe_flags(
+        start,
+        targets,
+        carrier,
+        carrier_mode,
+        carrier_precision,
+        dt,
+        phase,
+    ) {
+        return p;
+    }
+    // S7B0C_TEST_ONLY_END
     if matches!(phase, ShotSetupSegmentPhase::Entry { .. }) || dt <= 1e-12 {
         return start[cid].pos_m;
     }
@@ -9121,6 +9166,13 @@ fn integrate_shot_setup_segment(
     {
         st.motion_probe.s7b_shot_setup_shared_calls += 1;
     }
+    // S7B0C_TEST_ONLY_BEGIN
+    #[cfg(all(test))]
+    {
+        st.motion_probe.s7b0c_planned_end = None;
+        s7b0c_probe::on_segment_start(st, phase, dt);
+    }
+    // S7B0C_TEST_ONLY_END
     let before_pos = st.pos;
     let start_m: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].pos_m);
     let start_motion: [motion::MotionState; 22] = st.motion;
@@ -9382,6 +9434,12 @@ fn integrate_shot_setup_segment(
                 dt,
                 phase,
             );
+            // S7B0C_TEST_ONLY_BEGIN
+            #[cfg(all(test))]
+            {
+                st.motion_probe.s7b0c_planned_end = Some(planned_end);
+            }
+            // S7B0C_TEST_ONLY_END
             let actual_dx = dir * (actual_x - start_x);
             let planned_dx = dir * (planned_end.0 - start_x);
             let predicted_dx = dir * (predicted_x - start_x);
@@ -9449,6 +9507,12 @@ fn tick_inner(
         let target = sample_shot_target(rng);
         let already_in_range = dist <= target;
         start_shot_setup(st, target, already_in_range);
+        // S7B0C_TEST_ONLY_BEGIN
+        #[cfg(all(test))]
+        if s7b0c_probe::active() {
+            s7b0c_probe::on_drive_start(st, t, target, already_in_range, "pass_caught");
+        }
+        // S7B0C_TEST_ONLY_END
         if already_in_range {
             enter_shot_window(st, dist);
         }
@@ -11212,6 +11276,16 @@ fn advance_shot_setup(
     // 不产 `emit_shot_window_beat`、不做第二 movement/beat；共享连续段由
     // `scheduler_advance` 的 ShotSetup 臂调用一次。生产默认 Off，不进本分支。
     if st.shot_setup_mode == ShotSetupMode::Probe {
+        // S7B0C_TEST_ONLY_BEGIN
+        // S7b-0c candidate probe: when the run config is active, the probe owns the
+        // drive/window decision math (A1/A2/A3 targets, C1 precision, y_entry) while
+        // the shared segment remains the only movement/emit path.
+        #[cfg(all(test))]
+        if s7b0c_probe::active() {
+            s7b0c_probe::on_shot_setup_decision(st, rng, events, t, obs);
+            return;
+        }
+        // S7B0C_TEST_ONLY_END
         // `--lib` probe 可以预先设置 candidate targets；未设置时给一个 legacy 等价
         // 的 x-only 名义步长目标，保证 Probe 路径可执行（不消费 RNG）。该 fallback
         // 是**测试构建**的注入逻辑；默认（非 test）构建的 Probe 分支是纯 no-op。
@@ -11793,6 +11867,12 @@ fn finalize_highlight(
                 // P29 D1：已到射程 → 进入起脚窗口（不直接射）；否则带球推进到射程
                 let already_in_range = dist <= target;
                 start_shot_setup(st, target, already_in_range);
+        // S7B0C_TEST_ONLY_BEGIN
+        #[cfg(all(test))]
+        if s7b0c_probe::active() {
+            s7b0c_probe::on_drive_start(st, t, target, already_in_range, "pass_caught");
+        }
+        // S7B0C_TEST_ONLY_END
                 if already_in_range {
                     enter_shot_window(st, dist);
                 }
@@ -31373,13 +31453,14 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// 只移除 S7b-0a 新增的 `// S7B0A_TEST_ONLY_BEGIN`…`END` 标记段（`IntegrationReport`
     /// 的 cfg(test) 读数/访问器、solver 插桩、`MotionProbe` 探针字段）；**不**移除既有
     /// `#[cfg(all(test))]` 项。主行为 identity 仍是全流 sha256，本哈希只是补充。
-    const S7B0A_STRIP_SCRIPT: &str = "S7b-0a marker-strip v1: in engine/src/lib.rs and \
+    const S7B0A_STRIP_SCRIPT: &str = "S7b-0a/b/c marker-strip v3: in engine/src/lib.rs and \
         engine/src/motion.rs (1) truncate at the pre-existing `#[cfg(test)]\\nmod tests {` \
         marker (production source only); (2) remove every span from a line whose trimmed \
-        content is `// S7B0A_TEST_ONLY_BEGIN` through the next line whose trimmed content is \
-        `// S7B0A_TEST_ONLY_END` (inclusive); sha256(concat(stripped_lib, NUL, stripped_motion))";
+        content is `// S7B0A_TEST_ONLY_BEGIN`, `// S7B0B_TEST_ONLY_BEGIN` or \
+        `// S7B0C_TEST_ONLY_BEGIN` through the next line whose trimmed content is the \
+        matching `..._END` (inclusive); sha256(concat(stripped_lib, NUL, stripped_motion))";
     const S7B0A_STRIP_SCRIPT_SHA256: &str =
-        "fa8bad6dd50083b139c4d19c041a14132541a009fe58b2c7edf8fbe2bd9feb12";
+        "7157a1a3be733690b0fc5f7cb9b661b95a3d2b81455d6ad09c28fe7ce5db72c6";
     const S7B0A_STRIPPED_SOURCE_SHA256: &str =
         "9f7c075340ec675bed6046e633acc57d3bf6b709c737f86b43eb267a0b1914e5";
 
@@ -31392,11 +31473,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         let mut skipping = false;
         for line in src.lines() {
             let t = line.trim();
-            if t == "// S7B0A_TEST_ONLY_BEGIN" {
+            if t == "// S7B0A_TEST_ONLY_BEGIN"
+                || t == "// S7B0B_TEST_ONLY_BEGIN"
+                || t == "// S7B0C_TEST_ONLY_BEGIN"
+            {
                 skipping = true;
                 continue;
             }
-            if t == "// S7B0A_TEST_ONLY_END" {
+            if t == "// S7B0A_TEST_ONLY_END"
+                || t == "// S7B0B_TEST_ONLY_END"
+                || t == "// S7B0C_TEST_ONLY_END"
+            {
                 skipping = false;
                 continue;
             }

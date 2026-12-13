@@ -1,0 +1,47 @@
+# S7b-0c v15.1 identity / self-test evidence (probe freeze, 2026-12-14)
+
+## Production build
+- `cargo check --lib` (engine): PASS (dev profile).
+- Default `ShotSetupMode::Off` and all production defaults unchanged; probe module is
+  `#[cfg(all(test))]` only; every production-section addition is inside
+  `S7B0C_TEST_ONLY` markers (stripped-source hash unchanged).
+
+## Default Off event-stream identity (a777521 / d16b867)
+- Test: `s7b0a_identity_default_build_event_stream_matches_a777521` PASS (50.63 s).
+- 8 S3C seeds (5400 s each) stream sha256:
+  1 2f751470b9be8a26c2efa4b3619f67e8fd66f3028787ba4925f7a5289d19a277
+  2 16017ebc18feca83f125b6f88e5f30fca80e4319f3499f829c3d4ae65df5c464
+  3 dc8cb3b3bb59a6ee229470ee57a6d28cee41c0d51a241deed242a2c6c3f546cc
+  4 86cd39f80bd9333f7f4e9e45523544747eb345545ef486c4bb8c4f0c7aaec184
+  5 4fb4da7f6beca50e27cb75ab8bf742f586ff0ad01b2785ad4680d778fcf4952d
+  6 130a84989a4884d3e5338c7807f3b53c1af75ffeb53d0faca4671f6d98d8442f
+  7 18356bd4204268cd423018a479ffb2f1b69247d0f8731674a97997a21f51d0f1
+  8 2ccbeaabe695c4695f4ea2cac5b4493d4a265f29fcd7dc0e053c27c6912af0c9
+- seed 42 / 300 s: events=1878 beats=1816
+  stream bde5c2e744494821c2e4106d325ee5dc7aeb2bd4ecb5eff4b7e60c44fc3befba
+  rng    3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980
+- seed 401 / 5400 s: events=33348 beats=32310
+  stream 4cf14e3fd1148ffabf4cb5bb00996cf28de16d5e9b5d2b974094590ca9c15e53
+  rng    c7883b532211d6443658ac6baecb0623752316bd974725724847ede7b3bbe817
+- Zero-ShotSetup constructed seed: 25be327edbfcc7ebfc1ce5a6f2aeb9b8c54204e315cafc21df018d15d08a92e2
+
+## S7b-0a identity suite
+- `cargo test --release --lib s7b0a_`: 22 passed / 0 failed / 50.69 s.
+
+## S7b-0c probe self-test / mutation matrix (Rust)
+- `cargo test --release --lib s7b0c_`: 16 passed / 0 failed; 5 stage tests ignored.
+- Includes: K_i max-form fixtures + mutations; G8 0.30/0.25/0.80/0.10+eps/0.60/joint;
+  G3 band 4.203125 population; decomposition and v12-bug red; A1/A2/A3 y-lock/align;
+  S1 0.12 share, cap, remainder sign/u_c projection, net-applied aggregate; forced
+  lateral disturbance 0.2/0.3/0.4/0.65/0.70/0.75; source guard (all 4 production
+  start_shot_setup calls hooked, 2 test-only fixtures unhooked); PATH_IDENTITY source;
+  default-Off no-op; pass_caught origin; probe→shared-segment wiring.
+
+## Gate self-test (Python)
+- `selftest_s7b0c.py`: 82 assertions, 0 errors (`SELFTEST_RESULT.json`).
+
+## Freshness
+- Main scan: FILES_SCANNED=2397, HITS_USE=0, HITS_DEFINITION=89,
+  HITS_SOURCE_RANGE=12, CONTROLS_OK=true, FRESHNESS_OK=true.
+- Independent scan (grep -P, second implementation): FILES_SCANNED=2398,
+  INDEPENDENT_USE=0, INDEPENDENT_OK=true.

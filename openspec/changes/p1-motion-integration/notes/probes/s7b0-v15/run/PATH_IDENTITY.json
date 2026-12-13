@@ -1,0 +1,25 @@
+{
+  "argument_vector": [
+    "candidate",
+    "seed_window",
+    "duration",
+    "ShotSetupMode::Probe",
+    "shot_setup_probe_carrier_precision=true",
+    "shot_setup_probe_swept_light=false",
+    "shot_setup_probe_mutation=None"
+  ],
+  "motion_layer": "engine/src/motion.rs::integrate_substeps_masked_ex_flags (S1/A2 test-only flags)",
+  "path_identity_rule": "selection and terminal differ only in seed window and candidate; the shared segment/candidate injection call sites and argument vector are identical",
+  "shared_path": "engine/src/s7b0c_probe.rs::run_window -> crate::match_events_with_probe -> scheduler_advance ShotSetup arm -> integrate_shot_setup_segment",
+  "source_guards": [
+    "s7b0c_path_identity_source",
+    "s7b0c_source_guard_every_call_site"
+  ],
+  "stage_windows": {
+    "calibration": "6801-6840 + 6880",
+    "extension": "6941-6980",
+    "pilot": "6881-6883",
+    "selection": "6901-6940",
+    "terminal": "7001-7200"
+  }
+}

@@ -1,0 +1,123 @@
+# S7b-0c seed-context freshness scan (v15.1 §6.2)
+SCAN_ROOT=/root/code/pitchcraft-s7b0c
+FILES_SCANNED=2397
+HITS_TOTAL=101
+HITS_DEFINITION=89
+HITS_SOURCE_RANGE=12
+HITS_USE=0
+CONTROL_SOURCE=outside-scan-tree
+DEFINITION_HIT engine/src/s7b0c_probe.rs:1937 pattern=range text=/// Pilot 6881–6883: all six arms, report and STOP scope per v15.1 §7.2.
+DEFINITION_HIT engine/src/s7b0c_probe.rs:1986 pattern=range text=/// Calibration 6801–6840 + 6880 (separate sentinel stratum), A″/C″ only.
+DEFINITION_HIT engine/src/s7b0c_probe.rs:2004 pattern=range text=/// Selection 6901–6940, fixed A″→C″, B″ negative control.
+DEFINITION_HIT engine/src/s7b0c_probe.rs:2019 pattern=range text=/// Extension 6941–6980 (selection only; pooled x2 floors are checked by the
+DEFINITION_HIT engine/src/s7b0c_probe.rs:2034 pattern=range text=/// Terminal 7001–7200, selected candidate only.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:2 pattern=seed_assign text={"name": "seed_assign", "line": "SEED_ASSIGN seed=6881", "expect": true},
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:4 pattern=start text={"name": "start", "line": "START start=6901", "expect": true},
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:5 pattern=w text={"name": "w", "line": "W w=6941", "expect": true},
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:6 pattern=range text={"name": "range_en", "line": "RANGE_EN 7001-7200", "expect": true},
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:7 pattern=range text={"name": "range_em", "line": "RANGE_EM 7001–7200", "expect": true},
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:8 pattern=range text={"name": "source_range_lib", "line": "engine/src/lib.rs:6873-6955", "expect": true, "class": "SOURCE_RANGE"},
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:9 pattern=range text={"name": "source_range_scratch", "line": ".scratch/notes/c1-ballpath-pass-2026-10-29/review-round2.md:110 (:7142-7149, :7135-7141)", "expect": true, "class": "SOURCE_RANGE"}
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/CONTROLS.json:9 pattern=range text={"name": "source_range_scratch", "line": ".scratch/notes/c1-ballpath-pass-2026-10-29/review-round2.md:110 (:7142-7149, :7135-7141)", "expect": true, "class": "SOURCE_RANGE"}
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/PATH_IDENTITY.json:19 pattern=range text="calibration": "6801-6840 + 6880",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/PATH_IDENTITY.json:20 pattern=range text="extension": "6941-6980",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/PATH_IDENTITY.json:21 pattern=range text="pilot": "6881-6883",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/PATH_IDENTITY.json:22 pattern=range text="selection": "6901-6940",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/PATH_IDENTITY.json:23 pattern=range text="terminal": "7001-7200"
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/independent_scan.sh:33 pattern=range text=# source-path line (e.g. `engine/src/lib.rs:6873-6955`, `:7142-7149`).
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/independent_scan.sh:33 pattern=range text=# source-path line (e.g. `engine/src/lib.rs:6873-6955`, `:7142-7149`).
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_context_scan.py:4 pattern=range text=Window 6801–7200, ID regex `(?:68\\d\\d|69\\d\\d|70\\d\\d|71\\d\\d|7200)` with token
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_context_scan.py:14 pattern=range text=SOURCE_RANGE  a source-path line-number/range hit (`path.rs:6873-6955`,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_context_scan.py:15 pattern=range text=`:7142-7149`) — a code reference, not a seed use.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_lists.json:3 pattern=range text="pilot 6881-6883 before sign-off",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_lists.json:4 pattern=range text="selection 6901-6940",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_lists.json:5 pattern=range text="extension 6941-6980",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_lists.json:6 pattern=range text="terminal 7001-7200",
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/seed_lists.json:119 pattern=range text="use": "selection only; pooled x2 floors with 6901-6940"
+SOURCE_RANGE_HIT .scratch/notes/c1-ballpath-pass-2026-10-29/review-round1.md:105 pattern=range text=| `shot_bucket` | 文档「禁区内 **(15,30) 不动**」；行内「禁区内 **saved 30→27**；禁区弧 3/22→3/23」 | box `(7,48)`、arc `(2,32)`、far `(1,14)` | `engine/src/lib.rs:7112-7121` |
+SOURCE_RANGE_HIT .scratch/notes/c1-ballpath-pass-2026-10-29/review-round2.md:110 pattern=range text=| `shot_bucket` | `(7,48)/(2,32)/(1,14)`（`:7142-7149`） | 「当前取值 …」段 `:7135-7141`；`emit_shot_highlight` 行内也改为 7/48 等 `:4727` | ✓ |
+SOURCE_RANGE_HIT .scratch/notes/c1-ballpath-pass-2026-10-29/review-round2.md:110 pattern=range text=| `shot_bucket` | `(7,48)/(2,32)/(1,14)`（`:7142-7149`） | 「当前取值 …」段 `:7135-7141`；`emit_shot_highlight` 行内也改为 7/48 等 `:4727` | ✓ |
+SOURCE_RANGE_HIT .scratch/notes/c1-ballpath-pass-2026-10-29/review-round2.md:161 pattern=range text=2. **P3-R2-2 `shot_bucket` 文档首行仍是旧值**：`:7100`「禁区内 15/30、禁区弧 3/22、远射 2/11」没有行内历史标记；当前值在 `:7135-7141` 且该段写明「与上文 M5 时代相比」。结论正确，但 skim 首行会读到旧值——建议首行直接写当前值，历史段移到下方。
+SOURCE_RANGE_HIT .scratch/notes/c1-ballpath-pass-2026-10-29/review-round3.md:44 pattern=range text=| P3-R2-2（shot_bucket 首行旧值） | `engine/src/lib.rs:7100-7103` | 已修 | 首行改为「当前值：禁区内 (7,48)、禁区弧 (2,32)、远射 (1,14)」；M5 段显式标注「上一代取值…不是当前值」 |
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/c1a-implementation-plan.md:147 pattern=range text=| `commit_beat_positions(_ex)` | `:6873-6955` | 统一写入 `st.pos`/mover 终点；`frozen` 跳过写回；补被推动者 mover。 |
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/c1a-implementation-plan.md:148 pattern=range text=| `beat_movers(_main)` | `:6963-6976` / `:7066-7075` | 无球/主 beat 的候选→分离→写回；后者 carrier 经 `extras` 参与分离。 |
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/c1a-implementation-plan.md:148 pattern=range text=| `beat_movers(_main)` | `:6963-6976` / `:7066-7075` | 无球/主 beat 的候选→分离→写回；后者 carrier 经 `extras` 参与分离。 |
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/c1a-implementation-plan.md:149 pattern=range text=| `highlight_frozen_segs` | `:7028-7060` | 高亮参与者的「拍内滑行显示线」；C1a 3.7/D5.4 要求退役。 |
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/c1a-implementation-plan.md:150 pattern=range text=| `sync_main_after_commit` | `:7081-7087` | 五处一致（main x2/y2、ball_pos、last_emitted、carrier_from）。 |
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/c1a-implementation-plan.md:1520 pattern=range text=`highlight_frozen_segs` 的 `t_rem` 也按 `TICK` 分档（`:7037-7038,7056`）。
+SOURCE_RANGE_HIT openspec/changes/p1-motion-integration/notes/s7-prereg.md:245 pattern=range text=- Controlled 稀疏/首段已存在（`lib.rs:7127-7147`）；Loose 稀疏/首段已存在（`:8264-8288`）；
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md:326 pattern=range text=| 6801–7200 | unclaimed; not used by v12 | this table |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-signoff.md:41 pattern=range text=2. **Pilot 6881–6883**：只在 design + probe freeze 后；pilot STOP 仅 A″/C″ 的 mechanism/G3/G8，
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-signoff.md:43 pattern=range text=3. **Calibration 6801–6840+6880** → separation-mechanism sign-off → terminal baseline →
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-signoff.md:44 pattern=range text=3·SE thresholds → selection 6901–6940 → terminal 7001–7200 → S7b-engine。
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-signoff.md:44 pattern=range text=3·SE thresholds → selection 6901–6940 → terminal 7001–7200 → S7b-engine。
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:149 pattern=range text=| 12 | §7.1 seed wording loose | pilot 6881–6883 only after both freezes; selection/terminal forbidden before pilot/calibration/sign-off/baseline/thresholds | §7.1 |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:653 pattern=range text=- **Strata:** calibration 6801–6840 and 6880 separate; selection 6901–6940 and extension
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:653 pattern=range text=- **Strata:** calibration 6801–6840 and 6880 separate; selection 6901–6940 and extension
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:654 pattern=range text=6941–6980 separate; terminal 7001–7200 separate. Do not pool a singleton into a percentile.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:654 pattern=range text=6941–6980 separate; terminal 7001–7200 separate. Do not pool a singleton into a percentile.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:670 pattern=range text=| gate-margin pilot | **6881–6883** | 1–3 adaptive | A″/C″/B″ + ablations + forced controls |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:671 pattern=range text=| calibration main | **6801–6840** | 40 | A″/C″; separation-mechanism sign-off |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:673 pattern=range text=| selection | **6901–6940** | 40 | A″, C″, B″; hard gates |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:674 pattern=range text=| extension | **6941–6980** | 40 | only on per-window floor; rerun 6901–6980 |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:674 pattern=range text=| extension | **6941–6980** | 40 | only on per-window floor; rerun 6901–6980 |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:675 pattern=range text=| terminal | **7001–7200** | 200 | selected candidate only |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:679 pattern=range text=6801–7200 is unclaimed per v12 §7.2 [P1]. v15 uses 6801–6840, 6880, 6881–6883, 6901–6940,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:679 pattern=range text=6801–7200 is unclaimed per v12 §7.2 [P1]. v15 uses 6801–6840, 6880, 6881–6883, 6901–6940,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:679 pattern=range text=6801–7200 is unclaimed per v12 §7.2 [P1]. v15 uses 6801–6840, 6880, 6881–6883, 6901–6940,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:679 pattern=range text=6801–7200 is unclaimed per v12 §7.2 [P1]. v15 uses 6801–6840, 6880, 6881–6883, 6901–6940,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:680 pattern=range text=6941–6980, 7001–7200; 6841–6879 and 6981–7000 stay unused. The freshness scan is authority;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:680 pattern=range text=6941–6980, 7001–7200; 6841–6879 and 6981–7000 stay unused. The freshness scan is authority;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:680 pattern=range text=6941–6980, 7001–7200; 6841–6879 and 6981–7000 stay unused. The freshness scan is authority;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:680 pattern=range text=6941–6980, 7001–7200; 6841–6879 and 6981–7000 stay unused. The freshness scan is authority;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:681 pattern=range text=any hit in 6801–7200 is STOP/new windows.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:685 pattern=range text=New scan window 6801–7200, ID regex `(?:68\d\d|69\d\d|70\d\d|71\d\d|7200)`, token boundaries,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:692 pattern=range text=6801–7200 as unclaimed)**; **`notes/s7b-prereg-v12-signoff.md` and
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:696 pattern=range text=`engine/src/lib.rs:6873-6955`, `:9451`, `:11795`, `:32484-32491`; **`.scratch/notes/
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:697 pattern=range text=c1-ballpath-pass-2026-10-29/review-round2.md:110`** (contains source ranges `:7142-7149`,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:698 pattern=range text=`:7135-7141`), and other `.scratch/notes` source-range lines. A range immediately preceded
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:705 pattern=range text=different regex) must independently confirm 0 real seed uses in 6801–7200; both results and
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:727 pattern=range text=calibration floor failure ⇒ STOP/new version.** Extension 6941–6980 is **selection only**; a
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:730 pattern=range text=**Extension pooled rule (selection only, written):** the extension stratum 6941–6980 must,
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:731 pattern=range text=together with 6901–6940, satisfy the 40-seed floors multiplied by 2 (i.e., 80-seed floors: 40
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:734 pattern=range text=reported separately. No unstated scaling. Calibration never uses 6941–6980.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:754 pattern=range text=| **pilot** | 6881–6883, A″/C″/B″ + all ablations/controls | `PILOT_DECISION_SHA256` | A″ mechanism/G3/G8 fail ⇒ STOP after attribution; C″-only fail ⇒ C″ non-selectable; B″ not G3 fail ⇒ STOP |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:755 pattern=range text=| **calibration** | 6801–6840 + 6880, A″/C″ | `CALIBRATION_REPORT_SHA256`, `SEPARATION_MECHANISM_DECISION_SHA256` | floor/vacuity/instrumentation fail ⇒ STOP; no extension |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:757 pattern=range text=| **terminal baseline** | default behavior on 7001–7200; per-seed counts; fresh SE | `BASELINE_SHA256`, `SE_THRESHOLD_TABLE_SHA256` | baseline/SE/freshness fail ⇒ STOP |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:759 pattern=range text=| **selection** | 6901–6940 (+6941–6980 only on floor); A″→C″; B″ | `RESULTS_COMMIT` selection | probe/gate/floor fail ⇒ STOP; no silent C″ |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:759 pattern=range text=| **selection** | 6901–6940 (+6941–6980 only on floor); A″→C″; B″ | `RESULTS_COMMIT` selection | probe/gate/floor fail ⇒ STOP; no silent C″ |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:760 pattern=range text=| **terminal** | 7001–7200, selected only, same shared path; 11 metrics | final `RESULTS_COMMIT` | fail ⇒ STOP; no switch/waiver |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:766 pattern=range text=not include calibration/sign-off/baseline/thresholds. **Pilot seeds 6881–6883 are allowed only
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:837 pattern=range text=**Power and interpretation.** Terminal 200 seeds, selected only. Fresh baseline on 7001–7200;
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:908 pattern=range text=13. Per-seed floor failure, or per-window floor absent after 6941–6980 pooled rule ⇒ STOP.
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1015 pattern=range text=| 6801–7200 unclaimed; 7201–7500 v12 windows | [P1] | v12 §7.2; v12 prereg line 326 |
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1029 pattern=range text=6881–6883 → calibration 6801–6840+6880 → separation sign-off → baseline 7001–7200 →
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1029 pattern=range text=6881–6883 → calibration 6801–6840+6880 → separation sign-off → baseline 7001–7200 →
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1029 pattern=range text=6881–6883 → calibration 6801–6840+6880 → separation sign-off → baseline 7001–7200 →
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1030 pattern=range text=thresholds → selection 6901–6940 → terminal 7001–7200 → S7b-engine), unchecked until
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1030 pattern=range text=thresholds → selection 6901–6940 → terminal 7001–7200 → S7b-engine), unchecked until
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md:1055 pattern=range text=version. **Pilot seeds 6881–6883 are allowed only after both freezes; selection/terminal
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b0b-stopped.md:128 pattern=range text=- Fresh windows **6801–6840 and 6880** (unclaimed in v12 §7.2; 7201–7220 are
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b0b-stopped.md:158 pattern=range text=6881–6883 是下一步。selection/terminal（6901–6940 / 7001–7200）在
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b0b-stopped.md:158 pattern=range text=6881–6883 是下一步。selection/terminal（6901–6940 / 7001–7200）在
+DEFINITION_HIT openspec/changes/p1-motion-integration/notes/s7b0b-stopped.md:158 pattern=range text=6881–6883 是下一步。selection/terminal（6901–6940 / 7001–7200）在
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:195 pattern=range text=- **2026-12-14 S7b-0b calibration STOP（记录级；STOP 维持，不称机制不可行）**：7201–7220 已消耗（20 seed × A′/C′，off + protection ON，同一 frozen `PROBE_COMMIT`）；无 selection 7221–7260 / extension 7261–7300 / terminal 7301–7500 seed，无 post-seed probe/gate/analyzer/
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:199 pattern=range text=- [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:199 pattern=range text=- [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:199 pattern=range text=- [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:199 pattern=range text=- [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v
+DEFINITION_HIT openspec/changes/p1-motion-integration/tasks.md:199 pattern=range text=- [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v
+CONTROL_seed_assign_FOUND=true expect=true classes=USE ok=true
+CONTROL_json_seeds_FOUND=true expect=true classes=USE ok=true
+CONTROL_start_FOUND=true expect=true classes=USE ok=true
+CONTROL_w_FOUND=true expect=true classes=USE ok=true
+CONTROL_range_en_FOUND=true expect=true classes=USE ok=true
+CONTROL_range_em_FOUND=true expect=true classes=USE ok=true
+CONTROL_source_range_lib_FOUND=true expect=true classes=SOURCE_RANGE ok=true
+CONTROL_source_range_scratch_FOUND=true expect=true classes=SOURCE_RANGE,SOURCE_RANGE ok=true
+NEGATIVE_decimal_FOUND=false expect=false classes=none ok=true
+NEGATIVE_long_id_FOUND=false expect=false classes=none ok=true
+NEGATIVE_coordinate_FOUND=false expect=false classes=none ok=true
+NEGATIVE_other_window_FOUND=false expect=false classes=none ok=true
+CONTROLS_OK=true
+FRESHNESS_OK=true

@@ -1,0 +1,9 @@
+# S7b-0c independent freshness scan (v15.1 §6.2)
+SCAN_ROOT=/root/code/pitchcraft-s7b0c
+FILES_SCANNED=2398
+RAW_SEED_CONTEXT_HITS=172
+DEFINITION_HITS=162
+NON_DEFINITION_HITS=10
+INDEPENDENT_USE=0
+INDEPENDENT_OK=true
+# remaining non-definition seed-context hits (must be empty):

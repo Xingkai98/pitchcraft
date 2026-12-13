@@ -1,0 +1,38 @@
+{
+  "candidates": {
+    "A_prime": {
+      "id": "A″",
+      "x_law": "A': rem",
+      "A": "A3 (A1 y_entry + A2 align/brake-first 0.15 rad)",
+      "S": "S1 carrier predictive share 0.12/0, cap 0.10 m/decision",
+      "precision": true,
+      "selectable": true,
+      "order": 1
+    },
+    "C_prime": {
+      "id": "C″",
+      "x_law": "C1: min(rem, 8.0)",
+      "A": "A3",
+      "S": "S1",
+      "precision": true,
+      "selectable": true,
+      "order": 2,
+      "non_selection_is_predeclared": true
+    },
+    "B_prime": {
+      "id": "B″",
+      "x_law": "B': min(rem, 2.5)",
+      "A": "A3",
+      "S": "S1",
+      "precision": true,
+      "selectable": false,
+      "role": "G3 negative control; must fail G3; never selectable"
+    },
+    "A1": {"id": "A1", "y_target": "y_entry", "align": false, "S1": false, "selectable": false, "role": "report-only ablation"},
+    "A2": {"id": "A2", "y_target": "current", "align": true, "S1": false, "selectable": false, "role": "report-only ablation"},
+    "A3_alone": {"id": "A3-alone", "y_target": "y_entry", "align": true, "S1": false, "shares": "0.5/0.5", "selectable": false, "role": "attribution control; S1 checks N/A"}
+  },
+  "pilot_arms": ["A_prime", "C_prime", "B_prime", "A1", "A2", "A3_alone"],
+  "pilot_stop_scope": ["A_prime", "C_prime"],
+  "forced_disturbance_vy0": [0.2, 0.3, 0.4, 0.65, 0.70, 0.75]
+}

@@ -1,0 +1,6 @@
+[
+  {"name": "decimal", "line": "NEG_DECIMAL x=6881.5", "expect": false},
+  {"name": "long_id", "line": "NEG_LONG id=16881", "expect": false},
+  {"name": "coordinate", "line": "NEG_COORD pos=0.6881", "expect": false},
+  {"name": "other_window", "line": "NEG_OTHER seed=7201", "expect": false}
+]
