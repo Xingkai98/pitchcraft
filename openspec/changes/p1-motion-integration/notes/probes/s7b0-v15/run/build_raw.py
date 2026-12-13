@@ -35,7 +35,12 @@ def main():
         line = line.strip()
         if not line.startswith("S7B0C_RAW "):
             continue
-        docs.append(json.loads(line[len("S7B0C_RAW "):]))
+        doc = json.loads(line[len("S7B0C_RAW "):])
+        header = doc.get("header") or {}
+        for key in ("probe_commit", "probe_tree", "manifest"):
+            if not header.get(key):
+                raise SystemExit(f"raw seed {doc.get('seed')}: missing header.{key}")
+        docs.append(doc)
     for doc in docs:
         cand = doc["candidate"]
         seed = int(doc["seed"])

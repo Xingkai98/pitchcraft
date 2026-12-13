@@ -11236,6 +11236,14 @@ fn enter_shot_window(st: &mut MatchState, dist_m: f64) {
 /// 起脚窗口的过渡 beat（主 beat 落在 carrier 当前点，无位移）：进窗口 tick 与「转」tick 的
 /// 通用输出，保持 tick 有 beat（beat 间隙契约）。
 fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut Vec<Event>, t: f64) {
+    // S7B0C_TEST_ONLY_BEGIN
+    // S7b-0c Probe: the shared segment owns the single Window beat; the legacy
+    // hold/expiry beat must not be emitted or merged into the shared beat.
+    #[cfg(all(test))]
+    if s7b0c_probe::suppress_legacy_window_beat() {
+        return;
+    }
+    // S7B0C_TEST_ONLY_END
     #[cfg(all(test))]
     {
         st.motion_probe.s7b_shot_setup_legacy_emits += 1;

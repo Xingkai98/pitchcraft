@@ -66,6 +66,7 @@ DEFINITION_PATHS = (
     "openspec/changes/p1-motion-integration/notes/s7b0b-stopped.md",
     "openspec/changes/p1-motion-integration/notes/s7b0b-freeze-record.md",
     "openspec/changes/p1-motion-integration/notes/s7b0c-probe-freeze.md",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-freeze-errata.md",
     "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/CALIBRATION_STOP_ERRATA.md",
     "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/harness/README.md",
     "openspec/changes/p1-motion-integration/tasks.md",

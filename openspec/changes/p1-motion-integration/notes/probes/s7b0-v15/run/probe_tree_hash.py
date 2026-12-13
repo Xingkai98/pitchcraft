@@ -24,6 +24,7 @@ ROOTS = ("engine/", "openspec/changes/p1-motion-integration/notes/probes/s7b0-v1
 EXCLUDE = (
     "MANIFEST.md",
     "PROBE_TREE_SHA256.txt",
+    "FREEZE.json",
 )
 EXCLUDE_PREFIXES = ("engine/target/", "node_modules/", ".git/")
 

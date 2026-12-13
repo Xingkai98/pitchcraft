@@ -160,6 +160,11 @@ pub(super) fn suppress_legacy_window_beat() -> bool {
     SUPPRESS_LEGACY_BEAT.with(|s| s.get())
 }
 
+#[cfg(test)]
+pub(super) fn set_suppress_legacy_window_beat_for_test(v: bool) {
+    SUPPRESS_LEGACY_BEAT.with(|s| s.set(v));
+}
+
 pub(super) fn set_run(cfg: RunConfig) {
     RUN.with(|r| *r.borrow_mut() = cfg);
     SUMMARIES.with(|s| s.borrow_mut().clear());
@@ -277,7 +282,14 @@ struct DecisionRec {
     carrier_y_residual_m: f64,
     max_abs_y_substep: f64,
     sep_dx_internal: f64,
+    sep_dx_internal_recorded: bool,
     sep_dx_endpoint: f64,
+    projection_triggers: u64,
+    constraint_infeasible_count: u64,
+    min_separation_margin_m: f64,
+    k_rev_used: bool,
+    entry_by_distance: bool,
+    entry_by_ticks: bool,
     min_swept_separation_m: f64,
     min_swept_substep_m: f64,
     endpoint_min_margin_m: f64,
@@ -363,8 +375,15 @@ impl Default for DecisionRec {
             carrier_y_capped_m: 0.0,
             carrier_y_residual_m: 0.0,
             max_abs_y_substep: 0.0,
-            sep_dx_internal: 0.0,
-            sep_dx_endpoint: 0.0,
+            sep_dx_internal: f64::NAN,
+            sep_dx_internal_recorded: false,
+            sep_dx_endpoint: f64::NAN,
+            projection_triggers: 0,
+            constraint_infeasible_count: 0,
+            min_separation_margin_m: 0.0,
+            k_rev_used: false,
+            entry_by_distance: false,
+            entry_by_ticks: false,
             min_swept_separation_m: 0.0,
             min_swept_substep_m: 0.0,
             endpoint_min_margin_m: 0.0,
@@ -418,6 +437,11 @@ struct DriveRec {
     complete: bool,
     entry: bool,
     exhausted: bool,
+    entry_decision_index: u32,
+    entry_dist: f64,
+    entry_u: f64,
+    entry_by_distance: bool,
+    entry_by_ticks: bool,
 }
 
 impl Default for DriveRec {
@@ -444,6 +468,11 @@ impl Default for DriveRec {
             complete: false,
             entry: false,
             exhausted: false,
+            entry_decision_index: 0,
+            entry_dist: f64::NAN,
+            entry_u: 0.0,
+            entry_by_distance: false,
+            entry_by_ticks: false,
         }
     }
 }
@@ -474,6 +503,14 @@ pub(crate) struct SeedSummary {
     pub p5a_entries: usize,
     pub p5b_entries: usize,
     pub exhausted_entries: usize,
+    pub transient_decisions: u64,
+    pub steady_decisions: u64,
+    pub first_transient_drives: u64,
+    pub cap_drives: u64,
+    pub reachable_entries: u64,
+    pub long_rem_drives: u64,
+    pub zero_crossing_decisions: u64,
+    pub high_lateral_decisions: u64,
     pub open_play_drives: usize,
     pub pass_caught_drives: usize,
     pub natural_contacts: u64,
@@ -692,6 +729,12 @@ pub(super) fn on_shot_setup_decision(
             let mut c = c.borrow_mut();
             if let Some(d) = c.current.as_mut() {
                 d.entry = true;
+                d.entry_decision_index =
+                    d.decisions.iter().filter(|x| x.movement).count() as u32;
+                d.entry_dist = dist;
+                d.entry_u = dir * m.vel_mps.0;
+                d.entry_by_distance = dist <= target_dist + cfg.candidate.entry_tol() + ENTRY_EPS;
+                d.entry_by_ticks = false;
                 d.entry_recs.push(EntryRec {
                     t,
                     by_distance: dist <= target_dist + cfg.candidate.entry_tol() + ENTRY_EPS,
@@ -769,6 +812,12 @@ pub(super) fn on_shot_setup_decision(
             if let Some(d) = c.current.as_mut() {
                 d.entry = true;
                 d.exhausted = by_ticks;
+                d.entry_decision_index =
+                    d.decisions.iter().filter(|x| x.movement).count() as u32;
+                d.entry_dist = dist;
+                d.entry_u = dir * m.vel_mps.0;
+                d.entry_by_distance = by_distance;
+                d.entry_by_ticks = by_ticks;
                 d.entry_recs.push(EntryRec {
                     t,
                     by_distance,
@@ -1077,8 +1126,21 @@ fn fill_decision_end(
     dec.actual_dx = dir * (dec.end_x - dec.start_x);
     dec.speed_end = speed_of(&m);
     dec.cap_reached = dec.speed_end >= CARRIER_SPEED_MS - CAP_EPS;
-    dec.sep_dx_internal = rep.sep_dx_internal();
-    dec.sep_dx_endpoint = rep.sep_dx_endpoint();
+    dec.sep_dx_internal_recorded = rep.sep_dx_internal_recorded();
+    dec.sep_dx_internal = if dec.sep_dx_internal_recorded {
+        rep.sep_dx_internal()
+    } else {
+        f64::NAN
+    };
+    dec.sep_dx_endpoint = if dec.sep_dx_internal_recorded {
+        rep.sep_dx_endpoint()
+    } else {
+        f64::NAN
+    };
+    dec.projection_triggers = rep.projection_triggers;
+    dec.constraint_infeasible_count = rep.constraint_infeasible_count;
+    dec.min_separation_margin_m = rep.min_separation_margin_m;
+    dec.k_rev_used = false;
     dec.min_swept_separation_m = rep.min_swept_separation();
     dec.min_swept_substep_m = rep.min_swept_substep_m;
     dec.endpoint_min_margin_m = rep.endpoint_min_separation_margin_m;
@@ -1385,6 +1447,71 @@ pub(super) fn on_match_end(seed: u64) {
     motion::s7b0c_s1_clear();
 }
 
+fn classify_drive_decisions(d: &DriveRec) -> (u64, u64, u64, u64, u64) {
+    // v12 classify_transient: a run starts at the first movement decision with
+    // u_start <= 0 or at a zero-crossing (u_start > 0 && u_post < 0), and ends at
+    // the first decision with u_post >= 0.
+    let mov: Vec<&DecisionRec> = d.decisions.iter().filter(|x| x.movement).collect();
+    let mut transient: u64 = 0;
+    let mut steady: u64 = 0;
+    let mut in_run = false;
+    let mut zero_cross = 0u64;
+    let mut high_lateral = 0u64;
+    for x in &mov {
+        let u0 = x.dir * x.v0x;
+        let u1 = x.dir * x.v1x;
+        if u0 > 0.0 && u1 < 0.0 {
+            zero_cross += 1;
+        }
+        let starts = u0 <= 0.0;
+        let crossing = u0 > 0.0 && u1 < 0.0;
+        if !in_run && (starts || crossing) {
+            in_run = true;
+        }
+        if in_run {
+            transient += 1;
+            if x.v1y.abs() >= 1.0 {
+                high_lateral += 1;
+            }
+            if u1 >= 0.0 {
+                in_run = false;
+            }
+        } else {
+            steady += 1;
+        }
+    }
+    let first_transient = mov
+        .first()
+        .map(|x| u64::from(x.dir * x.v0x <= 0.0))
+        .unwrap_or(0);
+    (transient, steady, first_transient, zero_cross, high_lateral)
+}
+
+fn drive_backward_push_sum(d: &DriveRec) -> f64 {
+    d.decisions
+        .iter()
+        .filter(|x| x.movement && x.has_end && x.sep_dx_internal.is_finite())
+        .map(|x| (-x.sep_dx_internal).max(0.0))
+        .sum()
+}
+
+fn drive_deficit_at_reference_entry(d: &DriveRec) -> f64 {
+    d.decisions
+        .iter()
+        .filter(|x| x.movement && x.has_end && x.decision_idx <= d.reference.entry_index)
+        .filter(|x| x.sep_dx_internal.is_finite())
+        .map(|x| (-x.sep_dx_internal).max(0.0))
+        .sum()
+}
+
+fn drive_first_cap_index(d: &DriveRec) -> Option<u32> {
+    d.decisions
+        .iter()
+        .filter(|x| x.movement && x.cap_reached)
+        .map(|x| x.decision_idx)
+        .min()
+}
+
 fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
     let mut s = SeedSummary {
         seed,
@@ -1404,6 +1531,25 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
         let movement: Vec<&DecisionRec> =
             d.decisions.iter().filter(|x| x.movement && x.has_end).collect();
         s.movement_decisions += movement.len();
+        let (tr, st, first_tr, zc, hl) = classify_drive_decisions(d);
+        s.transient_decisions += tr;
+        s.steady_decisions += st;
+        s.first_transient_drives += first_tr;
+        s.zero_crossing_decisions += zc;
+        s.high_lateral_decisions += hl;
+        if movement.iter().any(|x| x.cap_reached) {
+            s.cap_drives += 1;
+        }
+        if d.entry && !d.exhausted {
+            s.reachable_entries += 1;
+        }
+        if movement
+            .first()
+            .map(|x| x.rem > 20.0)
+            .unwrap_or(false)
+        {
+            s.long_rem_drives += 1;
+        }
         if d.entry {
             s.entries += 1;
             if d.exhausted {
@@ -1415,14 +1561,15 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             }
         }
         let last_end = movement.last().map(|x| x.raw_actual_end_y).unwrap_or(f64::NAN);
-        if last_end.is_finite() {
+        // G8.1/G8.2/G8.5 end-of-drive gates apply only to completed drives.
+        if d.complete && last_end.is_finite() {
             s.max_end_shot_y = s.max_end_shot_y.max((last_end - d.y_entry).abs());
             if (last_end - d.y_entry).abs() > END_SHOT_Y_MAX {
                 s.g8_end_failures += 1;
             }
         }
         let no_sep = d.reference.end_y - d.y_entry;
-        if no_sep.is_finite() {
+        if d.complete && no_sep.is_finite() {
             s.max_no_sep_end = s.max_no_sep_end.max(no_sep.abs());
             if no_sep.abs() > NO_SEP_END_MAX {
                 s.g8_nosep_failures += 1;
@@ -1447,14 +1594,36 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             s.cap_violation |= dec.cap_violation;
             s.missing_nominal |= dec.missing_nominal;
             s.reported_y_mismatch |= dec.reported_y_mismatch;
-            if (dec.raw_actual_end_y - d.y_entry).abs() > MAX_ABS_Y_MAX {
+            if d.complete && (dec.raw_actual_end_y - d.y_entry).abs() > MAX_ABS_Y_MAX {
                 s.g8_max_abs_y_failures += 1;
             }
             if dec.sep_push_y.abs() > SEP_PUSH_Y_GUARD {
                 s.g8_sep_guard_failures += 1;
             }
-            if dec.planned_dx.is_finite() && dec.planned_dx > 1e-9 {
-                g3_ratios.push(dec.actual_dx / dec.planned_dx);
+        }
+        // v15.1 G3: ratio = planned_dx / (CARRIER_SPEED_MS * DECISION_DT).
+        let first_cap = drive_first_cap_index(d);
+        for (i, dec) in movement.iter().enumerate() {
+            if i == 0 {
+                continue;
+            }
+            if dec.rem <= G3_BAND + 1e-12 {
+                continue;
+            }
+            if let Some(fc) = first_cap {
+                if dec.decision_idx <= fc {
+                    continue;
+                }
+            }
+            let u0 = dec.dir * dec.v0x;
+            if u0.abs() > CARRIER_SPEED_MS + CAP_EPS {
+                continue;
+            }
+            if d.exhausted {
+                continue;
+            }
+            if dec.planned_dx.is_finite() {
+                g3_ratios.push(dec.planned_dx / (CARRIER_SPEED_MS * DECISION_DT));
             }
         }
     }
@@ -1502,10 +1671,22 @@ fn js(v: &str) -> String {
     out
 }
 
+fn header_from_env() -> (String, String, String) {
+    (
+        std::env::var("S7B0C_PROBE_COMMIT").unwrap_or_default(),
+        std::env::var("S7B0C_PROBE_TREE").unwrap_or_default(),
+        std::env::var("S7B0C_MANIFEST").unwrap_or_default(),
+    )
+}
+
 fn summary_json(s: &SeedSummary, drives: &[DriveRec]) -> String {
     let mut out = String::new();
+    let (probe_commit, probe_tree, manifest) = header_from_env();
     out.push_str(&format!(
-        "{{\"seed\":{},\"candidate\":{},\"drives\":{},\"movement_decisions\":{},\"entries\":{},\"p5a_entries\":{},\"p5b_entries\":{},\"exhausted_entries\":{},\"open_play_drives\":{},\"pass_caught_drives\":{},\"natural_contacts\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"max_end_shot_y\":{},\"max_no_sep_end\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"max_carrier_y_aggregate_m\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"kin_failures\":{},\"joint_failures\":{},\"g8_end_failures\":{},\"g8_nosep_failures\":{},\"g8_sep_guard_failures\":{},\"g8_max_abs_y_failures\":{},\"g3_n\":{},\"g3_median\":{},\"g3_p10\":{},\"g3_p99\":{},\"zero_rng_checks\":{},\"zero_rng_violations\":{},\"call_site_violations\":{},\"orphan_decisions\":{},\"boundary_crossings\":{},\"drive_docs\":[",
+        "{{\"header\":{{\"probe_commit\":{},\"probe_tree\":{},\"manifest\":{}}},\"seed\":{},\"candidate\":{},\"drives\":{},\"movement_decisions\":{},\"entries\":{},\"p5a_entries\":{},\"p5b_entries\":{},\"exhausted_entries\":{},\"transient_decisions\":{},\"steady_decisions\":{},\"first_transient_drives\":{},\"cap_drives\":{},\"reachable_entries\":{},\"long_rem_drives\":{},\"zero_crossing_decisions\":{},\"high_lateral_decisions\":{},\"open_play_drives\":{},\"pass_caught_drives\":{},\"natural_contacts\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"max_end_shot_y\":{},\"max_no_sep_end\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"max_carrier_y_aggregate_m\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"kin_failures\":{},\"joint_failures\":{},\"g8_end_failures\":{},\"g8_nosep_failures\":{},\"g8_sep_guard_failures\":{},\"g8_max_abs_y_failures\":{},\"g3_n\":{},\"g3_median\":{},\"g3_p10\":{},\"g3_p99\":{},\"zero_rng_checks\":{},\"zero_rng_violations\":{},\"call_site_violations\":{},\"orphan_decisions\":{},\"boundary_crossings\":{},\"drive_docs\":[",
+        js(&probe_commit),
+        js(&probe_tree),
+        js(&manifest),
         s.seed,
         js(&s.candidate),
         s.drives,
@@ -1514,6 +1695,14 @@ fn summary_json(s: &SeedSummary, drives: &[DriveRec]) -> String {
         s.p5a_entries,
         s.p5b_entries,
         s.exhausted_entries,
+        s.transient_decisions,
+        s.steady_decisions,
+        s.first_transient_drives,
+        s.cap_drives,
+        s.reachable_entries,
+        s.long_rem_drives,
+        s.zero_crossing_decisions,
+        s.high_lateral_decisions,
         s.open_play_drives,
         s.pass_caught_drives,
         s.natural_contacts,
@@ -1563,10 +1752,12 @@ fn drive_has_movement(d: &DriveRec) -> bool {
 }
 
 fn drive_transient(d: &DriveRec) -> bool {
+    // v12 classify_transient: a transient drive starts at the first movement
+    // decision with u_start <= 0.
     d.decisions
         .iter()
         .find(|x| x.movement)
-        .map(|x| (x.dir * x.v0x) < CARRIER_SPEED_MS - CAP_EPS)
+        .map(|x| x.dir * x.v0x <= 0.0)
         .unwrap_or(false)
 }
 
@@ -1678,7 +1869,7 @@ fn drive_min_swept(d: &DriveRec) -> f64 {
 fn drive_json(d: &DriveRec) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "{{\"origin\":{},\"t_start\":{},\"y_entry\":{},\"target_dist\":{},\"entry_index\":{},\"entry_dist\":{},\"entry_ticks_left\":{},\"exhausted\":{},\"ref_end_y\":{},\"no_sep_end\":{},\"complete\":{},\"entry\":{},\"exhausted_entry\":{},\"p5a\":{},\"p5b\":{},\"transient\":{},\"steady\":{},\"reachable\":{},\"first_transient\":{},\"long_rem\":{},\"cap_drive\":{},\"end_shot_y\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"carrier_y_aggregate_m\":{},\"natural_contacts\":{},\"predictive_pairs\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"endpoint_min_margin\":{},\"swept_min\":{},\"decisions\":[",
+        "{{\"origin\":{},\"t_start\":{},\"y_entry\":{},\"target_dist\":{},\"entry_index\":{},\"entry_dist\":{},\"entry_ticks_left\":{},\"exhausted\":{},\"ref_end_y\":{},\"no_sep_end\":{},\"complete\":{},\"entry_decision_index\":{},\"entry_dist\":{},\"entry_u\":{},\"entry_by_distance\":{},\"entry_by_ticks\":{},\"backward_push_sum\":{},\"deficit_at_reference_entry\":{},\"ref_entry_index\":{},\"ref_entry_dist\":{},\"unreachable\":{},\"entry\":{},\"exhausted_entry\":{},\"p5a\":{},\"p5b\":{},\"transient\":{},\"steady\":{},\"reachable\":{},\"first_transient\":{},\"long_rem\":{},\"cap_drive\":{},\"end_shot_y\":{},\"max_abs_y\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"carrier_y_aggregate_m\":{},\"natural_contacts\":{},\"predictive_pairs\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"endpoint_min_margin\":{},\"swept_min\":{},\"decisions\":[",
         js(&d.origin),
         jf(d.t_start),
         jf(d.y_entry),
@@ -1690,6 +1881,16 @@ fn drive_json(d: &DriveRec) -> String {
         jf(d.reference.end_y),
         jf(d.reference.end_y - d.y_entry),
         jb(d.complete),
+        d.entry_decision_index,
+        jf(d.entry_dist),
+        jf(d.entry_u),
+        jb(d.entry_by_distance),
+        jb(d.entry_by_ticks),
+        jf(drive_backward_push_sum(d)),
+        jf(drive_deficit_at_reference_entry(d)),
+        d.reference.entry_index,
+        jf(d.reference.entry_dist),
+        jb(!d.entry),
         jb(d.entry),
         jb(d.exhausted),
         jb(drive_has_movement(d) && d.entry && !d.exhausted),
@@ -1720,10 +1921,11 @@ fn drive_json(d: &DriveRec) -> String {
             out.push(',');
         }
         out.push_str(&format!(
-            "{{\"t\":{},\"decision_idx\":{},\"movement\":{},\"target_dist\":{},\"target_x\":{},\"target_y\":{},\"y_entry\":{},\"carrier_share\":{},\"teammate_share\":{},\"start_x\":{},\"start_y\":{},\"v0x\":{},\"v0y\":{},\"heading_start\":{},\"heading_post\":{},\"rem\":{},\"dir\":{},\"align_active\":{},\"cap_start\":{},\"cap_reached\":{},\"planned_step_end_x\":{},\"planned_step_end_y\":{},\"end_x\":{},\"end_y\":{},\"raw_actual_end_y\":{},\"reported_y\":{},\"v1x\":{},\"v1y\":{},\"actual_dx\":{},\"planned_dx\":{},\"planned_end_x\":{},\"planned_end_y\":{},\"nominal_end_y\":{},\"pre_projection_x\":{},\"pre_projection_y\":{},\"post_projection_x\":{},\"post_projection_y\":{},\"align_threshold\":{},\"kin_dy\":{},\"sep_push_y\":{},\"sep_push_y_pre_exemption\":{},\"r1_total\":{},\"offset_i\":{},\"theta_err_i\":{},\"H_i\":{},\"K_i\":{},\"kin_pass\":{},\"joint_pass\":{},\"carrier_y_aggregate_m\":{},\"carrier_y_net_m\":{},\"carrier_y_requested_m\":{},\"carrier_y_capped_m\":{},\"carrier_y_residual_m\":{},\"max_abs_y_substep\":{},\"sep_dx_internal\":{},\"sep_dx_endpoint\":{},\"min_swept\":{},\"min_swept_substep\":{},\"endpoint_min_margin\":{},\"swept_carrier_delta_y\":{},\"predictive_pairs\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"shared_calls_delta\":{},\"beats_delta\":{},\"entry_zeroings_delta\":{},\"legacy_emits_delta\":{},\"zero_rng_ok\":{},\"pairs\":[",
+            "{{\"t\":{},\"decision_idx\":{},\"movement\":{},\"has_end\":{},\"target_dist\":{},\"target_x\":{},\"target_y\":{},\"y_entry\":{},\"carrier_share\":{},\"teammate_share\":{},\"start_x\":{},\"start_y\":{},\"v0x\":{},\"v0y\":{},\"heading_start\":{},\"heading_post\":{},\"rem\":{},\"dir\":{},\"align_active\":{},\"cap_start\":{},\"cap_reached\":{},\"planned_step_end_x\":{},\"planned_step_end_y\":{},\"end_x\":{},\"end_y\":{},\"raw_actual_end_y\":{},\"reported_y\":{},\"v1x\":{},\"v1y\":{},\"actual_dx\":{},\"planned_dx\":{},\"planned_end_x\":{},\"planned_end_y\":{},\"nominal_end_y\":{},\"pre_projection_x\":{},\"pre_projection_y\":{},\"post_projection_x\":{},\"post_projection_y\":{},\"align_threshold\":{},\"kin_dy\":{},\"sep_push_y\":{},\"sep_push_y_pre_exemption\":{},\"r1_total\":{},\"offset_i\":{},\"theta_err_i\":{},\"H_i\":{},\"K_i\":{},\"kin_pass\":{},\"joint_pass\":{},\"carrier_y_aggregate_m\":{},\"carrier_y_net_m\":{},\"carrier_y_requested_m\":{},\"carrier_y_capped_m\":{},\"carrier_y_residual_m\":{},\"max_abs_y_substep\":{},\"sep_dx_internal\":{},\"sep_dx_internal_recorded\":{},\"sep_dx_endpoint\":{},\"projection_triggers\":{},\"constraint_infeasible_count\":{},\"min_separation_margin_m\":{},\"k_rev_used\":{},\"min_swept\":{},\"min_swept_substep\":{},\"endpoint_min_margin\":{},\"swept_carrier_delta_y\":{},\"predictive_pairs\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"shared_calls_delta\":{},\"beats_delta\":{},\"entry_zeroings_delta\":{},\"legacy_emits_delta\":{},\"zero_rng_ok\":{},\"pairs\":[",
             jf(dec.t),
             dec.decision_idx,
             jb(dec.movement),
+            jb(dec.has_end),
             jf(dec.target_dist),
             jf(dec.target_x),
             jf(dec.target_y),
@@ -1776,7 +1978,12 @@ fn drive_json(d: &DriveRec) -> String {
             jf(dec.carrier_y_residual_m),
             jf(dec.max_abs_y_substep),
             jf(dec.sep_dx_internal),
+            jb(dec.sep_dx_internal_recorded),
             jf(dec.sep_dx_endpoint),
+            dec.projection_triggers,
+            dec.constraint_infeasible_count,
+            jf(dec.min_separation_margin_m),
+            jb(dec.k_rev_used),
             jf(dec.min_swept_separation_m),
             jf(dec.min_swept_substep_m),
             jf(dec.endpoint_min_margin_m),
@@ -1810,13 +2017,14 @@ fn drive_json(d: &DriveRec) -> String {
 
 fn pair_json(p: &motion::S1PairRecord) -> String {
     format!(
-        "{{\"pair_id\":{},\"substep\":{},\"a\":{},\"b\":{},\"carrier_is_a\":{},\"required_correction_m\":{},\"pre_share_vec_m\":[{},{}],\"carrier_share\":{},\"teammate_share\":{},\"carrier_delta_m\":[{},{}],\"teammate_delta_m\":[{},{}],\"carrier_y_requested_m\":{},\"carrier_y_capped_m\":{},\"carrier_y_net_m\":{},\"carrier_y_residual_m\":{},\"teammate_y_remainder_sign\":{},\"absorbed_m\":{},\"prediction_clipped\":{},\"clip_remainder_projected_m\":{},\"clip_remainder_residual_m\":{},\"clip_remainder_sign\":{},\"cap_clipped\":{},\"budget_clipped\":{},\"pair_infeasible\":{},\"wall_a\":{},\"wall_b\":{},\"pair_pre_m\":{},\"pair_post_m\":{},\"pre_min_m\":{},\"post_min_m\":{},\"swept_min_m\":{},\"triggered\":{}}}",
+        "{{\"pair_id\":{},\"substep\":{},\"a\":{},\"b\":{},\"carrier_is_a\":{},\"required_correction_m\":{},\"v_req_mps\":{},\"pre_share_vec_m\":[{},{}],\"carrier_share\":{},\"teammate_share\":{},\"carrier_delta_m\":[{},{}],\"teammate_delta_m\":[{},{}],\"carrier_y_requested_m\":{},\"carrier_y_capped_m\":{},\"carrier_y_net_m\":{},\"carrier_y_residual_m\":{},\"teammate_y_remainder_sign\":{},\"absorbed_m\":{},\"prediction_clipped\":{},\"clip_remainder_projected_m\":{},\"clip_remainder_residual_m\":{},\"clip_remainder_sign\":{},\"cap_clipped\":{},\"budget_clipped\":{},\"pair_infeasible\":{},\"wall_a\":{},\"wall_b\":{},\"pair_pre_m\":{},\"pair_post_m\":{},\"pair_trigger_m\":{},\"pair_below_trigger\":{},\"projection_capped\":{},\"pre_min_m\":{},\"post_min_m\":{},\"swept_min_m\":{},\"triggered\":{}}}",
         p.pair_id,
         p.substep,
         p.a,
         p.b,
         jb(p.carrier_is_a),
         jf(p.required_correction_m),
+        jf(p.v_req_mps),
         jf(p.pre_share_vec_m.0),
         jf(p.pre_share_vec_m.1),
         jf(p.carrier_share),
@@ -1842,6 +2050,9 @@ fn pair_json(p: &motion::S1PairRecord) -> String {
         jb(p.wall_b),
         jf(p.pair_pre_m),
         jf(p.pair_post_m),
+        jf(p.pair_trigger_m),
+        jb(p.pair_below_trigger),
+        jb(p.projection_capped),
         jf(p.pre_min_m),
         jf(p.post_min_m),
         jf(p.swept_min_m),
@@ -1875,6 +2086,11 @@ pub(crate) fn run_window(
     duration: f64,
 ) -> Vec<SeedSummary> {
     let stage = stage_for(&seeds);
+    let (hc, ht, hm) = header_from_env();
+    assert!(
+        !hc.is_empty() && !ht.is_empty() && !hm.is_empty(),
+        "S7B0C_PROBE_COMMIT/S7B0C_PROBE_TREE/S7B0C_MANIFEST must be set by run_stage.sh"
+    );
     let env_stage = std::env::var("S7B0C_STAGE").unwrap_or_default();
     assert_eq!(
         env_stage, stage,
@@ -2028,6 +2244,10 @@ fn s7b0c_extension_6941_6980() {
         for s in &ext {
             assert_seed_floors(s);
         }
+        assert!(
+            pooled_floors(&ext, 2),
+            "extension 6941-6980 must independently satisfy the pooled x2 floors"
+        );
     }
 }
 
@@ -2064,10 +2284,48 @@ fn calibration_floors(sums: &[SeedSummary]) -> bool {
     let c = |f: &dyn Fn(&SeedSummary) -> u64| sums.iter().map(|s| f(s)).sum::<u64>();
     c(&|s| s.p5a_entries as u64) >= 20
         && c(&|s| s.p5b_entries as u64) >= 20
+        && c(&|s| s.transient_decisions) >= 20
+        && c(&|s| s.steady_decisions) >= 20
+        && c(&|s| s.reachable_entries) >= 20
         && c(&|s| s.natural_contacts) >= 20
+        && c(&|s| s.cap_drives) >= 2
+        && c(&|s| s.first_transient_drives) >= 2
         && c(&|s| s.open_play_drives as u64) >= 20
         && c(&|s| s.pass_caught_drives as u64) >= 20
+        && c(&|s| s.long_rem_drives) >= 5
         && c(&|s| s.carrier_share_0_12_count) >= 1
+}
+
+fn a2_post_forbidden(before: &MotionState, after: &MotionState) -> bool {
+    // Forbidden: post-integration velocity zeroing or heading teleport.
+    let before_speed = speed_of(before);
+    let after_speed = speed_of(after);
+    if before_speed > 1e-9 && after_speed <= 1e-12 && after.vel_mps == (0.0, 0.0) {
+        return true;
+    }
+    if after_speed > 1e-9 {
+        let vel_heading = after.vel_mps.1.atan2(after.vel_mps.0);
+        if wrap_angle(after.heading - vel_heading).abs() > 1e-9 {
+            return true;
+        }
+    }
+    false
+}
+
+fn pooled_floors(sums: &[SeedSummary], mult: u64) -> bool {
+    let c = |f: &dyn Fn(&SeedSummary) -> u64| sums.iter().map(|s| f(s)).sum::<u64>();
+    c(&|s| s.p5a_entries as u64) >= 20 * mult
+        && c(&|s| s.p5b_entries as u64) >= 20 * mult
+        && c(&|s| s.transient_decisions) >= 20 * mult
+        && c(&|s| s.steady_decisions) >= 20 * mult
+        && c(&|s| s.reachable_entries) >= 20 * mult
+        && c(&|s| s.natural_contacts) >= 20 * mult
+        && c(&|s| s.cap_drives) >= 2 * mult
+        && c(&|s| s.first_transient_drives) >= 2 * mult
+        && c(&|s| s.open_play_drives as u64) >= 20 * mult
+        && c(&|s| s.pass_caught_drives as u64) >= 20 * mult
+        && c(&|s| s.long_rem_drives) >= 5 * mult
+        && c(&|s| s.carrier_share_0_12_count) >= 1 * mult
 }
 
 // ===== unit self-tests (green; mutations are red by arithmetic) =====
@@ -2213,6 +2471,15 @@ mod selftests {
         let slow = motion::s7b0c_align_step_for_test(&state, target, 0.1, true, ALIGN_THRESH);
         motion::s7b0c_align_set(-1, None);
         assert!(slow.v_des > 0.0, "speed<=V_REVERSE does not trigger align brake");
+
+        // Forbidden mutations are red: velocity zeroing and heading teleport.
+        assert!(!a2_post_forbidden(&state, &aligned.state), "law-derived step is legal");
+        let mut zeroed = aligned.state;
+        zeroed.vel_mps = (0.0, 0.0);
+        assert!(a2_post_forbidden(&state, &zeroed), "vel=(0,0) write must be red");
+        let mut teleported = aligned.state;
+        teleported.heading = 1.234;
+        assert!(a2_post_forbidden(&state, &teleported), "heading write must be red");
     }
 
     #[test]
@@ -2228,29 +2495,36 @@ mod selftests {
         assert!(0.254 > NO_SEP_END_MAX);
     }
 
-    #[test]
-    fn s7b0c_s1_share_cap_and_gauss_seidel_aggregate() {
+    fn s1_pair_fixture_with_targets(
+        carrier_m: (f64, f64),
+        teammate_m: (f64, f64),
+        vel: (f64, f64),
+        target_c: (f64, f64),
+        target_t: (f64, f64),
+        cap_step_m: f64,
+        cap_total_m: f64,
+    ) -> (motion::S1DecisionState, [MotionState; 22]) {
         let mut states = [MotionState {
             pos_m: (50.0, 34.0),
             vel_mps: (0.0, 0.0),
             heading: 0.0,
             mode: MotionMode::Hold,
         }; 22];
-        // Carrier 0 and teammate 1 are 2.0 m apart; both move toward a far target.
-        states[1].pos_m = (50.0, 36.0);
-        states[1].vel_mps = (0.0, -1.0);
-        states[0].vel_mps = (3.0, 0.0);
+        states[0].pos_m = carrier_m;
+        states[0].vel_mps = vel;
+        states[1].pos_m = teammate_m;
+        states[1].vel_mps = vel;
         let mut targets: [Option<Target>; 22] = [None; 22];
-        targets[0] = Some(Target { pos_m: (55.0, 34.0) });
-        targets[1] = Some(Target { pos_m: (55.0, 36.0) });
+        targets[0] = Some(Target { pos_m: target_c });
+        targets[1] = Some(Target { pos_m: target_t });
         let mut active = [false; 22];
         active[0] = true;
         active[1] = true;
         let precision = [false; 22];
-        motion::s7b0c_s1_configure(true, 0, CARRIER_SHARE, CARRIER_Y_CAP_STEP_M, CARRIER_Y_CAP_M, None);
-        let rep = motion::integrate_substeps_masked_ex_flags(
+        motion::s7b0c_s1_configure(true, 0, CARRIER_SHARE, cap_step_m, cap_total_m, None);
+        let _ = motion::integrate_substeps_masked_ex_flags(
             &mut states,
-            0.1,
+            0.5,
             &targets,
             &active,
             &precision,
@@ -2263,38 +2537,92 @@ mod selftests {
         );
         let s1 = motion::s7b0c_s1_take_decision_state();
         motion::s7b0c_s1_clear();
+        (s1, states)
+    }
+
+    fn s1_pair_fixture(
+        carrier_m: (f64, f64),
+        teammate_m: (f64, f64),
+        vel: (f64, f64),
+        cap_step_m: f64,
+        cap_total_m: f64,
+    ) -> (motion::S1DecisionState, [MotionState; 22]) {
+        // Keep the target at the current position so the nominal step has no
+        // target-response contamination; the predictive separation is the only
+        // mechanism under test.
+        s1_pair_fixture_with_targets(
+            carrier_m,
+            teammate_m,
+            vel,
+            carrier_m,
+            teammate_m,
+            cap_step_m,
+            cap_total_m,
+        )
+    }
+
+    #[test]
+    fn s7b0c_s1_share_cap_and_gauss_seidel_aggregate() {
+        // u_c.y < 0: carrier below the teammate; corrected apart along -y.
+        let (s1, states) = s1_pair_fixture(
+            (50.0, 34.0),
+            (50.0, 36.55),
+            (5.0, 0.0),
+            0.02,
+            0.10,
+        );
         assert!(!s1.records.is_empty(), "S1 pair must trigger");
         for p in &s1.records {
             assert!((p.carrier_share - CARRIER_SHARE).abs() < 1e-12, "share 0.12");
             assert!(p.teammate_share > 0.5);
-            assert!(p.carrier_y_net_m.abs() <= CARRIER_Y_CAP_STEP_M + KIN_EPS);
+            assert!(!p.pair_infeasible, "healthy pair must not be infeasible");
+            assert!((p.pair_trigger_m - 2.6).abs() < 1e-12);
+            assert!(p.pair_pre_m < p.pair_trigger_m + 1e-9);
         }
-        assert!(s1.aggregate_m <= CARRIER_Y_CAP_STEP_M + KIN_EPS);
-        assert!(!s1.pair_infeasible || s1.records.iter().any(|p| p.pair_infeasible));
-        let _ = rep;
-        // 0.5 mutation: same fixture with the default share must be observably red.
+        assert!(!s1.pair_infeasible, "healthy share fixture must not be infeasible");
+        assert!(!s1.cap_violation, "healthy share fixture must not violate cap");
+        // Multi-substep (5 x 0.1 s) carrier-y authority: canonical 0.10 m/decision,
+        // 0.02 m/substep; the aggregate is the net applied correction.
+        assert!(s1.aggregate_m <= 0.10 + KIN_EPS, "decision aggregate {}", s1.aggregate_m);
+        assert!(
+            s1.substep_net_m.iter().all(|v| v.abs() <= 0.02 + KIN_EPS),
+            "per-substep net {:?}",
+            s1.substep_net_m
+        );
+        assert_eq!(s1.substep_net_m.len(), 5, "five substeps");
+        assert!((states[0].pos_m.0 - 50.0).abs() > 0.1, "carrier moved toward target");
+
+        // Cap arithmetic is the canonical m/decision cap converted by delta*dt.
+        let (capped, rem) = motion::s7b0c_cap_y_for_test(0.3, 0.1, 0.02);
+        assert!((capped - 0.2).abs() < 1e-12, "0.02 m/substep => 0.2 m/s");
+        assert!((rem - 0.1).abs() < 1e-12);
+
+        // 0.5 mutation is observable/red.
         let mut states2 = [MotionState {
             pos_m: (50.0, 34.0),
-            vel_mps: (0.0, 0.0),
+            vel_mps: (5.0, 0.0),
             heading: 0.0,
             mode: MotionMode::Hold,
         }; 22];
-        states2[1].pos_m = (50.0, 36.0);
-        states2[1].vel_mps = (0.0, -1.0);
-        states2[0].vel_mps = (3.0, 0.0);
-        motion::s7b0c_s1_configure(true, 0, 0.5, CARRIER_Y_CAP_STEP_M, CARRIER_Y_CAP_M, None);
+        states2[1].pos_m = (50.0, 36.55);
+        states2[1].vel_mps = (5.0, 0.0);
+        let mut targets2: [Option<Target>; 22] = [None; 22];
+        targets2[0] = Some(Target { pos_m: (55.0, 34.0) });
+        targets2[1] = Some(Target { pos_m: (55.0, 36.55) });
+        let mut active2 = [false; 22];
+        active2[0] = true;
+        active2[1] = true;
+        let precision2 = [false; 22];
+        motion::s7b0c_s1_configure(true, 0, 0.5, 0.02, 0.10, None);
         let _ = motion::integrate_substeps_masked_ex_flags(
             &mut states2,
-            0.1,
-            &targets,
-            &active,
-            &precision,
+            0.5,
+            &targets2,
+            &active2,
+            &precision2,
             motion::SEPARATION_PREDICT_EXTRA_ITERS,
             true,
-            motion::SolverSegmentFlags {
-                probe_carrier: 0,
-                carrier_precision: true,
-            },
+            motion::SolverSegmentFlags { probe_carrier: 0, carrier_precision: true },
         );
         let s1_mut = motion::s7b0c_s1_take_decision_state();
         motion::s7b0c_s1_clear();
@@ -2306,117 +2634,221 @@ mod selftests {
 
     #[test]
     fn s7b0c_remainder_signs_and_carrier_direction() {
-        // Forced control shape: carrier y=0, teammate y=-2.3, pair under the hard gate.
-        let mut states = [MotionState {
-            pos_m: (50.0, 34.0),
-            vel_mps: (0.0, 0.0),
-            heading: 0.0,
-            mode: MotionMode::Hold,
-        }; 22];
-        states[1].pos_m = (50.0, 32.0);
-        states[1].vel_mps = (0.0, 0.6);
-        states[0].vel_mps = (0.0, -0.6);
-        let mut targets: [Option<Target>; 22] = [None; 22];
-        targets[0] = Some(Target { pos_m: (50.0, 34.0) });
-        targets[1] = Some(Target { pos_m: (50.0, 32.0) });
-        let mut active = [false; 22];
-        active[0] = true;
-        active[1] = true;
-        let precision = [false; 22];
-        motion::s7b0c_s1_configure(true, 0, CARRIER_SHARE, CARRIER_Y_CAP_STEP_M, CARRIER_Y_CAP_M, None);
-        let _ = motion::integrate_substeps_masked_ex_flags(
-            &mut states,
-            0.1,
-            &targets,
-            &active,
-            &precision,
-            motion::SEPARATION_PREDICT_EXTRA_ITERS,
-            true,
-            motion::SolverSegmentFlags {
-                probe_carrier: 0,
-                carrier_precision: true,
-            },
+        // u_c.y < 0 healthy fixture (carrier below teammate): the capped carrier-y
+        // remainder goes to the teammate with opposite sign; the teammate clip
+        // remainder is projected on u_c, and neither is marked infeasible.
+        let (s1, _) = s1_pair_fixture(
+            (50.0, 34.0),
+            (50.0, 36.55),
+            (5.0, 0.0),
+            0.02,
+            0.10,
         );
-        let s1 = motion::s7b0c_s1_take_decision_state();
-        motion::s7b0c_s1_clear();
         assert!(!s1.records.is_empty());
         let p = &s1.records[0];
-        assert!(p.pair_pre_m < SAME_TEAM_MIN_DIST_M);
-        // Capped carrier y remainder goes to the teammate with opposite sign.
-        if p.cap_clipped {
-            assert_ne!(p.teammate_y_remainder_sign, 0.0);
-            assert!((p.carrier_y_requested_m - p.carrier_y_net_m - p.carrier_y_residual_m).abs() < 1e-9);
-        }
-        // Teammate clip remainder is projected onto u_c (not generic x): the record
-        // carries an explicit projection/residual pair, none fabricated.
+        assert!(p.pair_pre_m < p.pair_trigger_m + 1e-9);
+        assert!(!p.pair_infeasible);
+        assert!(!s1.pair_infeasible);
+        assert!(!s1.cap_violation);
+        assert!(p.teammate_y_remainder_sign.abs() <= 1.0);
+        assert!((p.carrier_y_requested_m - p.carrier_y_net_m - p.carrier_y_residual_m).abs() < 1e-9);
+        assert!(p.clip_remainder_residual_m.is_finite());
         assert!(p.clip_remainder_residual_m >= 0.0);
         if p.prediction_clipped {
             assert!(
                 p.absorbed_m.abs() > 0.0
                     || p.clip_remainder_projected_m.abs() > 0.0
-                    || p.pair_infeasible
                     || p.clip_remainder_residual_m > 0.0
+                    || p.pair_infeasible
             );
         }
-        assert!(p.pair_post_m >= p.pair_pre_m - 0.5);
-        assert!(p.swept_min_m <= p.pair_pre_m.max(p.pair_post_m) + 1e-9);
+
+        // u_c.y == 0 healthy fixture: separation is horizontal; the y projection is
+        // exactly zero and must not create a huge residual or a false cap violation.
+        let (s1x, states) = s1_pair_fixture_with_targets(
+            (50.0, 34.0),
+            (52.55, 34.0),
+            (0.0, 5.0),
+            (50.0, 34.0),
+            (52.55, 34.0),
+            0.02,
+            0.10,
+        );
+        assert!(!s1x.records.is_empty());
+        let px = &s1x.records[0];
+        assert!(!px.pair_infeasible, "u_c.y=0 must not be infeasible");
+        assert!(!s1x.pair_infeasible);
+        assert!(!s1x.cap_violation, "u_c.y=0 must not false cap_violation");
+        assert!(px.clip_remainder_residual_m.is_finite());
+        assert!(
+            px.clip_remainder_residual_m < 0.1,
+            "u_c.y=0 residual must not blow up: {}",
+            px.clip_remainder_residual_m
+        );
+        assert!(
+            px.clip_remainder_projected_m.abs() < 0.1,
+            "u_c.y=0 projection must not blow up: {}",
+            px.clip_remainder_projected_m
+        );
     }
 
     #[test]
     fn s7b0c_forced_lateral_disturbance_levels() {
+        // Forced sustained lateral disturbance over >=3 decisions with a real
+        // carrier pair push (constructed pre-state; no candidate parameter change).
         for vy0 in [0.2, 0.3, 0.4, 0.65, 0.70, 0.75] {
             let y_entry = 34.0;
-            let mut state = MotionState {
+            let mut carrier = MotionState {
                 pos_m: (50.0, y_entry),
                 vel_mps: (0.0, vy0),
-                // Facing forward while carrying a lateral velocity disturbance: the
-                // solver's budget must absorb/redirect the lateral slip, which is the
-                // v0y term the K_i allowance covers.
                 heading: 0.0,
                 mode: MotionMode::Hold,
             };
+            let mut teammate = MotionState {
+                pos_m: (50.0, y_entry + 2.55),
+                vel_mps: (0.0, vy0),
+                heading: 0.0,
+                mode: MotionMode::Hold,
+            };
+            let mut end_y = y_entry;
+            let mut saw_pair = false;
             for _ in 0..3 {
-                let start_y = state.pos_m.1;
-                let target = (60.0, y_entry);
-                let nominal = {
-                    let mut st = [state; 22];
-                    let mut active = [false; 22];
-                    active[0] = true;
-                    let mut t: [Option<Target>; 22] = [None; 22];
-                    t[0] = Some(Target { pos_m: target });
-                    let prec = [true; 22];
-                    motion::s7b0c_align_set(0, Some(ALIGN_THRESH));
-                    let mut rem: f64 = 0.5;
-                    while rem > 1e-12 {
-                        let step = rem.min(motion::SIM_DT);
-                        let _ = motion::integrate_substeps_masked_ex_flags(
-                            &mut st,
-                            step,
-                            &t,
-                            &active,
-                            &prec,
-                            motion::SEPARATION_PREDICT_EXTRA_ITERS,
-                            true,
-                            motion::SolverSegmentFlags {
-                                probe_carrier: 0,
-                                carrier_precision: true,
-                            },
-                        );
-                        rem -= step;
-                    }
-                    motion::s7b0c_align_set(-1, None);
-                    st[0]
-                };
+                let start_y = carrier.pos_m.1;
+                // Nominal carrier-only (no-sep) reference with A2 align/y_entry.
+                let mut nominal_states = [carrier; 22];
+                let mut active = [false; 22];
+                active[0] = true;
+                let mut nt: [Option<Target>; 22] = [None; 22];
+                nt[0] = Some(Target { pos_m: (60.0, y_entry) });
+                let prec = [true; 22];
+                motion::s7b0c_align_set(0, Some(ALIGN_THRESH));
+                let mut rem: f64 = 0.5;
+                while rem > 1e-12 {
+                    let step = rem.min(motion::SIM_DT);
+                    let _ = motion::integrate_substeps_masked_ex_flags(
+                        &mut nominal_states,
+                        step,
+                        &nt,
+                        &active,
+                        &prec,
+                        motion::SEPARATION_PREDICT_EXTRA_ITERS,
+                        true,
+                        motion::SolverSegmentFlags { probe_carrier: 0, carrier_precision: true },
+                    );
+                    rem -= step;
+                }
+                motion::s7b0c_align_set(-1, None);
+                let nominal = nominal_states[0];
                 let kin = nominal.pos_m.1 - start_y;
-                let k = k_i(0.0, 0.0, 0.0, state.vel_mps.1);
-                assert!(
-                    kin.abs() <= k,
-                    "forced vy0={vy0}: |kin|={} > K_i={k}",
-                    kin.abs()
+                let k = k_i(0.0, 0.0, 0.0, carrier.vel_mps.1);
+                assert!(kin.abs() <= k, "forced vy0={vy0}: |kin|={} > K_i={k}", kin.abs());
+                end_y = nominal.pos_m.1;
+
+                // Actual pair push: S1 configured, both active, close pair.
+                let mut states = [carrier; 22];
+                states[1] = teammate;
+                let mut t: [Option<Target>; 22] = [None; 22];
+                t[0] = Some(Target { pos_m: (60.0, y_entry) });
+                t[1] = Some(Target { pos_m: (60.0, y_entry + 2.55) });
+                let mut act = [false; 22];
+                act[0] = true;
+                act[1] = true;
+                motion::s7b0c_s1_configure(
+                    true,
+                    0,
+                    CARRIER_SHARE,
+                    CARRIER_Y_CAP_STEP_M,
+                    CARRIER_Y_CAP_M,
+                    Some(ALIGN_THRESH),
                 );
-                state = nominal;
+                let mut rem2: f64 = 0.5;
+                while rem2 > 1e-12 {
+                    let step = rem2.min(motion::SIM_DT);
+                    let _ = motion::integrate_substeps_masked_ex_flags(
+                        &mut states,
+                        step,
+                        &t,
+                        &act,
+                        &prec,
+                        motion::SEPARATION_PREDICT_EXTRA_ITERS,
+                        true,
+                        motion::SolverSegmentFlags { probe_carrier: 0, carrier_precision: true },
+                    );
+                    rem2 -= step;
+                }
+                let s1 = motion::s7b0c_s1_take_decision_state();
+                motion::s7b0c_s1_clear();
+                saw_pair |= !s1.records.is_empty();
+                carrier = states[0];
+                teammate = states[1];
+                // Sustain the disturbance over the next decision (constructed state).
+                carrier.vel_mps = (carrier.vel_mps.0, vy0);
+                teammate.vel_mps = (teammate.vel_mps.0, vy0);
             }
+            assert!(saw_pair, "forced vy0={vy0}: repeated pair push must trigger S1");
+            assert!(
+                (end_y - y_entry).abs() <= NO_SEP_END_MAX,
+                "forced vy0={vy0}: no-sep end {} > 0.25",
+                end_y - y_entry
+            );
         }
+    }
+
+
+    #[test]
+    fn s7b0c_g3_planned_operator_and_exclusions() {
+        let mkdrive = |mut mutator: Box<dyn Fn(&mut DecisionRec, usize)>| {
+            let mut d = DriveRec::default();
+            d.seed = 1;
+            d.candidate = Candidate::APrime;
+            d.origin = "open_play".to_string();
+            d.entry = true;
+            d.complete = true;
+            d.reference.entry_index = 2;
+            for i in 0..12 {
+                let mut dec = DecisionRec::default();
+                dec.movement = true;
+                dec.has_end = true;
+                dec.decision_idx = i as u32 + 2;
+                dec.rem = 25.0;
+                dec.planned_dx = 2.5;
+                dec.actual_dx = 2.5;
+                mutator(&mut dec, i);
+                d.decisions.push(dec);
+            }
+            d
+        };
+        let summary = |d: DriveRec| {
+            build_summary(
+                1,
+                Candidate::APrime,
+                &Collector {
+                    seed: 1,
+                    drives: vec![d],
+                    ..Collector::default()
+                },
+            )
+        };
+        let s = summary(mkdrive(Box::new(|_, _| {})));
+        assert_eq!(s.g3_n, 11, "first movement excluded");
+        assert!((s.g3_median - 1.0).abs() < 1e-12, "planned/2.5 operator");
+        let s_band = summary(mkdrive(Box::new(|dec, i| {
+            if i == 1 {
+                dec.rem = 4.15;
+            }
+        })));
+        assert_eq!(s_band.g3_n, 10, "rem<=4.203125 excluded");
+        let s_cap = summary(mkdrive(Box::new(|dec, i| {
+            if i == 1 {
+                dec.cap_reached = true;
+            }
+        })));
+        assert_eq!(s_cap.g3_n, 10, "decisions <= first cap excluded");
+        let s_b = summary(mkdrive(Box::new(|dec, _| {
+            dec.planned_dx = 1.8525;
+        })));
+        assert!((s_b.g3_p10 - 0.741).abs() < 1e-12, "B'' 0.741");
+        assert!(!(s_b.g3_p10 >= G3_P10_MIN), "B'' must fail G3");
     }
 
     #[test]
@@ -2654,6 +3086,25 @@ mod selftests {
         assert!(s1_pairs >= 1, "S1 pair evidence expected for a carrier pair");
         assert!(kin_finite);
         COLLECTOR.with(|c| {
+            let c = c.borrow();
+            let d = c.current.as_ref().expect("drive recorded");
+            let dec = d.decisions.last().expect("decision recorded");
+            assert!(
+                (dec.r1_total - (dec.kin_dy + dec.sep_push_y)).abs() <= 1e-9,
+                "r1_total must equal kin_dy + sep_push_y"
+            );
+            assert!(dec.sep_dx_internal_recorded);
+            assert_eq!(
+                dec.projection_triggers,
+                rep.projection_triggers,
+                "G8.6 projection trigger recorded"
+            );
+            assert_eq!(
+                dec.constraint_infeasible_count,
+                rep.constraint_infeasible_count
+            );
+        });
+        COLLECTOR.with(|c| {
             let mut c = c.borrow_mut();
             finish_drive(&mut c, false);
         });
@@ -2663,6 +3114,142 @@ mod selftests {
             duration: 100.0,
         });
         motion::s7b0c_s1_clear();
+    }
+
+
+    #[test]
+    fn s7b0c_window_hold_legacy_beat_suppressed() {
+        set_run(RunConfig {
+            active: true,
+            candidate: Candidate::APrime,
+            duration: 100.0,
+        });
+        let lineup = crate::default_lineup();
+        let mut st = MatchState::new(&lineup);
+        st.segment_mode = true;
+        on_match_start(13, &mut st);
+        let cid = st.carrier as usize;
+        let carrier_m = (50.0, 34.0);
+        crate::set_player_pos_norm(&mut st, cid, motion::metric::m_to_norm(carrier_m));
+        crate::set_ball_pos_norm(&mut st, motion::metric::m_to_norm(carrier_m));
+        st.shot_setup = Some(crate::ShotSetup::new(3.0, true));
+        st.targets[cid] = Some(Target { pos_m: carrier_m });
+        st.target_action[cid] = ActionKind::Run;
+        st.target_mode[cid] = MotionMode::Hold;
+        let mut rng = SeededRng::new(13);
+        let mut events = Vec::new();
+        // Direct legacy hold/expiry beat: suppression must prevent both the
+        // pending beat and the legacy-emit counter increment.
+        let before = st.motion_probe.s7b_shot_setup_legacy_emits;
+        set_suppress_legacy_window_beat_for_test(true);
+        crate::emit_shot_window_beat(&mut st, &mut rng, &mut events, 0.5);
+        set_suppress_legacy_window_beat_for_test(false);
+        assert!(st.pending_beat.is_none(), "suppressed legacy beat must not write pending");
+        assert_eq!(st.motion_probe.s7b_shot_setup_legacy_emits, before);
+        // Control: without suppression the legacy path writes one pending beat and
+        // increments the counter (proves the fixture is not vacuous).
+        crate::emit_shot_window_beat(&mut st, &mut rng, &mut events, 0.5);
+        assert!(st.pending_beat.is_some(), "unsuppressed legacy beat must write pending");
+        assert_eq!(st.motion_probe.s7b_shot_setup_legacy_emits, before + 1);
+        st.pending_beat = None;
+        // Window shared segment: exactly one beat with dt=Some(0.5), no legacy emit.
+        let mut ev = Vec::new();
+        let rep = crate::integrate_shot_setup_segment(
+            &mut st,
+            &mut ev,
+            0.5,
+            0.5,
+            crate::ShotSetupSegmentPhase::Window,
+            true,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert_eq!(
+            ev.iter().filter(|e| e.type_ == crate::EventType::Beat).count(),
+            1,
+            "Window phase must emit exactly the shared beat"
+        );
+        let beat = ev.iter().find(|e| e.type_ == crate::EventType::Beat).unwrap();
+        assert_eq!(beat.dt, Some(0.5));
+        assert_eq!(
+            st.motion_probe.s7b_shot_setup_legacy_emits,
+            before + 1,
+            "shared Window segment must not legacy-emit"
+        );
+        assert_eq!(st.motion_probe.s7b_shot_setup_beats, 1);
+        assert!(rep.sep_dx_internal_recorded());
+        COLLECTOR.with(|c| {
+            let mut c = c.borrow_mut();
+            finish_drive(&mut c, false);
+        });
+        set_run(RunConfig {
+            active: false,
+            candidate: Candidate::APrime,
+            duration: 100.0,
+        });
+        motion::s7b0c_s1_clear();
+    }
+
+
+    #[test]
+    fn s7b0c_raw_json_header_and_schema_selfcheck() {
+        std::env::set_var("S7B0C_PROBE_COMMIT", "test-commit");
+        std::env::set_var("S7B0C_PROBE_TREE", "test-tree");
+        std::env::set_var("S7B0C_MANIFEST", "test-manifest");
+        let mut d = DriveRec::default();
+        d.seed = 1;
+        d.candidate = Candidate::APrime;
+        d.origin = "pass_caught".to_string();
+        d.y_entry = 34.0;
+        d.entry = true;
+        d.entry_dist = 2.5;
+        d.entry_decision_index = 1;
+        d.entry_u = 5.0;
+        d.entry_by_distance = true;
+        d.complete = true;
+        let mut dec = DecisionRec::default();
+        dec.movement = true;
+        dec.has_end = true;
+        dec.decision_idx = 2;
+        dec.start_x = 50.0;
+        dec.start_y = 34.0;
+        dec.target_x = 52.5;
+        dec.target_y = 34.0;
+        dec.end_x = 52.5;
+        dec.raw_actual_end_y = 34.05;
+        dec.reported_y = 34.05;
+        dec.planned_dx = 2.5;
+        dec.actual_dx = 2.5;
+        dec.kin_dy = 0.0;
+        dec.sep_push_y = 0.05;
+        dec.sep_push_y_pre_exemption = 0.02;
+        dec.sep_dx_internal_recorded = true;
+        dec.sep_dx_internal = 0.0;
+        dec.sep_dx_endpoint = 0.0;
+        dec.k_i = 0.1;
+        dec.kin_pass = true;
+        dec.joint_pass = true;
+        dec.min_swept_separation_m = 2.2;
+        d.decisions.push(dec);
+        let summary = build_summary(1, Candidate::APrime, &Collector {
+            seed: 1,
+            current: None,
+            drives: vec![d.clone()],
+            ..Collector::default()
+        });
+        let json = summary_json(&summary, &[d]);
+        for key in [
+            "\"header\"", "\"probe_commit\"", "\"probe_tree\"", "\"manifest\"",
+            "\"drive_docs\"", "\"entry_decision_index\"", "\"backward_push_sum\"",
+            "\"p5a\"", "\"p5b\"", "\"has_end\"", "\"sep_dx_internal_recorded\"",
+            "\"projection_triggers\"", "\"endpoint_min_margin\"",
+        ] {
+            assert!(json.contains(key), "raw JSON missing {key}");
+        }
+        assert!(json.contains("test-commit"));
+        std::env::remove_var("S7B0C_PROBE_COMMIT");
+        std::env::remove_var("S7B0C_PROBE_TREE");
+        std::env::remove_var("S7B0C_MANIFEST");
     }
 
 }

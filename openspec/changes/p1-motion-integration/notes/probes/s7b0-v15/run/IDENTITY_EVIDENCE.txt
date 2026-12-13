@@ -29,7 +29,7 @@
 - `cargo test --release --lib s7b0a_`: 22 passed / 0 failed / 50.69 s.
 
 ## S7b-0c probe self-test / mutation matrix (Rust)
-- `cargo test --release --lib s7b0c_`: 16 passed / 0 failed; 5 stage tests ignored.
+- `cargo test --release --lib s7b0c_`: 19 passed / 0 failed; 5 stage tests ignored.
 - Includes: K_i max-form fixtures + mutations; G8 0.30/0.25/0.80/0.10+eps/0.60/joint;
   G3 band 4.203125 population; decomposition and v12-bug red; A1/A2/A3 y-lock/align;
   S1 0.12 share, cap, remainder sign/u_c projection, net-applied aggregate; forced
@@ -38,10 +38,18 @@
   default-Off no-op; pass_caught origin; probe→shared-segment wiring.
 
 ## Gate self-test (Python)
-- `selftest_s7b0c.py`: 82 assertions, 0 errors (`SELFTEST_RESULT.json`).
+- `selftest_s7b0c.py`: 101 assertions, 0 errors (`SELFTEST_RESULT.json`).
+- G3 operator is `planned_dx/2.5`; v12 raw proxy recomputation is exact:
+  A' n=147 median=1.000 p10=1.000 p99=1.000; C' n=210 median=1.000
+  p10=0.973668 p99=1.000; synthetic B'' ratio 0.741 fails G3.
+- P5b zero-movement drives no longer STOP (end shot-y=0); Window/hold legacy beat
+  suppression verified (no legacy emit, no pending-beat merge); G8.6 endpoint/
+  swept/projection/infeasible/min-margin checks are real gate calls; all-false
+  floors STOP; calibration 6880 is a separate stratum; extension pooled x2
+  enforced; raw header/run_stage guards in place.
 
 ## Freshness
-- Main scan: FILES_SCANNED=2397, HITS_USE=0, HITS_DEFINITION=89,
+- Main scan: FILES_SCANNED=2399, HITS_USE=0, HITS_DEFINITION=111,
   HITS_SOURCE_RANGE=12, CONTROLS_OK=true, FRESHNESS_OK=true.
-- Independent scan (grep -P, second implementation): FILES_SCANNED=2398,
+- Independent scan (grep -P, second implementation): FILES_SCANNED=2400,
   INDEPENDENT_USE=0, INDEPENDENT_OK=true.

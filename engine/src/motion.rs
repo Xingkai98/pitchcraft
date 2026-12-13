@@ -420,6 +420,7 @@ pub(crate) struct S1PairRecord {
     pub carrier_is_a: bool,
     pub carrier: i32,
     pub required_correction_m: f64,
+    pub v_req_mps: f64,
     pub pre_share_vec_m: Vec2,
     pub carrier_share: f64,
     pub teammate_share: f64,
@@ -438,11 +439,14 @@ pub(crate) struct S1PairRecord {
     pub clip_remainder_sign: f64,
     pub cap_clipped: bool,
     pub budget_clipped: bool,
+    pub projection_capped: bool,
     pub pair_infeasible: bool,
     pub wall_a: bool,
     pub wall_b: bool,
     pub pair_pre_m: f64,
     pub pair_post_m: f64,
+    pub pair_trigger_m: f64,
+    pub pair_below_trigger: bool,
     pub pre_min_m: f64,
     pub post_min_m: f64,
     pub swept_min_m: f64,
@@ -688,6 +692,39 @@ fn s7b0c_s1_begin_substep(nominal: &[MotionState; 22]) {
 }
 
 #[cfg(all(test))]
+fn s7b0c_s1_finalize_pairs(planned_pos: &[Vec2; 22], planned_vel: &[Vec2; 22]) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        if !rt.active {
+            return;
+        }
+        let substep = rt.substep;
+        let mut infeasible = rt.pair_infeasible;
+        for p in rt.records.iter_mut().filter(|p| p.substep == substep) {
+            let (_, d_min_sq) = closest_approach_sq(
+                planned_pos[p.a],
+                planned_pos[p.b],
+                planned_vel[p.a],
+                planned_vel[p.b],
+            );
+            let d_min = d_min_sq.max(0.0).sqrt();
+            p.pair_post_m = d_min;
+            p.post_min_m = d_min;
+            p.swept_min_m = p.swept_min_m.min(d_min);
+            p.pair_below_trigger = d_min + 1e-9 < p.pair_trigger_m;
+            let hard_fail = d_min < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
+            let material_residual = p.clip_remainder_residual_m
+                > 0.5 * p.required_correction_m.max(1e-6);
+            let clipped_unmet = p.pair_below_trigger
+                && (p.cap_clipped || p.projection_capped || material_residual);
+            p.pair_infeasible |= hard_fail || clipped_unmet;
+            infeasible |= p.pair_infeasible;
+        }
+        rt.pair_infeasible = infeasible;
+    });
+}
+
+#[cfg(all(test))]
 fn s7b0c_s1_end_substep(
     planned_vel: &[Vec2; 22],
     _nominal: &[MotionState; 22],
@@ -706,6 +743,7 @@ fn s7b0c_s1_end_substep(
         // Net applied after all Gauss-Seidel iterations: final planned velocity y minus
         // the pre-prediction nominal velocity y, converted with *dt.
         let net_m = (planned_vel[cid].1 - rt.nominal_vel_y) * dt;
+        rt.step_applied_m = net_m.abs();
         rt.substep_net_m.push(net_m);
         rt.aggregate_m += net_m.abs();
         if net_m.abs() > rt.cap_step_m + S7B0C_KIN_EPS {
@@ -762,6 +800,13 @@ fn s7b0c_maybe_aligned_step(
         Some(t) => s7b0c_step_motion_aligned(state, target, dt, precision_arrive, t),
         None => step_out,
     }
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_cap_y_for_test(req_y_v: f64, dt: f64, cap_m: f64) -> (f64, f64) {
+    let cap_v = if dt > 1e-12 { cap_m / dt } else { 0.0 };
+    let capped = clamp(req_y_v, -cap_v, cap_v);
+    (capped, req_y_v - capped)
 }
 
 #[cfg(all(test))]
@@ -957,7 +1002,7 @@ fn s7b0c_s1_apply_pair(
         cap_step_m,
         cap_total_m,
         aggregate_m,
-        step_applied_m,
+        nominal_vel_y,
         substep,
         mut pair_infeasible,
         mut cap_violation,
@@ -969,7 +1014,7 @@ fn s7b0c_s1_apply_pair(
             rt.cap_step_m,
             rt.cap_total_m,
             rt.aggregate_m,
-            rt.step_applied_m,
+            rt.nominal_vel_y,
             rt.substep,
             rt.pair_infeasible,
             rt.cap_violation,
@@ -997,14 +1042,18 @@ fn s7b0c_s1_apply_pair(
     };
     let pre_a = planned_pos[a];
     let pre_b = planned_pos[b];
-    let pair_pre_m = dist(pre_a, pre_b);
-    let required_correction_m = (pair_trigger_m - d_min_sq.max(0.0).sqrt()).max(0.0);
+    let pair_pre_m = d_min_sq.max(0.0).sqrt();
+    let required_correction_m = (pair_trigger_m - pair_pre_m).max(0.0);
 
     let requested_c = scale(dir_c, v_req * share_c);
     let mut requested_t = scale(dir_t, v_req * share_t);
+    // Net-applied progress after Gauss-Seidel, not the sum of per-iteration
+    // requests. The cap is enforced on the final net carrier-y authority.
+    let current_net_m =
+        (planned_vel[cid].1 - nominal_vel_y) * dt;
     let remaining_total_m =
-        (cap_total_m - aggregate_m - step_applied_m).max(0.0);
-    let cap_m = cap_step_m.min(remaining_total_m);
+        (cap_total_m - aggregate_m - current_net_m.abs()).max(0.0);
+    let cap_m = (cap_step_m - current_net_m.abs()).min(remaining_total_m).max(0.0);
     let cap_v = if dt > 1e-12 { cap_m / dt } else { 0.0 };
     let req_y_v = requested_c.1;
     let cap_y_v = clamp(req_y_v, -cap_v, cap_v);
@@ -1043,29 +1092,32 @@ fn s7b0c_s1_apply_pair(
     let mut residual_m = 0.0f64;
     let mut applied_rem = (0.0, 0.0);
     let mut budget_clipped = scaled_c || scaled_t || gate_clipped_c || gate_clipped_t;
-    if r_t_v.abs() > 1e-9 {
-        let dir_t_unit = unit_of(dir_t);
-        let u_c = unit_of(dir_c);
-        // Project the lost teammate correction onto u_c (the math is negative of the
-        // teammate's y shortfall because u_c is opposite dir_t).
-        let shortfall_vec = scale(dir_t_unit, r_t_v / dir_t_unit.1.abs().max(1e-12));
+    let mut proj_capped = false;
+    let u_c = unit_of(dir_c);
+    if r_t_v.abs() > 1e-9 && u_c.1.abs() > 1e-9 {
+        // Signed vector projection of the lost teammate y correction onto u_c.
+        // No division by u_c.y: if u_c.y == 0 the projection is legitimately 0.
+        let shortfall_vec = (0.0, r_t_v);
         let proj_v = dot(shortfall_vec, u_c);
         let own_used_m = cap_y_v.abs() * dt;
-        let remaining2_m = (cap_step_m - own_used_m)
+        let net_after_own_m = (current_net_m.abs() + cap_y_v.abs() * dt).min(cap_step_m);
+        let remaining2_m = (cap_step_m - net_after_own_m)
             .min(
                 cap_total_m
                     - aggregate_m
-                    - step_applied_m
-                    - own_used_m,
+                    - net_after_own_m,
             )
             .max(0.0);
         let cap2_m = remaining2_m;
-        let cap2_v = if dt > 1e-12 { cap2_m / dt } else { 0.0 };
-        let proj_y_v = proj_v * u_c.1;
-        let proj_y_cap_v = clamp(proj_y_v, -cap2_v, cap2_v);
-        projected_capped_m = proj_y_cap_v * dt;
-        let delta_rem = (u_c.0 * proj_v, u_c.1 * proj_v);
-        let delta_rem = (delta_rem.0, proj_y_cap_v + (delta_rem.1 - proj_y_v));
+        let cap2_v = if dt > 1e-12 && u_c.1.abs() > 1e-12 {
+            cap2_m / (dt * u_c.1.abs())
+        } else {
+            f64::INFINITY
+        };
+        let proj_cap_v = clamp(proj_v, -cap2_v, cap2_v);
+        proj_capped = (proj_v - proj_cap_v).abs() > 1e-12;
+        let delta_rem = scale(u_c, proj_cap_v);
+        let requested_rem = scale(u_c, proj_v);
         let (applied_r, scaled_r, gate_clipped_r) = s7b0c_apply_side(
             cid,
             delta_rem,
@@ -1075,18 +1127,16 @@ fn s7b0c_s1_apply_pair(
             vel_before,
             report,
         );
-        budget_clipped |= scaled_r || gate_clipped_r;
+        budget_clipped |= scaled_r || gate_clipped_r || proj_capped;
         applied_rem = applied_r;
-        projected_m = proj_v * dt;
-        residual_m = (proj_v - applied_r.1 / u_c.1.max(1e-12)).abs() * dt;
-        if (proj_y_v - proj_y_cap_v).abs() > 1e-12 {
-            cap_violation = true;
-        }
-        if residual_m > 1e-9 {
-            pair_infeasible = true;
-        }
+        projected_m = requested_rem.1 * dt;
+        projected_capped_m = delta_rem.1 * dt;
+        residual_m = norm(sub(requested_rem, applied_r)) * dt;
     }
-    let pair_post_m = dist(planned_pos[a], planned_pos[b]);
+    // pair_post_m / pair_below_trigger / pair_infeasible are finalized at the end
+    // of the substep over all Gauss-Seidel iterations (see s7b0c_s1_finalize_pairs).
+    let pair_post_m = pair_pre_m;
+    let pair_below_trigger = false;
     let carrier_requested_m = req_y_v * dt + projected_m;
     let carrier_capped_m = cap_y_v * dt + projected_capped_m;
     let carrier_net_m = applied_c.1 * dt + applied_rem.1 * dt;
@@ -1096,7 +1146,6 @@ fn s7b0c_s1_apply_pair(
     let pair_id = S7B0C_S1.with(|r| {
         let mut rt = r.borrow_mut();
         // Carrier-y authority only: the teammate's applied y is not part of the cap.
-        rt.step_applied_m += applied_c.1.abs() * dt + applied_rem.1.abs() * dt;
         rt.step_requested_m += req_y_v.abs() * dt;
         if let Some(existing) = rt
             .records
@@ -1118,6 +1167,7 @@ fn s7b0c_s1_apply_pair(
         carrier_is_a,
         carrier,
         required_correction_m,
+        v_req_mps: v_req,
         pre_share_vec_m: scale(dir_c, v_req * dt),
         carrier_share: share_c,
         teammate_share: share_t,
@@ -1135,11 +1185,14 @@ fn s7b0c_s1_apply_pair(
         clip_remainder_sign: sign_of(projected_m),
         cap_clipped,
         budget_clipped,
-        pair_infeasible: pair_infeasible || residual_m > 1e-9,
+        projection_capped: proj_capped,
+        pair_infeasible,
         wall_a: near_pitch_wall(pre_a),
         wall_b: near_pitch_wall(pre_b),
         pair_pre_m,
         pair_post_m,
+        pair_trigger_m,
+        pair_below_trigger,
         pre_min_m: pair_pre_m,
         post_min_m: pair_post_m,
         swept_min_m: pair_pre_m.min(pair_post_m),
@@ -1154,13 +1207,19 @@ fn s7b0c_s1_apply_pair(
         {
             existing.required_correction_m =
                 existing.required_correction_m.max(record.required_correction_m);
-            existing.carrier_y_requested_m += record.carrier_y_requested_m;
+            existing.carrier_y_requested_m =
+                existing.carrier_y_requested_m.max(record.carrier_y_requested_m.abs());
             existing.carrier_y_capped_m =
                 existing.carrier_y_capped_m.max(record.carrier_y_capped_m.abs());
             existing.carrier_y_net_m += record.carrier_y_net_m;
-            existing.carrier_y_residual_m += record.carrier_y_residual_m;
-            existing.clip_remainder_projected_m += record.clip_remainder_projected_m;
-            existing.clip_remainder_residual_m += record.clip_remainder_residual_m;
+            existing.carrier_y_residual_m =
+                existing.carrier_y_residual_m.max(record.carrier_y_residual_m);
+            existing.clip_remainder_projected_m = existing
+                .clip_remainder_projected_m
+                .max(record.clip_remainder_projected_m.abs());
+            existing.clip_remainder_residual_m = existing
+                .clip_remainder_residual_m
+                .max(record.clip_remainder_residual_m);
             existing.carrier_delta_m.0 += record.carrier_delta_m.0;
             existing.carrier_delta_m.1 += record.carrier_delta_m.1;
             existing.teammate_delta_m.0 += record.teammate_delta_m.0;
@@ -1169,8 +1228,11 @@ fn s7b0c_s1_apply_pair(
             existing.prediction_clipped |= record.prediction_clipped;
             existing.cap_clipped |= record.cap_clipped;
             existing.budget_clipped |= record.budget_clipped;
+            existing.projection_capped |= record.projection_capped;
             existing.pair_infeasible |= record.pair_infeasible;
             existing.pair_post_m = record.pair_post_m;
+            existing.pair_trigger_m = record.pair_trigger_m;
+            existing.pair_below_trigger |= record.pair_below_trigger;
             existing.post_min_m = existing.post_min_m.min(record.post_min_m);
             existing.swept_min_m = existing.swept_min_m.min(record.swept_min_m);
         } else {
@@ -2954,6 +3016,8 @@ fn plan_predictive_separation(
         }
     }
     // S7B0C_TEST_ONLY_BEGIN
+    #[cfg(all(test))]
+    s7b0c_s1_finalize_pairs(&planned_pos, &planned_vel);
     #[cfg(all(test))]
     s7b0c_s1_end_substep(&planned_vel, nominal, dt);
     // S7B0C_TEST_ONLY_END

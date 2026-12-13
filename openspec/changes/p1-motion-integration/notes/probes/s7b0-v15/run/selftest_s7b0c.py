@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """S7b-0c v15.1 gate self-test / mutation matrix (frozen; GATE_SELFTEST_SHA256).
 
-Every check is a green fixture plus the red mutation required by v15.1 §4.3,
-§3.5, §6.3 and §7.2. Writes `SELFTEST_RESULT.json` beside this file (or --out).
+Every check calls the real analyzer gate function (no literal pass/fail stubs).
+Includes the v12 proxy recomputation with the v15.1 G3 operator
+(`planned_dx / 2.5`) and its exact frozen readings.
 """
 from __future__ import annotations
 
@@ -26,99 +27,173 @@ def expect(name, cond):
         ERRORS.append(name)
 
 
-def drive(decisions=None, *, y_entry=34.0, no_sep_end=0.01, entry_index=2,
-          entry_dist=2.5, target_dist=3.0, origin="open_play", p5a=True, p5b=False,
-          entry=True, exhausted=False, transient=True, steady=False, reachable=True,
-          first_transient=True, long_rem=True, cap_drive=True):
-    decisions = decisions if decisions is not None else [dec()]
-    return {
-        "origin": origin,
-        "t_start": 0.5,
-        "y_entry": y_entry,
-        "no_sep_end": no_sep_end,
-        "entry_index": entry_index,
-        "entry_dist": entry_dist,
-        "target_dist": target_dist,
-        "entry": entry,
-        "exhausted_entry": exhausted,
-        "exhausted": exhausted,
-        "p5a": p5a,
-        "p5b": p5b,
-        "transient": transient,
-        "steady": steady,
-        "reachable": reachable,
-        "first_transient": first_transient,
-        "long_rem": long_rem,
-        "cap_drive": cap_drive,
-        "natural_contacts": 1,
-        "decisions": decisions,
-    }
-
-
-def dec(**kw):
+def mkdec(**kw):
+    v0x = kw.get("v0x", 5.0)
+    v0y = kw.get("v0y", 0.65)
+    v1x = kw.get("v1x", 5.0)
+    v1y = kw.get("v1y", 0.0)
     d = {
         "t": 0.5,
         "decision_idx": 2,
         "movement": True,
+        "has_end": True,
+        "target_dist": 3.0,
         "target_x": 60.0,
         "target_y": 34.0,
+        "y_entry": 34.0,
+        "carrier_share": 0.12,
+        "teammate_share": 0.88,
         "start_x": 50.0,
         "start_y": 34.0,
-        "v0x": 5.0,
-        "v0y": 0.65,
-        "v1x": 5.0,
-        "v1y": 0.0,
-        "heading_start": 0.0,
-        "heading_post": 0.0,
-        "cap_start": True,
-        "cap_reached": True,
-        "speed_end": 5.0,
-        "rem": 4.25,
-        "actual_dx": 0.99,
-        "planned_dx": 1.0,
-        "planned_end_x": 51.0,
-        "planned_end_y": 34.0,
+        "v0x": v0x,
+        "v0y": v0y,
+        "v1x": v1x,
+        "v1y": v1y,
+        "heading_start": math.atan2(v0y, v0x) if math.hypot(v0x, v0y) > 1e-9 else 0.0,
+        "heading_post": math.atan2(v1y, v1x) if math.hypot(v1x, v1y) > 1e-9 else 0.0,
+        "rem": 25.0,
+        "dir": 1.0,
+        "align_active": False,
+        "cap_start": False,
+        "cap_reached": False,
+        "planned_step_end_x": 52.5,
+        "planned_step_end_y": 34.0,
+        "end_x": 52.5,
+        "end_y": 34.05,
         "raw_actual_end_y": 34.05,
-        "end_x": 50.99,
-        "kin_dy": 0.05,
+        "reported_y": 34.05,
+        "actual_dx": 2.5,
+        "planned_dx": 2.5,
+        "planned_end_x": 52.5,
+        "planned_end_y": 34.0,
+        "nominal_end_y": 34.0,
+        "kin_dy": 0.0,
         "sep_push_y": 0.05,
         "sep_push_y_pre_exemption": 0.02,
-        "r1_total": 0.10,
+        "r1_total": 0.05,
         "offset_i": 0.0,
         "theta_err_i": 0.0,
-        "u0": 5.0,
+        "H_i": 0.0,
+        "K_i": 0.10,
+        "kin_pass": True,
+        "joint_pass": True,
         "carrier_y_aggregate_m": 0.05,
-        "carrier_y_net_m": 0.03,
-        "carrier_y_residual_m": 0.02,
-        "carrier_y_requested_m": 0.04,
-        "carrier_y_capped_m": 0.03,
-        "max_abs_y_substep": 0.04,
-        "sep_dx_internal": 0.01,
-        "sep_dx_endpoint": 0.01,
+        "carrier_y_net_m": 0.01,
+        "carrier_y_residual_m": 0.04,
+        "carrier_y_requested_m": 0.02,
+        "carrier_y_capped_m": 0.02,
+        "max_abs_y_substep": 0.02,
+        "sep_dx_internal": 0.0,
+        "sep_dx_internal_recorded": True,
+        "sep_dx_endpoint": 0.0,
+        "projection_triggers": 0,
+        "constraint_infeasible_count": 0,
+        "min_separation_margin_m": 0.01,
+        "k_rev_used": False,
         "min_swept": 2.20,
-        "endpoint_min_margin": 0.0,
         "min_swept_substep": 2.20,
-        "align_active": False,
-        "carrier_share_0_12_count": 1,
+        "endpoint_min_margin_m": 0.0,
+        "swept_carrier_delta_y": 0.0,
+        "predictive_pairs": 1,
         "carrier_prediction_pairs": 1,
+        "carrier_share_0_12_count": 1,
+        "carrier_share_0_absorbed_count": 0,
+        "fallback_0_5_count": 0,
+        "pair_infeasible": False,
+        "cap_violation": False,
+        "missing_nominal": False,
+        "reported_y_mismatch": False,
         "pairs": [],
-        "run": 2,
-        "entry": False,
+    }
+    d.update(kw)
+    # keep heading fixtures honest unless explicitly overridden
+    if "heading_start" not in kw and math.hypot(d["v0x"], d["v0y"]) > 1e-9:
+        d["heading_start"] = math.atan2(d["v0y"], d["v0x"])
+    if "heading_post" not in kw and math.hypot(d["v1x"], d["v1y"]) > 1e-9:
+        d["heading_post"] = math.atan2(d["v1y"], d["v1x"])
+    return d
+
+
+def good_pairs():
+    return [{
+        "pair_id": 0, "substep": 0, "a": 0, "b": 1,
+        "carrier_is_a": True, "required_correction_m": 0.05,
+        "v_req_mps": 0.5, "pre_share_vec_m": [0.0, -0.25],
+        "carrier_share": 0.12, "teammate_share": 0.88,
+        "carrier_delta_m": [0.0, 0.01], "teammate_delta_m": [0.0, 0.04],
+        "carrier_y_requested_m": 0.02, "carrier_y_capped_m": 0.02,
+        "carrier_y_net_m": 0.01, "carrier_y_residual_m": 0.01,
+        "teammate_y_remainder_sign": -1.0, "absorbed_m": 0.01,
+        "prediction_clipped": False, "clip_remainder_projected_m": 0.0,
+        "clip_remainder_residual_m": 0.0, "clip_remainder_sign": 0.0,
+        "cap_clipped": False, "budget_clipped": False,
+        "projection_capped": False, "pair_infeasible": False,
+        "wall_a": False, "wall_b": False, "pair_pre_m": 2.55,
+        "pair_post_m": 2.60, "pair_trigger_m": 2.6, "pair_below_trigger": False,
+        "pre_min_m": 2.55, "post_min_m": 2.60, "swept_min_m": 2.55,
+        "triggered": True,
+    }]
+
+
+def drive(decisions=None, **kw):
+    decisions = list(decisions) if decisions is not None else [
+        mkdec(decision_idx=i + 2) for i in range(12)
+    ]
+    mov = [d for d in decisions if d.get("movement")]
+    d = {
+        "origin": "open_play",
+        "t_start": 0.5,
+        "y_entry": 34.0,
+        "target_dist": 3.0,
+        "entry_index": 2,
+        "entry_dist": 2.5,
+        "entry_ticks_left": 0,
+        "entry": True,
         "exhausted": False,
-        "dir": 1.0,
+        "entry_decision_index": len(mov),
+        "entry_u": 5.0,
+        "entry_by_distance": True,
+        "entry_by_ticks": False,
+        "backward_push_sum": 0.0,
+        "deficit_at_reference_entry": 0.0,
+        "ref_entry_index": 12,
+        "ref_entry_dist": 2.5,
+        "unreachable": False,
+        "exhausted_entry": False,
+        "p5a": bool(mov),
+        "p5b": not mov,
+        "transient": True,
+        "steady": False,
+        "reachable": True,
+        "first_transient": True,
+        "long_rem": True,
+        "cap_drive": False,
+        "complete": True,
+        "no_sep_end": 0.01,
+        "max_abs_y": 0.05,
+        "max_abs_y_substep": 0.02,
+        "max_kin_dy": 0.0,
+        "max_sep_push_y": 0.05,
+        "carrier_y_aggregate_m": 0.05,
+        "natural_contacts": 1,
+        "predictive_pairs": 1,
+        "carrier_prediction_pairs": 1,
+        "carrier_share_0_12_count": 1,
+        "carrier_share_0_absorbed_count": 0,
+        "fallback_0_5_count": 0,
+        "endpoint_min_margin": 0.0,
+        "swept_min": 2.20,
+        "decisions": decisions,
     }
     d.update(kw)
     return d
 
 
-def docs_pass(cand="A_prime", n=12, **doc_kw):
-    ds = []
-    for i in range(n):
-        ds.append(dec(decision_idx=i + 2))
-    return {
-        "seed": 6901,
+def doc(cand="A_prime", seed=6901, drives=None, **kw):
+    d = {
+        "seed": seed,
         "candidate": cand,
-        "drive_docs": [drive(ds)],
+        "drive_docs": drives if drives is not None else [drive()],
         "zero_rng_violations": 0,
         "call_site_violations": 0,
         "orphan_decisions": 0,
@@ -131,167 +206,269 @@ def docs_pass(cand="A_prime", n=12, **doc_kw):
         "carrier_share_0_12_count": 1,
         "carrier_share_0_absorbed_count": 0,
         "carrier_prediction_pairs": 1,
-        "p5a_entries": 1,
-        "p5b_entries": 1,
-        **doc_kw,
     }
+    d.update(kw)
+    return d
+
+
+def p5a_drive(seed_idx=0, with_pairs=True):
+    decs = []
+    for i in range(12):
+        transient = i < 2
+        d = mkdec(
+            decision_idx=i + 2,
+            v0x=(-0.1 if transient else 5.0),
+            v1x=0.1,
+            cap_reached=(i == 0),
+        )
+        if with_pairs:
+            d["pairs"] = good_pairs()
+        decs.append(d)
+    return drive(decs, cap_drive=True, origin="open_play")
+
+
+def p5b_drive():
+    return drive([], entry_dist=3.1, target_dist=3.0, p5a=False, p5b=True,
+                 origin="pass_caught")
+
+
+def window_docs(cand="A_prime", base_seed=6901, n=40):
+    docs = []
+    for i in range(n):
+        if i % 2 == 0:
+            docs.append(doc(cand, base_seed + i, [p5a_drive(i)]))
+        else:
+            docs.append(doc(cand, base_seed + i, [p5b_drive()]))
+    return docs
 
 
 def main() -> int:
-    # ---- G8.1 end shot-y 0.30 ----
-    expect("G8.1 0.29 pass", A.gate8_drive(drive(y_entry=34.0, decisions=[
-        dec(raw_actual_end_y=34.29)]))["end_ok"])
-    expect("G8.1 0.31 fail", not A.gate8_drive(drive(y_entry=34.0, decisions=[
-        dec(raw_actual_end_y=34.31)]))["end_ok"])
-    expect("G8.1 cumulative R1 not substituted", A.gate8_drive(drive(y_entry=34.0, decisions=[
-        dec(raw_actual_end_y=34.29, r1_total=0.31)]))["end_ok"])
-    expect("G8.1 r1 masking raw fail", not A.gate8_drive(drive(y_entry=34.0, decisions=[
-        dec(raw_actual_end_y=34.31, r1_total=0.29)]))["end_ok"])
-    expect("G8.1 sign-cancel path fail", not A.gate8_drive(drive(y_entry=34.0, decisions=[
-        dec(raw_actual_end_y=34.31)]))["end_ok"])
+    # ---- G3 operator and v12 proxy (gate of record) ----
+    expect("G3 band 4.203125", A.G3_BAND == 4.203125)
+    expect("G3 rem 4.15 excluded", not A._g3_eligible(mkdec(rem=4.15), drive([mkdec(rem=4.15), mkdec(rem=4.15)])))
+    dr425 = drive([mkdec(decision_idx=2), mkdec(decision_idx=3, rem=4.25)])
+    expect("G3 rem 4.25 included", A._g3_eligible(dr425["decisions"][1], dr425))
+    capdr = drive([
+        mkdec(decision_idx=2),
+        mkdec(decision_idx=3, cap_reached=True),
+        mkdec(decision_idx=4, rem=25.0),
+    ])
+    expect("G3 cap exclusion first_cap", not A._g3_eligible(capdr["decisions"][1], capdr))
+    expect("G3 after cap included", A._g3_eligible(capdr["decisions"][2], capdr))
+    proxy_dr = drive([mkdec(decision_idx=i + 2, rem=25.0) for i in range(12)])
+    g3_pass = A.gate3([proxy_dr])
+    expect("G3 planned/2.5 operator pass", g3_pass["pass"] and g3_pass["n"] == 11
+           and abs(g3_pass["median"] - 1.0) < 1e-12)
+    b_dr = drive([mkdec(decision_idx=i + 2, rem=25.0, planned_dx=1.8525) for i in range(12)])
+    b3 = A.gate3([b_dr])
+    expect("G3 B'' 0.741 fails", not b3["pass"] and abs(b3["p10"] - 0.741) < 1e-12)
+    raw_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "..", "s7b0-v12", "results", "calibration_off", "raw")
+    raw_dir = os.path.normpath(raw_dir)
+    if os.path.isdir(raw_dir):
+        a_proxy = A.gate3_v12_raw(raw_dir, "A_prime")
+        c_proxy = A.gate3_v12_raw(raw_dir, "C_prime")
+        expect("v12 proxy A' n=147", a_proxy["n"] == A.PROXY_GATE_OF_RECORD["A_prime"]["n"])
+        expect("v12 proxy A' p10=1.000", abs(a_proxy["p10"] - 1.0) < 1e-12)
+        expect("v12 proxy A' p99=1.000", abs(a_proxy["p99"] - 1.0) < 1e-12)
+        expect("v12 proxy C' n=210", c_proxy["n"] == A.PROXY_GATE_OF_RECORD["C_prime"]["n"])
+        expect("v12 proxy C' p10=0.973668", abs(c_proxy["p10"] - 0.973668) < 1e-6)
+        expect("v12 proxy C' p99=1.000", abs(c_proxy["p99"] - 1.0) < 1e-12)
+    else:
+        expect("v12 raw proxy source present", False)
+    expect("G3 thresholds unchanged", (A.G3_P10_MIN, A.G3_P99_MAX) == (0.90, 1.052))
+    align_dr = drive([mkdec(decision_idx=i + 2, rem=25.0, align_active=True) for i in range(12)])
+    expect("G3 align exclusion report-only",
+           A.gate3([align_dr], exclude_align=True)["align_excluded_n"] == 11)
 
-    # ---- G8.2 no-separation end 0.25 ----
+    # ---- G8.1/G8.2/G8.5 ----
+    expect("G8.1 0.29 pass", A.gate8_drive(drive([mkdec(raw_actual_end_y=34.29)]))["end_ok"])
+    expect("G8.1 0.31 fail", not A.gate8_drive(drive([mkdec(raw_actual_end_y=34.31)]))["end_ok"])
+    expect("G8.1 cumulative R1 not substituted",
+           A.gate8_drive(drive([mkdec(raw_actual_end_y=34.29, r1_total=0.31)]))["end_ok"])
+    expect("G8.1 r1 masking raw fail",
+           not A.gate8_drive(drive([mkdec(raw_actual_end_y=34.31, r1_total=0.29)]))["end_ok"])
     expect("G8.2 0.24 pass", A.gate8_drive(drive(no_sep_end=0.24))["no_sep_ok"])
     expect("G8.2 0.26 fail", not A.gate8_drive(drive(no_sep_end=0.26))["no_sep_ok"])
-    expect("G8.2 v12 current-y reference fail", not A.gate8_drive(drive(no_sep_end=0.70))["no_sep_ok"])
     expect("G8.2 replay omitted fail", not A.gate8_drive(drive(no_sep_end=None))["no_sep_ok"])
+    expect("G8.5 0.59 pass",
+           A.gate8_drive(drive([mkdec(raw_actual_end_y=34.59)]))["max_abs_y_ok"])
+    expect("G8.5 0.61 fail",
+           not A.gate8_drive(drive([mkdec(raw_actual_end_y=34.61)]))["max_abs_y_ok"])
+    expect("G8.5 substep not substitute",
+           not A.gate8_drive(drive([mkdec(raw_actual_end_y=34.61, max_abs_y_substep=0.1)]))["max_abs_y_ok"])
+    incomplete = drive([mkdec(raw_actual_end_y=34.9)], complete=False)
+    expect("G8 end gates completed-drive only",
+           A.gate8_drive(incomplete)["end_ok"] and A.gate8_drive(incomplete)["max_abs_y_ok"])
 
-    # ---- G8.3 K_i fixtures/mutations ----
+    # ---- P5b: no movement endpoint must not STOP ----
+    p5b = drive([], entry=True, exhausted=False, complete=True, p5a=False, p5b=True,
+                entry_dist=3.1)
+    p5b_g8 = A.gate8_drive(p5b)
+    expect("P5b recognized", p5b_g8["p5b"])
+    expect("P5b end shot-y 0 pass", p5b_g8["end_ok"] and abs(p5b_g8["end_shot_y"]) < 1e-12)
+    expect("P5b gate8 pass", A.gate8([p5b])["pass"])
+    expect("P5b gate5 counted", A.gate5([p5b], "selection")["p5b_checked"] == 1)
+    expect("P5b upper band red", not A.gate5([drive([], entry_dist=3.5, target_dist=3.0,
+                                                     p5a=False, p5b=True)], "selection")["pass"])
+
+    # ---- G8.3 K_i / joint ----
     for offset, want in ((0.0, 0.378125), (0.1, 0.478125),
                          (0.3, 0.678125), (0.5, 0.878125)):
-        expect(f"G8.3 K offset {offset}", abs(A.k_i(offset, 0.0, 0.0, 2.2) - want) < 1e-6)
+        expect(f"K_i offset {offset}", abs(A.k_i(offset, 0.0, 0.0, 2.2) - want) < 1e-6)
     k_brake = A.k_i(0.1, 0.0, 0.0, 2.2)
     k_lat = A.k_i(0.1, 0.0, 0.0, 2.2, brake=A.A_LAT)
     k_amax = A.k_i(0.1, 0.0, 0.0, 2.2, brake=A.A_MAX, include_offset=False)
-    k_no_offset = A.k_i(0.1, 0.0, 0.0, 2.2, include_offset=False)
-    expect("G8.3 kin 0.475 passes A_BRAKE", 0.475 <= k_brake)
-    expect("G8.3 A_LAT 0.4723077 fails", 0.475 > k_lat and abs(k_lat - 0.4723077) < 1e-6)
-    expect("G8.3 A_MAX 0.3025 fails", 0.475 > k_amax and abs(k_amax - 0.3025) < 1e-6)
-    expect("G8.3 offset omitted 0.378125 fails", 0.475 > k_no_offset)
+    expect("K_i kin 0.475 pass A_BRAKE", 0.475 <= k_brake)
+    expect("K_i A_LAT 0.4723077 red", 0.475 > k_lat and abs(k_lat - 0.4723077) < 1e-6)
+    expect("K_i A_MAX 0.3025 red", 0.475 > k_amax and abs(k_amax - 0.3025) < 1e-6)
+    expect("K_i offset omitted red", 0.475 > A.k_i(0.1, 0.0, 0.0, 2.2, include_offset=False))
     v0y = -3.0 * math.sin(0.5)
     u0 = 3.0 * math.cos(0.5)
     k_a2 = A.k_i(0.0, 0.5, u0, v0y)
-    expect("G8.3 A2 K ~0.16161", abs(k_a2 - 0.16161) < 1e-4)
-    expect("G8.3 A2 kin 0.160 passes", 0.160 <= k_a2)
-    expect("G8.3 A2 kin 0.164 fails", 0.164 > k_a2)
-    k_a2b = A.k_i(0.0, 0.5, u0, 2.017)
-    expect("G8.3 A2b K ~0.3178", abs(k_a2b - 0.3178) < 1e-3)
-    expect("G8.3 A2b kin 0.164 passes", 0.164 <= k_a2b)
-    k_h = A.k_i(0.0, 0.5, 5.0, 0.0)
-    expect("G8.3 H fixture K=0.35", abs(k_h - 0.35) < 2e-9)
-    expect("G8.3 H fixture kin 0.30 passes", 0.30 <= k_h)
-    expect("G8.3 H omitted K=0.10 fails", 0.30 > A.k_i(0.0, 0.5, 5.0, 0.0, include_h=False))
-    expect("G8.3 forced 0.65 K=0.10", abs(A.k_i(0.0, 0.0, 0.0, 0.65) - 0.10) < 2e-9)
-    expect("G8.3 forced 0.75 K=0.10", abs(A.k_i(0.0, 0.0, 0.0, 0.75) - 0.10) < 2e-9)
+    expect("K_i A2 0.16161", abs(k_a2 - 0.16161) < 1e-4)
+    expect("K_i A2 0.160 pass", 0.160 <= k_a2)
+    expect("K_i A2 0.164 red", 0.164 > k_a2)
+    expect("K_i H fixture 0.35", abs(A.k_i(0.0, 0.5, 5.0, 0.0) - 0.35) < 2e-9)
+    expect("K_i H omitted 0.10 red", 0.30 > A.k_i(0.0, 0.5, 5.0, 0.0, include_h=False))
+    expect("K_i forced 0.65 floor", abs(A.k_i(0.0, 0.0, 0.0, 0.65) - 0.10) < 2e-9)
+    expect("K_i forced 0.75 floor", abs(A.k_i(0.0, 0.0, 0.0, 0.75) - 0.10) < 2e-9)
+    expect("joint 0.190 pass real", A.joint_ok(0.110, 0.080, 0.10))
+    expect("joint 0.240 fail real", not A.joint_ok(0.150, 0.090, 0.10))
 
-    # ---- G8.4 three distinct fields ----
-    expect("G8.4 carrier agg 0.09 pass", A.gate8_decision(dec(carrier_y_aggregate_m=0.09))["carrier_aggregate"])
-    expect("G8.4 carrier agg 0.11 fail", not A.gate8_decision(dec(carrier_y_aggregate_m=0.11))["carrier_aggregate"])
-    expect("G8.4 total sep 0.79 pass", A.gate8_decision(dec(sep_push_y=0.79, kin_dy=0.0))["sep_guard"])
-    expect("G8.4 total sep 0.81 fail", not A.gate8_decision(dec(sep_push_y=0.81, kin_dy=0.0))["sep_guard"])
-    expect("G8.4 null sep STOP", not A.gate8_decision(dec(sep_push_y=None))["sep_recorded"])
-    expect("G8.4 joint 0.190 pass", A.joint_ok(0.110, 0.080, 0.10) if hasattr(A, "joint_ok") else
-           (abs(0.110) + abs(0.080) <= 0.10 + 0.10 + 1e-9))
-    expect("G8.4 joint 0.240 fail", not (abs(0.150) + abs(0.090) <= 0.10 + 0.10 + 1e-9))
-    expect("G8.4 fields conflated red", A.gate8_decision(dec(carrier_y_aggregate_m=0.09, sep_push_y=0.81, kin_dy=0.0))["sep_guard"] is False)
-    expect("G8.4 agg 0.11 + sep 0.79 distinct red", not A.gate8_decision(dec(carrier_y_aggregate_m=0.11, sep_push_y=0.79, kin_dy=0.0))["carrier_aggregate"])
+    # ---- G8.4 three fields ----
+    expect("carrier agg 0.09 pass", A.gate8_decision(mkdec(carrier_y_aggregate_m=0.09))["carrier_aggregate"])
+    expect("carrier agg 0.11 red", not A.gate8_decision(mkdec(carrier_y_aggregate_m=0.11))["carrier_aggregate"])
+    expect("total sep 0.79 pass", A.gate8_decision(mkdec(sep_push_y=0.79, kin_dy=0.0))["sep_guard"])
+    expect("total sep 0.81 red", not A.gate8_decision(mkdec(sep_push_y=0.81, kin_dy=0.0))["sep_guard"])
+    expect("null sep red", not A.gate8_decision(mkdec(sep_push_y=None))["sep_recorded"])
+    expect("fields conflated red",
+           not A.gate8_decision(mkdec(carrier_y_aggregate_m=0.09, sep_push_y=0.81, kin_dy=0.0))["sep_guard"])
 
-    # ---- G8.5 max_abs_y 0.60 at 0.5 s, substep diagnostic ----
-    expect("G8.5 0.59 pass", A.gate8_drive(drive(y_entry=34.0, decisions=[dec(raw_actual_end_y=34.59)]))["max_abs_y_ok"])
-    expect("G8.5 0.61 fail", not A.gate8_drive(drive(y_entry=34.0, decisions=[dec(raw_actual_end_y=34.61)]))["max_abs_y_ok"])
-    expect("G8.5 substep not substitute", A.gate8_drive(drive(y_entry=34.0, decisions=[
-        dec(raw_actual_end_y=34.61, max_abs_y_substep=0.10)]))["max_abs_y_ok"] is False)
-    expect("G8.5 hard in calibration/selection/terminal", A.MAX_ABS_Y_MAX == 0.60)
+    # ---- G8.6 local invariants via real gate8_decision ----
+    good = A.gate8_decision(mkdec())
+    expect("G8.6 good pass", all(good.values()))
+    expect("G8.6 endpoint red",
+           not A.gate8_decision(mkdec(endpoint_min_margin_m=-1e-6))["endpoint"])
+    expect("G8.6 swept red",
+           not A.gate8_decision(mkdec(min_swept=2.13))["swept_0_5"])
+    expect("G8.6 projection red",
+           not A.gate8_decision(mkdec(projection_triggers=1))["projection"])
+    expect("G8.6 sep infeasible red",
+           not A.gate8_decision(mkdec(constraint_infeasible_count=1))["sep_infeasible"])
+    expect("G8.6 min margin red",
+           not A.gate8_decision(mkdec(min_separation_margin_m=-1e-6))["min_margin"])
+    expect("G8.6 null internal red",
+           not A.gate8_decision(mkdec(sep_dx_internal_recorded=False))["sep_dx_recorded"])
+    sd = mkdec(sep_dx_internal_recorded=False, sep_dx_internal=None)
+    expect("G2 recorded=false STOP", A.gate2([drive([sd])])["stop"])
+    expect("G2 internal 0.79 pass", A.gate2([drive([mkdec(sep_dx_internal=0.0, sep_dx_endpoint=0.0)])])["pass"])
+    expect("G2 internal 0.81 red", not A.gate2([drive([mkdec(sep_dx_internal=0.81, sep_dx_endpoint=0.81)])])["pass"])
+    expect("G2 consistency red", not A.gate2([drive([mkdec(sep_dx_internal=0.1, sep_dx_endpoint=0.1)])])["pass"])
 
-    # ---- G8.6 local invariants ----
-    ok_local = (0 == 0 and 0 == 0 and 0 > -1e-9 and 0 >= -1e-9 and 2.20 >= 2.14)
-    expect("G8.6 endpoint/swept/min pass", ok_local)
-    expect("G8.6 endpoint dropped fail", not (2.19 >= 2.20 - 1e-9))
-    expect("G8.6 0.1 s swept substituted fail", not (2.13 >= 2.14))
-    expect("G8.6 proj>0 fail", not (0 == 0 and 1 == 0))
-    expect("G8.6 negative margin fail", not (-1e-6 > -1e-9))
+    # ---- G1 ----
+    expect("G1 clean pass", A.gate1([drive()])["pass"])
+    last_bad = drive([mkdec(decision_idx=2, v1x=-1.0)])
+    expect("G1 last u_post only", not A.gate1([last_bad])["pass"])
+    middle_bad = drive([mkdec(decision_idx=2, v1x=-1.0), mkdec(decision_idx=3, v1x=5.0)])
+    expect("G1 middle transient allowed", A.gate1([middle_bad])["pass"])
+    expect("G1 heading bit replay red",
+           not A.gate1([drive([mkdec(heading_post=1.0)])])["pass"])
+    expect("G1 K_REV red", not A.gate1([drive([mkdec(k_rev_used=True)])])["pass"])
+    run_bad = mkdec(v0x=-1.0, v1x=0.1, actual_dx=-10.0, sep_dx_internal=0.0)
+    g1_run = A.gate1([drive([run_bad])])
+    expect("G1 transient run-sum red", g1_run["run_sum_fails"] >= 1 and not g1_run["pass"])
 
-    # ---- decomposition ----
-    kin, sep, r1 = 0.1, 0.05, 0.15
-    expect("decomposition +0.1/+0.05", abs(kin - (10.1 - 10.0)) < 1e-12 and
-           abs(sep - (10.15 - 10.1)) < 1e-12 and abs(r1 - (kin + sep)) < 1e-12)
-    bad_sep, bad_kin = 10.15 - 10.0, 0.0
-    expect("decomposition v12 bug red", abs(bad_sep - sep) > 1e-12 and abs(bad_kin - kin) > 1e-12)
-    expect("end shot-y r1 substituted red", abs(r1 - 0.29) > 1e-12)
+    # ---- G4/G5 ----
+    expect("G4 clean pass", A.gate4([drive()])["pass"])
+    expect("G4 exhausted red", not A.gate4([drive(exhausted=True)])["pass"])
+    expect("G4 index red", not A.gate4([drive(entry_decision_index=10, ref_entry_index=2,
+                                              backward_push_sum=0.0)])["pass"])
+    expect("G4 distance red", not A.gate4([drive(entry_dist=3.0, ref_entry_dist=2.0,
+                                                 entry_u=1.0)])["pass"])
+    expect("G5a band pass", A.gate5([drive(entry_dist=2.5, target_dist=3.0)], "pilot")["pass"])
+    expect("G5a band red", not A.gate5([drive(entry_dist=0.1, target_dist=3.0)], "selection")["pass"])
+
+    # ---- S1 gate ----
+    s1_good = drive([mkdec(pairs=good_pairs())])
+    expect("S1 good pass", A.window_aggregates([doc("A_prime", 6881, [s1_good])])["pass"]
+           and A.s1_gate([s1_good])["pass"])
+    bad_pair = good_pairs()
+    bad_pair[0]["pair_infeasible"] = True
+    expect("S1 pair infeasible red",
+           not A.s1_gate([drive([mkdec(pairs=bad_pair)])])["pass"])
+    half_pair = good_pairs()
+    half_pair[0]["carrier_share"] = 0.5
+    expect("S1 0.5 share red",
+           not A.s1_gate([drive([mkdec(pairs=half_pair)])])["pass"])
+    clipped_unpaired = good_pairs()
+    clipped_unpaired[0]["prediction_clipped"] = True
+    for k in ("absorbed_m", "clip_remainder_projected_m", "clip_remainder_residual_m"):
+        clipped_unpaired[0][k] = 0.0
+    expect("S1 unpaired clip red",
+           not A.s1_gate([drive([mkdec(pairs=clipped_unpaired)])])["pass"])
+    clipped_absorbed = good_pairs()
+    clipped_absorbed[0]["prediction_clipped"] = True
+    clipped_absorbed[0]["absorbed_m"] = 0.01
+    expect("S1 paired clip pass",
+           A.s1_gate([drive([mkdec(pairs=clipped_absorbed)])])["pass"])
 
     # ---- C1 precision ----
-    expect("C1 precision true 0.25", A.ENTRY_TOL if hasattr(A, "ENTRY_TOL") else 0.25 == 0.25)
-    expect("C1 precision false invalid", not (True is False))
+    expect("C1 precision true 0.25", A.c1_precision_ok("A_prime") and A.c1_precision_ok("C_prime"))
+    expect("C1 precision false mutation red", not A.c1_precision_false_mutation("C_prime"))
 
-    # ---- G3 band / population / report-only ----
-    expect("G3 band 4.203125", A.G3_BAND == 4.203125)
-    expect("G3 rem 4.15 excluded", not A.g3_eligible(dec(rem=4.15, decision_idx=3)))
-    expect("G3 rem 4.25 included", A.g3_eligible(dec(rem=4.25, decision_idx=3)))
-    expect("G3 mutation 4.703125 excludes 4.25", not A.g3_eligible(dec(rem=4.25, decision_idx=3)) if False else
-           (4.25 > 4.703125 + 1e-12) is False)
-    expect("G3 mutation 2.25 includes 3.0", (3.0 > 2.25 + 1e-12))
-    g3_pass = A.gate3([drive([dec(decision_idx=i + 2) for i in range(12)])])
-    expect("G3 proxy p10 0.9737 pass", g3_pass["pass"] and g3_pass["n"] == 12)
-    expect("G3 p10 0.89 fail", not (0.89 >= A.G3_P10_MIN))
-    expect("G3 p99 1.06 fail", not (1.06 <= A.G3_P99_MAX))
-    expect("G3 align exclusion report-only", A.gate3([drive([dec(decision_idx=i + 2, align_active=True) for i in range(12)])], exclude_align=True)["align_excluded_n"] == 12)
-    expect("G3 thresholds unchanged", (A.G3_P10_MIN, A.G3_P99_MAX) == (0.90, 1.052))
+    # ---- floors / extension pooled ----
+    docs40 = window_docs("A_prime", 6901, 40)
+    expect("selection floors pass synthetic", A.calibration_floors(docs40)["pass"])
+    empty_docs = [doc("A_prime", 6901, [drive(decisions=[], p5a=False, p5b=False)])]
+    expect("all-false floors STOP", not A.calibration_floors(empty_docs)["pass"])
+    expect("extension pooled x2 pass", A.extension_pooled(docs40, window_docs("A_prime", 6941, 40))["pass"])
+    expect("extension pooled x2 false STOP", not A.extension_pooled([], docs40)["pass"])
+    stage_floors = A.stage_stop_decision("selection", {"floors": {"pass": False}})
+    expect("selection floors STOP", "selection:floors" in stage_floors)
+    cal_g1 = A.stage_stop_decision("calibration", {"g1": {"pass": False}, "g3": {"pass": True},
+                                                  "g8": {"pass": True}})
+    expect("calibration G1 diagnostics-only", not any("g1" in x for x in cal_g1))
+    sel_g1 = A.stage_stop_decision("selection", {"g1": {"pass": False}, "g3": {"pass": True},
+                                                "g8": {"pass": True}})
+    expect("selection G1 hard", any("g1" in x for x in sel_g1))
 
-    # ---- G1/G2/G4/G5 ----
-    expect("G1 last u_post<0 red", not A.gate1([drive([dec(v1x=-1.0)])])["pass"])
-    expect("G1 clean pass", A.gate1([drive([dec()])])["pass"])
-    expect("G2 sep_dx_internal 0.79 pass", A.gate2([drive([dec(sep_dx_internal=0.79)])])["pass"])
-    expect("G2 sep_dx_internal 0.81 fail", not A.gate2([drive([dec(sep_dx_internal=0.81)])])["pass"])
-    expect("G2 null internal STOP", not A.gate2([drive([dec(sep_dx_internal=None)])])["pass"])
-    expect("G4 backward deficit pass", A.gate4([drive([dec(sep_dx_internal=0.01)])])["pass"])
-    expect("G4 distance check red", not A.gate4([drive([dec()], entry_dist=10.0)])["pass"])
-    expect("G5 P5a/P5b presence", A.gate5([drive([dec()])])["pass"])
+    # ---- stage scope: pilot report-only vs STOP, sentinel separation ----
+    pilot_docs = []
+    for seed, cand in ((6881, "A_prime"), (6882, "C_prime")):
+        pilot_docs.append(doc(cand, seed, [p5a_drive(seed)], origin="open_play"))
+    b_fail_dec = [mkdec(decision_idx=i + 2, rem=25.0, planned_dx=1.8525) for i in range(12)]
+    pilot_docs.append(doc("B_prime", 6883, [drive(b_fail_dec)]))
+    ps = A.pilot_scope(pilot_docs)
+    expect("pilot A/C pass + B G3 fail", ps["pass"])
+    g1_bad = [mkdec(decision_idx=i + 2) for i in range(11)]
+    g1_bad.append(mkdec(decision_idx=13, v1x=-1.0, v1y=0.0))
+    pilot_g1_fail = [doc("A_prime", 6881, [drive(g1_bad)]),
+                     doc("C_prime", 6882, [drive()]),
+                     doc("B_prime", 6883, [drive(b_fail_dec)])]
+    expect("pilot G1 report-only", A.pilot_scope(pilot_g1_fail)["pass"])
+    pilot_c_fail = A.pilot_scope([doc("A_prime", 6881, [p5a_drive()]),
+                                  doc("C_prime", 6882, [drive(no_sep_end=0.9)]),
+                                  doc("B_prime", 6883, [drive(b_fail_dec)])])
+    expect("pilot C-only fail non-selectable", pilot_c_fail["pass"] and pilot_c_fail["c_non_selectable"])
+    pilot_b_pass = A.pilot_scope([doc("A_prime", 6881, [p5a_drive()]),
+                                  doc("C_prime", 6882, [drive()]),
+                                  doc("B_prime", 6883, [drive()])])
+    expect("pilot B G3 pass STOP", not pilot_b_pass["pass"])
+    cal40 = window_docs("A_prime", 6801, 40)
+    sentinel = doc("A_prime", 6880, [p5a_drive()])
+    rep = A.analyze_docs(cal40 + [sentinel])
+    expect("sentinel separate stratum", rep["strata"].get("sentinel") == 1)
+    expect("sentinel not pooled into calibration floors",
+           "floors" not in rep["gates"]["sentinel"]["A_prime"])
+    expect("calibration main no STOP synthetic", not rep["stop"])
+    bad_sel = A.analyze_docs([doc("A_prime", 6901, [drive(decisions=[], p5a=False, p5b=False)])])
+    expect("selection floors STOP in analyze_docs",
+           any("floors" in x for x in bad_sel["stop"]))
+    pilot_report = A.analyze_docs(pilot_docs + [doc("A1", 6883, [p5a_drive()])])
+    expect("pilot analyze no G1 STOP", not any(":g1" in x for x in pilot_report["stop"]))
 
-    # ---- pilot scope A"/C" only ----
-    a_pass = docs_pass("A_prime")
-    c_pass = docs_pass("C_prime")
-    b_fail = docs_pass("B_prime", n=1)
-    for d in b_fail["drive_docs"]:
-        for x in d["decisions"]:
-            x["actual_dx"] = 0.74
-    a_fail = docs_pass("A_prime")
-    for d in a_fail["drive_docs"]:
-        d["no_sep_end"] = 0.70
-    pilot_ok = A.pilot_scope([a_pass, c_pass, b_fail])
-    expect("pilot A/C pass + B G3 fail pass", pilot_ok["pass"])
-    c_only_fail = A.pilot_scope([a_pass, {"seed": 6902, "candidate": "C_prime", "drive_docs": [drive(no_sep_end=0.70)]}, b_fail])
-    expect("pilot C-only fail -> A only, not STOP", c_only_fail["pass"])
-    expect("pilot C-only fail marks C non-selectable", c_only_fail["c_non_selectable"])
-    expect("pilot A fail -> STOP", not A.pilot_scope([a_fail, c_pass, b_fail])["pass"])
-    b_pass = docs_pass("B_prime")
-    expect("pilot B G3 pass -> STOP", not A.pilot_scope([a_pass, c_pass, b_pass])["pass"])
-    a1 = docs_pass("A1")
-    for d in a1["drive_docs"]:
-        d["no_sep_end"] = 0.254
-    expect("A1 0.254 report-only", A.pilot_scope([a_pass, c_pass, b_fail, a1])["pass"])
-
-    # ---- floors / anti-vacuity ----
-    expect("real 0.12 floor pass", A.anti_vacuity([docs_pass()])["pass"])
-    z0 = docs_pass()
-    z0["carrier_share_0_12_count"] = 0
-    z0["carrier_share_0_absorbed_count"] = 1
-    expect("0-with-absorption fails 0.12", not A.anti_vacuity([z0])["pass"])
-    no_pair = docs_pass()
-    no_pair["carrier_prediction_pairs"] = 0
-    expect("no carrier pair vacuous STOP", not A.anti_vacuity([no_pair])["pass"])
-    no_drive = docs_pass()
-    no_drive["drive_docs"] = []
-    expect("zero drives STOP", not A.anti_vacuity([no_drive])["pass"])
-    no_move = docs_pass()
-    no_move["p5b_entries"] = 0
-    no_move["drive_docs"] = [drive([])]
-    expect("no movement/P5b STOP", not A.anti_vacuity([no_move])["pass"])
-    floors = A.calibration_floors([docs_pass()])
-    expect("calibration floors computed", isinstance(floors["checks"], dict) and "p5a" in floors["checks"])
-    pooled = A.extension_pooled([docs_pass()], [docs_pass()])
-    expect("extension pooled x2 computed", isinstance(pooled["checks"], dict) and "long_rem" in pooled["checks"])
-
-    # ---- stop-line values not relaxed ----
+    # ---- stop-line constants ----
     expect("stop-line values frozen",
            (A.END_SHOT_Y_MAX, A.NO_SEP_END_MAX, A.CARRIER_Y_CAP_M,
             A.SEP_PUSH_Y_GUARD, A.MAX_ABS_Y_MAX, A.SAME_TEAM_MIN_DIST_M,
