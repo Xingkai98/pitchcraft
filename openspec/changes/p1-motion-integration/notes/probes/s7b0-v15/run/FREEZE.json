@@ -1,0 +1,7 @@
+{
+  "design_freeze_commit": "d16b867",
+  "manifest": "5b2ac5a70c0d4cea1eb8d823ca4356592c512459e8c8ab22cb1819474d5cf9c1",
+  "note": "detached freeze data; excluded from PROBE_TREE_SHA256",
+  "probe_commit": "08e6a2e2f388b48d14ed060ba0078b02d644a6f7",
+  "probe_tree": "6035a948663929b76349cc907d618f60f70ad6fd0d3f13e50cf71b820893d38a"
+}
