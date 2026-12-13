@@ -2858,6 +2858,7 @@ fn execute_action_resolution(
                 // P29（D1）：不再「到射程即射」——带球推进只是**推进**到射程的手段，
                 // 落点接起脚窗口（`module_shot_pending` 只在窗口 hazard 提交时置位）。
                 st.shot_setup = Some(ShotSetup::new(target_dist, false));
+                note_shot_setup_created(st);
                 advance_shot_setup(st, rng, events, t, obs);
             }
             // P29 起脚窗口：已到射程 → 进入窗口（本 tick 只带球一拍，不射）。hazard 掷定
@@ -2866,6 +2867,7 @@ fn execute_action_resolution(
             CarrierExecution::EnterShotWindow { target_dist } => {
                 st.opportunity_tally.exec_enter_shot_window += 1;
                 st.shot_setup = Some(ShotSetup::new(target_dist, false));
+                note_shot_setup_created(st);
                 advance_shot_setup(st, rng, events, t, obs);
             }
             CarrierExecution::ContinueDribble => {
@@ -3407,6 +3409,34 @@ struct MotionProbe {
     boundary_positions: Vec<(f64, [(f64, f64); 22], u8)>,
     #[cfg(all(test))]
     record_boundary_positions: bool,
+    // S7B0A_TEST_ONLY_BEGIN
+    // ---- S7b-0a 探针（仅测试构建；Probe 注入的调用点/零速/发射读数）----
+    /// `integrate_shot_setup_segment` 的调用次数（call-site guard：每段恰 1）。
+    #[cfg(all(test))]
+    s7b_shot_setup_shared_calls: u64,
+    /// 非终结 entry 的清零次数（每 entry 恰 1；double-zero 变异使之为 2）。
+    #[cfg(all(test))]
+    s7b_shot_setup_entry_zeroings: u64,
+    /// Probe 入口 decision 数（P5b：entry decision 1）。
+    #[cfg(all(test))]
+    s7b_shot_setup_entry_decisions: u64,
+    #[cfg(all(test))]
+    s7b_shot_setup_drive_decisions: u64,
+    #[cfg(all(test))]
+    s7b_shot_setup_window_decisions: u64,
+    /// Probe 段发射的 ShotSetup beat 数（每段恰 1）。
+    #[cfg(all(test))]
+    s7b_shot_setup_beats: u64,
+    /// scheduler 进入 ShotSetup 臂的段数（Off/Probe 都计；no-ShotSetup seed 守卫）。
+    #[cfg(all(test))]
+    s7b_shot_setup_segments: u64,
+    /// legacy `emit_shot_window_beat` 在 Probe 下的调用次数（必须 0）。
+    #[cfg(all(test))]
+    s7b_shot_setup_legacy_emits: u64,
+    /// 最近一次共享 ShotSetup 段的 `IntegrationReport`（Probe fixtures 读取）。
+    #[cfg(all(test))]
+    s7b_last_shot_setup_report: Option<motion::IntegrationReport>,
+    // S7B0A_TEST_ONLY_END
 }
 
 /// C1a S7a：发射/状态键用的四态驱动状态（与内部六类 [`SegmentState`] 分离）。
@@ -3497,6 +3527,17 @@ struct MatchState {
     transition: Option<Transition>,
     // P9：射门推进状态（carrier 距门过远时推进到射程再射；pass 推进后也可能进入带球）
     shot_setup: Option<ShotSetup>,
+    /// S7b-0a：ShotSetup 执行模式。`Off`（默认）= `a777521` legacy 臂逐位不变；
+    /// `Probe` = 测试注入的共享连续段（生产永不设置）。
+    shot_setup_mode: ShotSetupMode,
+    /// Probe 注入：carrier 槽位精确到达（0.25 m）。默认 false；Off 不读。
+    shot_setup_probe_carrier_precision: bool,
+    /// Probe 注入：legacy swept-light 10 Hz 语义开关。默认 false；Off 不读。
+    shot_setup_probe_swept_light: bool,
+    /// Probe 注入：swept-light 变异（正对照/变异测试；生产 `None`）。
+    shot_setup_probe_mutation: motion::SweptLightMutation,
+    /// Probe：非终结 entry 首段待发（清零 active 一次 + 静止 main）。
+    shot_setup_probe_entry_pending: bool,
     // P9：射门槽产向前传球后，该传球完成即接射门（pass → shoot/drive 桥接）
     shot_pending_after_pass: bool,
     // 犯规/纪律牌（本轮试点）：球员级黄牌（同人二黄→红罚下）、红牌/罚下；短冷却防连发
@@ -3617,6 +3658,14 @@ struct MatchState {
 /// 过度连发观感差且挤压槽位——>11 秒（11×TPF tick；2 Hz 下 22 tick）才允许下一次犯规。
 pub const FOUL_MIN_GAP_TICKS: u32 = 11 * TPF;
 
+/// S7b-0a：ShotSetup 执行模式（显式区分 Probe/C′ 与 Off；Off 为生产默认）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ShotSetupMode {
+    #[default]
+    Off,
+    Probe,
+}
+
 /// P9 射门推进（带球向球门推进）+ P29 起脚窗口。
 ///
 /// 两相状态（D1）：
@@ -3636,6 +3685,14 @@ struct ShotSetup {
     /// 进入窗口时的压迫桶（`shot_pressure_bucket`）——提交/未提交按**进入时**的压迫归桶，
     /// 供「无压窗口提交率 > 贴身窗口提交率」的方向性门使用。
     entry_pressure_bucket: usize,
+}
+
+/// S7b-0a：ShotSetup 创建后的 Probe 记账（Off 下为 no-op）。
+///
+/// 只在 Probe 模式置 `entry_pending`；终结路径（commit/tackle/foul）不会创建新的
+/// ShotSetup，故不会触发 entry 清零。
+fn note_shot_setup_created(st: &mut MatchState) {
+    st.shot_setup_probe_entry_pending = st.shot_setup_mode == ShotSetupMode::Probe;
 }
 
 impl ShotSetup {
@@ -3747,6 +3804,11 @@ impl MatchState {
             away_defenders,
             transition: None,
             shot_setup: None,
+            shot_setup_mode: ShotSetupMode::Off,
+            shot_setup_probe_carrier_precision: false,
+            shot_setup_probe_swept_light: false,
+            shot_setup_probe_mutation: motion::SweptLightMutation::None,
+            shot_setup_probe_entry_pending: false,
             shot_pending_after_pass: false,
             has_yellow: [false; 22],
             sent_off: [false; 22],
@@ -4986,27 +5048,74 @@ fn scheduler_advance(
             }
         }
         SegmentState::ShotSetup => {
-            // S3c 范围外：射门推进/起脚窗口仍 legacy 2Hz（S7 迁）。
-            // S7a 不动 ShotSetup/shot_expiry_flush 的 legacy 发射路径。
-            st.anchor_pending = false;
-            // shot_setup 可能从**非 decision 边界**的 finalize 进入（PassCaught 接射门槽）；
-            // legacy 推进只在 decision 边界发生，故本段必须止于下一个 decision 边界，
-            // 不能简单 `s + DECISION_DT`（否则相位漂移后整段永远不再决策）。
-            let next_d = next_decision_boundary_after(s);
-            let end = if next_d < dur { next_d } else { dur };
-            let dt = end - s;
-            integrate_or_legacy(st, s, dt);
             #[cfg(all(test))]
             {
-                st.beat_emit_source = 2;
+                st.motion_probe.s7b_shot_setup_segments += 1;
             }
-            emit_segment(st, events, s, None);
-            #[cfg(all(test))]
-            {
-                st.beat_emit_source = 0;
+            // S7b-0a：单一调度分派。Off = `a777521` legacy 臂逐位不变；
+            // Probe = 共享连续段唯一调用点（advance_shot_setup 的 legacy 体已 no-op）。
+            if st.shot_setup_mode == ShotSetupMode::Probe {
+                // shot_setup 可能从非 decision 边界进入；段止于下一个 decision/dur。
+                let next_d = next_decision_boundary_after(s);
+                let end = if next_d < dur { next_d } else { dur };
+                let dt = end - s;
+                let phase = if st.shot_setup_probe_entry_pending {
+                    st.shot_setup_probe_entry_pending = false;
+                    #[cfg(all(test))]
+                    {
+                        st.motion_probe.s7b_shot_setup_entry_decisions += 1;
+                    }
+                    ShotSetupSegmentPhase::Entry {
+                        zero_active_velocities: true,
+                    }
+                } else if st.shot_setup.as_ref().map_or(false, |x| x.in_window) {
+                    #[cfg(all(test))]
+                    {
+                        st.motion_probe.s7b_shot_setup_window_decisions += 1;
+                    }
+                    ShotSetupSegmentPhase::Window
+                } else {
+                    #[cfg(all(test))]
+                    {
+                        st.motion_probe.s7b_shot_setup_drive_decisions += 1;
+                    }
+                    ShotSetupSegmentPhase::Drive
+                };
+                let _ = integrate_shot_setup_segment(
+                    st,
+                    events,
+                    s,
+                    dt,
+                    phase,
+                    st.shot_setup_probe_carrier_precision,
+                    st.shot_setup_probe_swept_light,
+                    st.shot_setup_probe_mutation,
+                );
+                st.motion_valid = true;
+                advance_segment_clock(s + dt, dur)
+            } else {
+                // S3c 范围外：射门推进/起脚窗口仍 legacy 2Hz（S7 迁）。
+                // S7a 不动 ShotSetup/shot_expiry_flush 的 legacy 发射路径。
+                st.anchor_pending = false;
+                // shot_setup 可能从**非 decision 边界**的 finalize 进入（PassCaught 接射门槽）；
+                // legacy 推进只在 decision 边界发生，故本段必须止于下一个 decision 边界，
+                // 不能简单 `s + DECISION_DT`（否则相位漂移后整段永远不再决策）。
+                let next_d = next_decision_boundary_after(s);
+                let end = if next_d < dur { next_d } else { dur };
+                let dt = end - s;
+                integrate_or_legacy(st, s, dt);
+                #[cfg(all(test))]
+                {
+                    st.beat_emit_source = 2;
+                }
+                emit_segment(st, events, s, None);
+                #[cfg(all(test))]
+                {
+                    st.beat_emit_source = 0;
+                }
+                st.motion_valid = false;
+                advance_segment_clock(s + dt, dur)
             }
-            st.motion_valid = false;
-            advance_segment_clock(s + dt, dur)
         }
         _ => {
             let dt = continuous_segment_dt(st, s, dur);
@@ -8531,6 +8640,35 @@ fn integrate_continuous_segment(
     kind: SegmentState,
     suppress_beat: bool,
 ) {
+    integrate_continuous_segment_ex(
+        st, events, s, dt, kind, suppress_beat, false, false,
+    )
+}
+
+/// [`integrate_continuous_segment`] 的显式开关形态（S7b-0a）。
+///
+/// 生产调用方一律 `carrier_precision=false, swept_light=false`；`Probe` 只通过
+/// ShotSetup 共享段注入。非 ShotSetup kind 的 `swept_light=true` 是合同错误（swept-light
+/// 只定义在 ShotSetup 共享段），用 debug 断言钉住。
+#[allow(clippy::too_many_arguments)]
+fn integrate_continuous_segment_ex(
+    st: &mut MatchState,
+    events: &mut Vec<Event>,
+    s: f64,
+    dt: f64,
+    kind: SegmentState,
+    suppress_beat: bool,
+    carrier_precision: bool,
+    swept_light: bool,
+) {
+    debug_assert!(
+        !swept_light,
+        "swept_light 只在 ShotSetup 共享段实现；非 ShotSetup 段必须 false"
+    );
+    debug_assert!(
+        !carrier_precision,
+        "carrier_precision 只在 ShotSetup Probe 使用；非 ShotSetup 段必须 false"
+    );
     let before_pos = st.pos;
     let start_m: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].pos_m);
     let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
@@ -8582,6 +8720,10 @@ fn integrate_continuous_segment(
             }
         }
         SegmentState::OpenPlay | SegmentState::ShotSetup => {}
+    }
+    // S7b-0a：carrier_precision 默认 false；只有 Probe 注入会打开。
+    if carrier_precision && st.carrier >= 0 && (st.carrier as usize) < 22 {
+        precision[st.carrier as usize] = true;
     }
     let ball_start = match kind {
         SegmentState::Loose => st.loose.as_ref().map(|l| l.pos),
@@ -8841,6 +8983,409 @@ fn emit_segment(st: &mut MatchState, events: &mut Vec<Event>, s: f64, dt: Option
     }
 }
 
+/// S7b-0a：ShotSetup 共享生产段的相位。
+///
+/// - `Entry`：非终结进入 ShotSetup / drive→window 的首段；`zero_active_velocities=true`
+///   时 active 速度清零恰好一次，main 静止（speed 0）。
+/// - `Drive`：推进相连续段；main speed = `CARRIER_SPEED_MS`（5.0）。
+/// - `Window`：起脚窗口连续段；main speed = 0.0。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShotSetupSegmentPhase {
+    Entry { zero_active_velocities: bool },
+    Drive,
+    Window,
+}
+
+/// S7b-0a（测试构建）：把 0.1 s 子步 `IntegrationReport` 聚合为段级 gate-bearing 读数。
+///
+/// `IntegrationReport` 的 `min_*` 字段是「本调用内」的读数；S7b-0b 需要**段级**值，
+/// 因此共享段函数在测试构建里按字段累加/取极值。生产构建不编译本函数。
+#[cfg(all(test))]
+fn s7b0a_accumulate_report(
+    acc: &mut motion::IntegrationReport,
+    rep: &motion::IntegrationReport,
+) {
+    acc.prediction_pairs += rep.prediction_pairs;
+    acc.prediction_corrections += rep.prediction_corrections;
+    acc.prediction_clipped += rep.prediction_clipped;
+    acc.prediction_extra_rounds += rep.prediction_extra_rounds;
+    acc.prediction_wall_margin_triggers += rep.prediction_wall_margin_triggers;
+    acc.prediction_line_directions += rep.prediction_line_directions;
+    acc.prediction_extra_pair_scans += rep.prediction_extra_pair_scans;
+    acc.max_prediction_bias_mps = acc.max_prediction_bias_mps.max(rep.max_prediction_bias_mps);
+    acc.min_separation_margin_m = acc.min_separation_margin_m.min(rep.min_separation_margin_m);
+    acc.min_wall_separation_margin_m = acc
+        .min_wall_separation_margin_m
+        .min(rep.min_wall_separation_margin_m);
+    acc.projection_triggers += rep.projection_triggers;
+    acc.projection_first += rep.projection_first;
+    acc.projection_later += rep.projection_later;
+    acc.projection_corrections += rep.projection_corrections;
+    acc.projection_clipped += rep.projection_clipped;
+    acc.max_projection_correction_m = acc
+        .max_projection_correction_m
+        .max(rep.max_projection_correction_m);
+    acc.constraint_infeasible_count += rep.constraint_infeasible_count;
+    acc.boundary_infeasible_count += rep.boundary_infeasible_count;
+    acc.projection_trigger_examples
+        .extend(rep.projection_trigger_examples.iter().copied());
+    acc.infeasible.extend(rep.infeasible.iter().copied());
+}
+
+/// S7b-0a：carrier-only 名义终点（`planned_end_m`；测试读数）。
+///
+/// 与生产段同一积分器/参数（`extra_iters=6`、`wall_tangent_fix=true`），但只激活
+/// carrier → 无同队预测/投影，得到 gate 2 的 `planned_end_x`。Entry 不积分。
+#[cfg(all(test))]
+#[allow(clippy::too_many_arguments)]
+fn shot_setup_carrier_only_nominal_end(
+    start: &[motion::MotionState; 22],
+    targets: &[Option<Target>; 22],
+    carrier: i32,
+    carrier_mode: motion::MotionMode,
+    carrier_precision: bool,
+    dt: f64,
+    phase: ShotSetupSegmentPhase,
+) -> (f64, f64) {
+    let cid = carrier as usize;
+    if matches!(phase, ShotSetupSegmentPhase::Entry { .. }) || dt <= 1e-12 {
+        return start[cid].pos_m;
+    }
+    // 生产段对无目标球员不积分；名义载体目标必须存在，否则终点就是起点。
+    let Some(target) = targets[cid] else {
+        return start[cid].pos_m;
+    };
+    let mut states = *start;
+    // 生产段在积分前套用 `target_mode`（carrier 通常 Hold，cap 5.0）。
+    states[cid].mode = carrier_mode;
+    let mut active = [false; 22];
+    active[cid] = true;
+    let mut only = [None; 22];
+    only[cid] = Some(target);
+    let mut precision = [false; 22];
+    precision[cid] = carrier_precision;
+    let mut remaining = dt.max(0.0);
+    while remaining > 1e-12 {
+        let step = remaining.min(motion::SIM_DT);
+        let _ = motion::integrate_substeps_masked_ex_flags(
+            &mut states,
+            step,
+            &only,
+            &active,
+            &precision,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+            motion::SolverSegmentFlags::default(),
+        );
+        remaining -= step;
+    }
+    states[cid].pos_m
+}
+
+/// S7b-0a：**ShotSetup 共享生产段函数**（Off 不经过；Probe 的唯一运动/发射路径）。
+///
+/// 拥有 v12 §4.1/§4.3 的合同：
+/// - 5×`SIM_DT` 子步连续积分（all active、`extra_iters=6`、`wall_tangent_fix=true`）；
+/// - main pre→post（drive speed 5.0 / window speed 0.0 / entry speed 0.0）；
+/// - movers 从生产段末提交（不是 legacy `beat_movers_main`）；
+/// - 段末球 = post-separation carrier（`ball_post`）；
+/// - `anchor_pending` 由实际 main 消费；`last_emit` 更新；`motion_valid=true`；
+/// - 唯一 beat 由 `emit_segment` 以 `dt=Some(segment_dt)` 发射；不调用
+///   `emit_shot_window_beat`，不产生第二条 beat；
+/// - 非终结 Entry 清零 active 速度恰好一次（`zero_active_velocities`）。
+///
+/// 返回 `IntegrationReport`（测试读数；生产调用方可忽略）。
+#[allow(clippy::too_many_arguments)]
+fn integrate_shot_setup_segment(
+    st: &mut MatchState,
+    events: &mut Vec<Event>,
+    s: f64,
+    dt: f64,
+    phase: ShotSetupSegmentPhase,
+    carrier_precision: bool,
+    swept_light: bool,
+    mutation: motion::SweptLightMutation,
+) -> motion::IntegrationReport {
+    #[cfg(all(test))]
+    {
+        st.motion_probe.s7b_shot_setup_shared_calls += 1;
+    }
+    let before_pos = st.pos;
+    let start_m: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].pos_m);
+    let start_motion: [motion::MotionState; 22] = st.motion;
+    let active: [bool; 22] = std::array::from_fn(|i| !st.sent_off[i]);
+    let carrier = st.carrier;
+    let carrier_ok =
+        carrier >= 0 && (carrier as usize) < 22 && !st.sent_off[carrier as usize];
+    // 非终结 Entry：active 清零一次（commit/tackle/foul 走各自的终结路径，不经过这里）。
+    if matches!(
+        phase,
+        ShotSetupSegmentPhase::Entry {
+            zero_active_velocities: true
+        }
+    ) {
+        for id in 0..22usize {
+            if active[id] {
+                st.motion[id].vel_mps = (0.0, 0.0);
+            }
+        }
+        #[cfg(all(test))]
+        {
+            st.motion_probe.s7b_shot_setup_entry_zeroings += 1;
+        }
+    }
+    for id in 0..22usize {
+        st.motion[id].mode = st.target_mode[id];
+    }
+    let precision = [false; 22];
+    let integrate = !matches!(phase, ShotSetupSegmentPhase::Entry { .. }) && dt > 1e-12;
+    let mut last_report = motion::IntegrationReport::default();
+    let mut substep_min_m = f64::INFINITY;
+    // S7b-0a 分解读数必须跨全部子步累加（每个 solver 调用的 report 只覆盖 0.1 s）。
+    #[cfg(all(test))]
+    let mut total_separation_push_dx = 0.0f64;
+    #[cfg(all(test))]
+    let mut segment_report = {
+        let mut r = motion::IntegrationReport::default();
+        r.min_separation_margin_m = f64::INFINITY;
+        r.min_wall_separation_margin_m = f64::INFINITY;
+        r
+    };
+    if integrate {
+        let mut remaining = dt.max(0.0);
+        while remaining > 1e-12 {
+            let step = remaining.min(motion::SIM_DT);
+            let before_vel: [(f64, f64); 22] =
+                std::array::from_fn(|i| st.motion[i].vel_mps);
+            let before_m: [(f64, f64); 22] =
+                std::array::from_fn(|i| st.motion[i].pos_m);
+            let rep = motion::integrate_substeps_masked_ex_flags(
+                &mut st.motion,
+                step,
+                &st.targets,
+                &active,
+                &precision,
+                motion::SEPARATION_PREDICT_EXTRA_ITERS,
+                true,
+                motion::SolverSegmentFlags {
+                    probe_carrier: carrier,
+                    carrier_precision,
+                },
+            );
+            record_continuous_report(
+                st,
+                s + (dt - remaining),
+                &rep,
+                &before_vel,
+                &before_m,
+                &active,
+            );
+            let (dmin, _) = motion::min_same_team_separation_m(&st.motion, &active);
+            substep_min_m = substep_min_m.min(dmin);
+            #[cfg(all(test))]
+            {
+                total_separation_push_dx += rep.separation_push_dx;
+                s7b0a_accumulate_report(&mut segment_report, &rep);
+            }
+            last_report = rep;
+            remaining -= step;
+        }
+    } else {
+        let (dmin, _) = motion::min_same_team_separation_m(&st.motion, &active);
+        substep_min_m = dmin;
+    }
+
+    // legacy swept-light（默认关闭）：在 0.5 s 段区间上按 12 %/0.5 份额修正。
+    // gate-2(b) 的 actual 端点取**豁免前**的 post-projection x（R1 仍用 raw post-sweep y）。
+    #[cfg(all(test))]
+    let pre_sweep_carrier_pos = if carrier_ok {
+        Some(st.motion[carrier as usize].pos_m)
+    } else {
+        None
+    };
+    #[cfg(all(test))]
+    let mut swept_outcome: Option<motion::SweptLightOutcome> = None;
+    if swept_light {
+        let outcome = motion::apply_legacy_swept_light_segment(
+            &start_motion,
+            &mut st.motion,
+            &st.targets,
+            &active,
+            carrier,
+            dt,
+            substep_min_m,
+            mutation,
+        );
+        #[cfg(all(test))]
+        {
+            swept_outcome = Some(outcome);
+        }
+        #[cfg(not(test))]
+        {
+            let _ = outcome;
+        }
+    }
+
+    // 段末投影：玩家 = motion 权威；球 = post-separation carrier。
+    for id in 0..22usize {
+        let p_m = st.motion[id].pos_m;
+        st.pos_m[id] = p_m;
+        st.pos[id] = motion::metric::m_to_norm(p_m);
+    }
+    if carrier_ok {
+        set_ball_pos_norm(st, st.pos[carrier as usize]);
+    }
+
+    // movers：生产段末提交（排除 carrier / 罚下 / 无 target / 位移 ≤ 1e-3）。
+    let mut movers: Vec<Mover> = Vec::new();
+    for id in 0..22usize {
+        if st.sent_off[id] || (carrier_ok && id == carrier as usize) {
+            continue;
+        }
+        if st.targets[id].is_none() {
+            continue;
+        }
+        let end_m = st.motion[id].pos_m;
+        if !mover_moved_enough(start_m[id], end_m) {
+            continue;
+        }
+        let to = motion::metric::m_to_norm(end_m);
+        movers.push(Mover {
+            id: id as i32,
+            from_x: before_pos[id].0,
+            from_y: before_pos[id].1,
+            to_x: to.0,
+            to_y: to.1,
+            speed: st.target_mode[id].speed_cap(),
+            action: st.target_action[id].as_str().to_string(),
+        });
+    }
+
+    // main：pre→post（drive 5.0 / window 0.0 / entry 0.0）；Probe 首段零位移也发。
+    let main = if carrier_ok {
+        let cid = carrier as usize;
+        let to = motion::metric::m_to_norm(st.motion[cid].pos_m);
+        Some(MainAction {
+            subject: carrier,
+            x: before_pos[cid].0,
+            y: before_pos[cid].1,
+            x2: to.0,
+            y2: to.1,
+            speed: match phase {
+                ShotSetupSegmentPhase::Drive => CARRIER_SPEED_MS,
+                _ => 0.0,
+            },
+            touch_freq: 1.5,
+        })
+    } else {
+        None
+    };
+    let emitted_main_ball = main.is_some();
+    if let Some(m) = &main {
+        st.last_emitted[m.subject as usize] = (m.x2, m.y2);
+    }
+    for m in &movers {
+        st.last_emitted[m.id as usize] = (m.to_x, m.to_y);
+    }
+    // 按 `set_pending_beat` 的合并合同处理同边界已存在的 beat（不丢弃 prior movers）。
+    st.set_pending_beat(main, None, movers);
+    if emitted_main_ball {
+        note_main_ball_emitted(st);
+    }
+    st.motion_valid = true;
+    st.shot_setup_probe_entry_pending = false;
+    #[cfg(all(test))]
+    {
+        st.motion_probe.s7b_shot_setup_beats += 1;
+    }
+
+    // ---- S7b-0a 测试读数（`--lib` probe/gate 用；生产构建不编译）----
+    #[cfg(all(test))]
+    {
+        // 段级 gate-bearing 聚合 + 最后一子步的 pre/post 投影端点。
+        segment_report.pre_projection_predicted_end =
+            last_report.pre_projection_predicted_end;
+        segment_report.post_projection_projected_end =
+            last_report.post_projection_projected_end;
+        segment_report.ball_post = Some(st.ball_m);
+        segment_report.min_swept_substep_m = substep_min_m;
+        if !integrate {
+            let (ep, _) = motion::min_same_team_separation_m(&st.motion, &active);
+            segment_report.min_separation_margin_m = ep - SAME_TEAM_MIN_DIST_M;
+            segment_report.min_wall_separation_margin_m = ep - SAME_TEAM_MIN_DIST_M;
+        }
+        if let Some(outcome) = swept_outcome {
+            segment_report.swept_light_applied = outcome.applied;
+            segment_report.swept_light_share = outcome.share;
+            segment_report.swept_pre_share_correction_m = outcome.pre_share_correction_m;
+            segment_report.swept_pre_share_vec = Some(outcome.pre_share_vec);
+            segment_report.swept_carrier_applied_delta = Some(outcome.carrier_applied_delta);
+            segment_report.swept_fallback_0_5_observed = outcome.fallback_0_5_observed;
+            segment_report.min_swept_separation_m = outcome.min_swept_m;
+            segment_report.swept_interval_min_m = outcome.min_swept_m;
+            segment_report.endpoint_min_separation_margin_m = outcome.endpoint_min_margin_m;
+            segment_report.swept_endpoint_min_margin_m = outcome.endpoint_min_margin_m;
+        } else {
+            let (dmin, _) =
+                motion::min_swept_separation_segment_m(&start_motion, &st.motion, &active);
+            let (ep, _) = motion::min_same_team_separation_m(&st.motion, &active);
+            segment_report.min_swept_separation_m = dmin;
+            segment_report.swept_interval_min_m = dmin;
+            segment_report.endpoint_min_separation_margin_m = ep - SAME_TEAM_MIN_DIST_M;
+            segment_report.swept_endpoint_min_margin_m = ep - SAME_TEAM_MIN_DIST_M;
+        }
+        if carrier_ok {
+            let cid = carrier as usize;
+            let dir = if st.possession == 0 { 1.0 } else { -1.0 };
+            let start_x = start_motion[cid].pos_m.0;
+            // gate-2(b) 一致性用**豁免前**的 post-projection x；R1/R1_total 仍用
+            // raw post-sweep y（v12 §8.7 的两种算子不互换）。
+            let actual_x = if swept_light {
+                pre_sweep_carrier_pos
+                    .map(|p| p.0)
+                    .unwrap_or(st.motion[cid].pos_m.0)
+            } else {
+                st.motion[cid].pos_m.0
+            };
+            let predicted_x = last_report
+                .pre_projection_predicted_end
+                .unwrap_or(st.motion[cid].pos_m)
+                .0;
+            let planned_end = shot_setup_carrier_only_nominal_end(
+                &start_motion,
+                &st.targets,
+                carrier,
+                st.target_mode[cid],
+                carrier_precision,
+                dt,
+                phase,
+            );
+            let actual_dx = dir * (actual_x - start_x);
+            let planned_dx = dir * (planned_end.0 - start_x);
+            let predicted_dx = dir * (predicted_x - start_x);
+            segment_report.sep_dx_internal = predicted_dx - planned_dx;
+            segment_report.sep_dx_endpoint = actual_dx - planned_dx;
+            segment_report.sep_dx_internal_recorded = true;
+            segment_report.separation_push_dx = total_separation_push_dx * dir;
+            // 分解（report-only）：即时层 2 推送 vs 跨子步传播/目标响应重分配的残差。
+            // 定义字段仍是 `sep_dx_internal`；这里保证 `internal = push − realloc`。
+            segment_report.reallocation_dx =
+                segment_report.separation_push_dx - segment_report.sep_dx_internal;
+        }
+        st.motion_probe.s7b_last_shot_setup_report = Some(segment_report.clone());
+    }
+
+    emit_segment(st, events, s, Some(dt));
+    #[cfg(all(test))]
+    {
+        segment_report
+    }
+    #[cfg(not(test))]
+    {
+        last_report
+    }
+}
+
 /// 旧 `tick` 函数体（S2a 原样保留；由 [`tick`] 包装并在尾部建桥）。
 ///
 /// `obs` 只被**透传**给下游 emit/finalize 提交点，本函数自身不读它做任何判断
@@ -8883,6 +9428,7 @@ fn tick_inner(
         let target = sample_shot_target(rng);
         let already_in_range = dist <= target;
         st.shot_setup = Some(ShotSetup::new(target, already_in_range));
+        note_shot_setup_created(st);
         if already_in_range {
             enter_shot_window(st, dist);
         }
@@ -10606,6 +11152,10 @@ fn enter_shot_window(st: &mut MatchState, dist_m: f64) {
 /// 起脚窗口的过渡 beat（主 beat 落在 carrier 当前点，无位移）：进窗口 tick 与「转」tick 的
 /// 通用输出，保持 tick 有 beat（beat 间隙契约）。
 fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut Vec<Event>, t: f64) {
+    #[cfg(all(test))]
+    {
+        st.motion_probe.s7b_shot_setup_legacy_emits += 1;
+    }
     let carrier = st.carrier;
     let p = st.pos[carrier as usize];
     set_ball_pos_norm(st, p); // 队形目标读球位；须在 compute_mover_candidates 之前（保持重构前顺序）
@@ -10638,6 +11188,37 @@ fn advance_shot_setup(
     t: f64,
     obs: &mut observation::BehaviorObservationRecorder,
 ) {
+    // S7b-0a：Probe 注入点（v12 §5.2 step 0）。legacy drive/window 体整体 no-op：
+    // 不产 `emit_shot_window_beat`、不做第二 movement/beat；共享连续段由
+    // `scheduler_advance` 的 ShotSetup 臂调用一次。生产默认 Off，不进本分支。
+    if st.shot_setup_mode == ShotSetupMode::Probe {
+        // `--lib` probe 可以预先设置 candidate targets；未设置时给一个 legacy 等价
+        // 的 x-only 名义步长目标，保证 Probe 路径可执行（不消费 RNG）。该 fallback
+        // 是**测试构建**的注入逻辑；默认（非 test）构建的 Probe 分支是纯 no-op。
+        #[cfg(all(test))]
+        {
+            if let Some(s) = st.shot_setup.as_ref() {
+                let carrier = st.carrier;
+                if carrier >= 0
+                    && (carrier as usize) < 22
+                    && !st.sent_off[carrier as usize]
+                    && st.targets[carrier as usize].is_none()
+                {
+                    let p_m = st.pos_m[carrier as usize];
+                    let dir = if st.possession == 0 { 1.0 } else { -1.0 };
+                    let rem = (dist_to_goal_m(st, carrier) - s.target_dist).max(0.0);
+                    let step = rem.min(CARRIER_SPEED_MS * DECISION_DT);
+                    let target =
+                        motion::metric::clamp_to_pitch_m((p_m.0 + dir * step, p_m.1));
+                    st.targets[carrier as usize] = Some(Target { pos_m: target });
+                    st.target_action[carrier as usize] = ActionKind::Run;
+                    st.target_mode[carrier as usize] = MotionMode::Hold;
+                }
+            }
+        }
+        let _ = (rng, events, t, obs);
+        return;
+    }
     if st.shot_setup.as_ref().map_or(false, |s| s.in_window) {
         shot_window_plan(st, rng, events, t, obs);
         return;
@@ -11192,6 +11773,7 @@ fn finalize_highlight(
                 // P29 D1：已到射程 → 进入起脚窗口（不直接射）；否则带球推进到射程
                 let already_in_range = dist <= target;
                 st.shot_setup = Some(ShotSetup::new(target, already_in_range));
+                note_shot_setup_created(st);
                 if already_in_range {
                     enter_shot_window(st, dist);
                 }
@@ -26467,12 +27049,21 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             let end = body[1..].find("\nfn ").map(|k| k + 1).unwrap_or(body.len());
             &body[..end]
         };
-        for f in ["integrate_open_play_segment", "integrate_continuous_segment"] {
+        // S7b-0a：连续状态段函数体在 `integrate_continuous_segment_ex`（
+        // `integrate_continuous_segment` 只是 Off/default 薄包装）；谓词仍需在该体内。
+        for f in [
+            "integrate_open_play_segment",
+            "integrate_continuous_segment_ex",
+        ] {
             assert!(
                 fn_body(f).contains("mover_moved_enough("),
                 "{f} 未使用统一的 ε_move 谓词 mover_moved_enough"
             );
         }
+        assert!(
+            fn_body("integrate_continuous_segment").contains("integrate_continuous_segment_ex("),
+            "integrate_continuous_segment 必须委托到 _ex（Off/default 薄包装）"
+        );
     }
 
     /// movers-only beat 不推进 epoch、不清 `last_emit`。
@@ -29877,6 +30468,1726 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             guard_probe.max_loose_stale_ticks,
             pass,
             shot
+        );
+    }
+
+    // ===================== C1a S7b-0a 行为保留 refactor：identity / enabled path =====================
+    //
+    // 预注册：`openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md` §4/§12。
+    // Off/default 的**主判据**是全流 sha256 等于 `a777521`（8 S3C + seed42/300 s +
+    // seed401/5400 s）；下面的 fixture 测试是 identity 的具名补充。任何一条红 => STOP。
+
+    /// 预注册前（`fcd1e88`，engine 与 `a777521` 逐字节相同）实测的 seed42/300 s 全流。
+    const S7B0A_SEED42_300_SHA256: &str =
+        "bde5c2e744494821c2e4106d325ee5dc7aeb2bd4ecb5eff4b7e60c44fc3befba";
+    const S7B0A_SEED42_300_COUNTS: (usize, usize) = (1878, 1816);
+    const S7B0A_SEED42_300_RNG_SHA256: &str =
+        "3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980";
+    /// 预注册前实测的 seed401/5400 s 全流。
+    const S7B0A_SEED401_5400_SHA256: &str =
+        "4cf14e3fd1148ffabf4cb5bb00996cf28de16d5e9b5d2b974094590ca9c15e53";
+    const S7B0A_SEED401_5400_COUNTS: (usize, usize) = (33348, 32310);
+    const S7B0A_SEED401_5400_RNG_SHA256: &str =
+        "c7883b532211d6443658ac6baecb0623752316bd974725724847ede7b3bbe817";
+    /// 构造零-ShotSetup seed（5 decisions）全流基线；由 refactor 前树
+    ///（`fcd1e88`/engine=`a777521`）同 fixture 实测。
+    const S7B0A_NO_SHOT_SETUP_SEED_SHA256: &str =
+        "25be327edbfcc7ebfc1ce5a6f2aeb9b8c54204e315cafc21df018d15d08a92e2";
+    /// fixture identity 基线（refactor 前树 `fcd1e88` 同 fixture 实测）：
+    /// 非 ShotSetup kind 的状态+事件 fingerprint。
+    ///
+    /// 复现：`git worktree add --detach <tmp> fcd1e88`；在 base 树加同名 fixture
+    /// （`s7b0a_base_identity_record`，`--ignored --nocapture`）打印这些值。
+    /// `fcd1e88` 的 engine 与 `a777521` 逐字节相同（`git rev-parse` 已验证）。
+    const S7B0A_BASE_KIND_FP: [(&str, &str); 5] = [
+        (
+            "OpenPlay",
+            "2d86214526a304263c2991b7c395ca09879731c470756581aeba66edacab1275",
+        ),
+        (
+            "Highlight",
+            "eaf580a3f2053dc20d47b45016f939435101c298b21b2ab2d9609cb1dd810597",
+        ),
+        (
+            "Loose",
+            "e6ec20e9f9a3a2ad8a38c7f3c273e0ed9a3c7a9063cb3b423b0307dd0eff344a",
+        ),
+        (
+            "DeadBall",
+            "ee69eecf6eb1a506d0d174c41fceec4e5974209f278f90f54b0fbd5a2cfa877f",
+        ),
+        (
+            "RestartPrep",
+            "680810db8f3e8bec155fc1696047c40bc342a86e82eee9d4e283b9b5a5a7a900",
+        ),
+    ];
+    const S7B0A_BASE_CLOSE_FP: &str =
+        "76fc317f0e55ff335a30d6eba463d62c04014a1b5c784871c7aa547b1d953115";
+    const S7B0A_BASE_STEADY_MOTION_FP: &str =
+        "1e34f8f0f83cc563e4500fe9788c7645f43187f5b1e754bdb09d7ba4171e79ad";
+    const S7B0A_BASE_STEADY_GATE_FP: &str =
+        "188c783356d24eb902cfa7201415f1243b90dfd3347d1569f9f82f14d4315b4f";
+    const S7B0A_BASE_SHOT_OFF_FP: &str =
+        "ae7474cc31952b3bd76e55c5cbe4d3f354e3c4b04e60903b55454dc169d38372";
+
+    /// 全员 hold + 指定 id 向 +x 移动 2 m（与 refactor 前基线 fixture 同构）。
+    fn s7b0a_moving_player(st: &mut MatchState, id: usize) {
+        s7b0a_hold_targets_with_carrier(st, None);
+        let p = st.motion[id].pos_m;
+        st.targets[id] = Some(Target {
+            pos_m: (p.0 + 2.0, p.1),
+        });
+        st.target_mode[id] = MotionMode::Hold;
+        st.target_action[id] = ActionKind::Run;
+    }
+
+    /// S7b-0a 夹具用的稳定 22 人状态：全员在网格上（相邻 >2.2m），carrier=8。
+    fn s7b0a_grid_state() -> MatchState {
+        let mut st = s3c_match_state();
+        for id in 0..22usize {
+            let x = 0.18 + (id % 11) as f64 * 0.055;
+            let y = 0.18 + (id / 11) as f64 * 0.28 + (id % 4) as f64 * 0.11;
+            set_player_pos_norm(&mut st, id, (x, y));
+        }
+        st.carrier = 8;
+        st.possession = 0;
+        st.shot_setup = None;
+        st.highlight = None;
+        st.loose = None;
+        st.dead_ball = None;
+        st.restart_prep = None;
+        st.targets = [None; 22];
+        st.target_action = [ActionKind::Run; 22];
+        st.target_mode = [MotionMode::Run; 22];
+        st.anchor_pending = true;
+        st.motion_valid = false;
+        let ball = st.pos[8];
+        set_ball_pos_norm(&mut st, ball);
+        st
+    }
+
+    /// 全员 hold 目标；carrier 目标设为 `target_m`（米制 x，y 保持当前）。
+    fn s7b0a_hold_targets_with_carrier(st: &mut MatchState, target_m: Option<(f64, f64)>) {
+        for id in 0..22usize {
+            st.targets[id] = Some(Target {
+                pos_m: st.motion[id].pos_m,
+            });
+            st.target_action[id] = ActionKind::Run;
+            st.target_mode[id] = MotionMode::Run;
+        }
+        if let Some(t) = target_m {
+            if st.carrier >= 0 && (st.carrier as usize) < 22 {
+                let c = st.carrier as usize;
+                st.targets[c] = Some(Target { pos_m: t });
+                st.target_action[c] = ActionKind::Run;
+                st.target_mode[c] = MotionMode::Hold;
+            }
+        }
+    }
+
+    /// 状态 Debug 串（与 refactor 前树 `s7b0a_base_fp` 同一字段集合）。
+    fn s7b0a_state_string(st: &MatchState) -> String {
+        format!(
+            "pos={:?};pos_m={:?};ball={:?};ball_m={:?};ball_motion={:?};motion={:?};\
+             targets={:?};action={:?};mode={:?};pending={:?};anchor={};last_emit={};\
+             motion_valid={};open_anchor={}",
+            st.pos,
+            st.pos_m,
+            st.ball_pos,
+            st.ball_m,
+            st.ball_motion,
+            st.motion,
+            st.targets,
+            st.target_action,
+            st.target_mode,
+            st.pending_beat,
+            st.anchor_pending,
+            st.last_emit.is_some(),
+            st.motion_valid,
+            st.open_play_main_anchor_pending,
+        )
+    }
+
+    /// 状态 fingerprint（与 refactor 前树同一字段集合；Debug 串再 sha256）。
+    fn s7b0a_state_fingerprint(st: &MatchState) -> String {
+        sha256_hex(s7b0a_state_string(st).as_bytes())
+    }
+
+    /// 状态+事件 fingerprint（与 refactor 前树 `s7b0a_base_fp` 逐位同口径）。
+    fn s7b0a_combined_fingerprint(st: &MatchState, events: &[Event]) -> String {
+        sha256_hex(
+            format!(
+                "{}\0{}",
+                s7b0a_state_string(st),
+                events_to_json(events)
+            )
+            .as_bytes(),
+        )
+    }
+
+    /// 现有 gate-bearing 字段的具名 fingerprint（与 `fcd1e88` 基线同口径；不含新增字段）。
+    fn s7b0a_gate_fingerprint(rep: &motion::IntegrationReport) -> String {
+        let gate: [u64; 14] = [
+            rep.projection_triggers,
+            rep.constraint_infeasible_count,
+            rep.min_separation_margin_m.to_bits(),
+            rep.min_wall_separation_margin_m.to_bits(),
+            rep.prediction_pairs,
+            rep.prediction_corrections,
+            rep.prediction_clipped,
+            rep.prediction_extra_rounds,
+            rep.prediction_line_directions,
+            rep.max_prediction_bias_mps.to_bits(),
+            rep.projection_corrections,
+            rep.projection_clipped,
+            rep.max_projection_correction_m.to_bits(),
+            rep.boundary_infeasible_count,
+        ];
+        sha256_hex(format!("{gate:?}").as_bytes())
+    }
+
+    fn s7b0a_events_fingerprint(events: &[Event]) -> String {
+        sha256_hex(events_to_json(events).as_bytes())
+    }
+
+    fn s7b0a_rng_sequence_sha(probe: &MotionProbe) -> String {
+        let mut bytes = Vec::new();
+        for &(t, st) in &probe.decision_rng_after {
+            bytes.extend_from_slice(&t.to_bits().to_be_bytes());
+            bytes.extend_from_slice(&st.to_be_bytes());
+        }
+        sha256_hex(&bytes)
+    }
+
+    /// identity #1：非 ShotSetup kind（OpenPlay/Highlight/Loose/DeadBall/RestartPrep）
+    /// 的连续段在 Off/default 标志下逐位相同。
+    #[test]
+    fn s7b0a_identity_non_shot_setup_kinds() {
+        let kinds = [
+            SegmentState::OpenPlay,
+            SegmentState::Highlight,
+            SegmentState::Loose,
+            SegmentState::DeadBall,
+            SegmentState::RestartPrep,
+        ];
+        for kind in kinds {
+            let build = || {
+                let mut st = s7b0a_grid_state();
+                match kind {
+                    SegmentState::OpenPlay => {}
+                    SegmentState::Highlight => {
+                        let anchor = st.pos[8];
+                        st.carrier = -1;
+                        st.highlight = Some(s4_test_highlight(
+                            0.5,
+                            1.0,
+                            vec![(8, anchor)],
+                            HighlightOutcome::PassLost {
+                                land: anchor,
+                                dir: (0.0, 0.0),
+                            },
+                        ));
+                    }
+                    SegmentState::Loose => {
+                        st.carrier = -1;
+                        st.loose = Some(LooseBall {
+                            pos: st.ball_pos,
+                            dir: (0.1, 0.0),
+                            speed: 1.0,
+                            chaser: 15,
+                            ticks: 0,
+                            stale_ticks: 0,
+                            battle: None,
+                        });
+                    }
+                    SegmentState::DeadBall => {
+                        st.carrier = -1;
+                        st.dead_ball = Some(DeadBall {
+                            goal: false,
+                            remaining: 10,
+                            preparing: true,
+                            kickoff_id: 5,
+                            kicked: false,
+                            receiver: 5,
+                            kickoff_end: 0.0,
+                        });
+                    }
+                    SegmentState::RestartPrep => {
+                        st.carrier = -1;
+                        st.restart_prep = Some(RestartPrep {
+                            player: 5,
+                            target: (0.5, 0.5),
+                            stand: (0.5, 0.5),
+                            kind: RestartKind::ThrowIn,
+                            ticks: 0,
+                        });
+                    }
+                    SegmentState::ShotSetup => unreachable!(),
+                }
+                // 与 refactor 前基线 fixture 同构：8 号移动 2 m（非静止空转）。
+                s7b0a_moving_player(&mut st, 8);
+                st
+            };
+            let mut a = build();
+            let mut b = build();
+            let mut ev_a = Vec::new();
+            let mut ev_b = Vec::new();
+            if kind == SegmentState::OpenPlay {
+                // OpenPlay 的生产段函数是 `integrate_open_play_segment`（S7b-0a 不动）。
+                integrate_open_play_segment(&mut a, &mut ev_a, 0.5, 0.5);
+                integrate_open_play_segment(&mut b, &mut ev_b, 0.5, 0.5);
+            } else {
+                integrate_continuous_segment(&mut a, &mut ev_a, 0.5, 0.5, kind, false);
+                // Off/default 明确传 false/false 的等价入口（共享段包装）。
+                integrate_continuous_segment_ex(
+                    &mut b, &mut ev_b, 0.5, 0.5, kind, false, false, false,
+                );
+            }
+            let want = S7B0A_BASE_KIND_FP
+                .iter()
+                .find(|(name, _)| *name == format!("{kind:?}"))
+                .map(|(_, fp)| *fp)
+                .expect("缺 base kind fingerprint");
+            assert_eq!(
+                s7b0a_combined_fingerprint(&a, &ev_a),
+                want,
+                "{kind:?}: 与 a777521/fcd1e88 基线不逐位相同"
+            );
+            assert_eq!(
+                s7b0a_state_fingerprint(&a),
+                s7b0a_state_fingerprint(&b),
+                "{kind:?}: Off/default 共享段状态不逐位相同"
+            );
+            assert_eq!(
+                s7b0a_events_fingerprint(&ev_a),
+                s7b0a_events_fingerprint(&ev_b),
+                "{kind:?}: Off/default 共享段事件流不逐位相同"
+            );
+            assert!(!a.shot_setup_probe_carrier_precision && !a.shot_setup_probe_swept_light);
+            assert_eq!(a.shot_setup_mode, ShotSetupMode::Off);
+        }
+    }
+
+    /// identity #2：ShotSetup Off 走 legacy 臂（共享函数 0 次）；Probe（C′
+    /// `carrier_precision=false`）与 Off 正差异，且共享段合同成立。
+    #[test]
+    fn s7b0a_identity_shot_setup_off_and_probe_differentiation() {
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            // carrier 距右门 ~45m：drive 相（target_dist=3m）。
+            st.shot_setup = Some(ShotSetup::new(3.0, false));
+            st.shot_setup_mode = ShotSetupMode::Off;
+            st.shot_setup_probe_entry_pending = false;
+            s7b0a_hold_targets_with_carrier(&mut st, None);
+            st
+        };
+        // Off：legacy 推进（dt=None 的 legacy beat + 位置提交）。
+        let mut off = build();
+        let mut rng = SeededRng::new(17);
+        let mut ev_off = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let before_off = off.motion_probe.s7b_shot_setup_shared_calls;
+        advance_shot_setup(&mut off, &mut rng, &mut ev_off, 0.5, &mut obs);
+        // legacy 臂只写 pending_beat；调度器在边界 flush（dt=None）。
+        assert!(off.pending_beat.is_some(), "Off legacy drive 应写 pending_beat");
+        emit_segment(&mut off, &mut ev_off, 0.5, None);
+        assert_eq!(
+            s7b0a_combined_fingerprint(&off, &ev_off),
+            S7B0A_BASE_SHOT_OFF_FP,
+            "ShotSetup Off legacy fixture 与 a777521/fcd1e88 基线不逐位相同"
+        );
+        assert_eq!(
+            off.motion_probe.s7b_shot_setup_shared_calls, before_off,
+            "Off 不得调用共享段函数"
+        );
+        let off_beat = ev_off
+            .iter()
+            .find(|e| e.type_ == EventType::Beat)
+            .expect("Off legacy drive 应有一条 beat");
+        assert_eq!(off_beat.dt, None, "Off legacy beat 保持 dt=None");
+
+        // Probe（C′ precision=false）：共享连续段。
+        let mut probe = build();
+        probe.shot_setup_mode = ShotSetupMode::Probe;
+        let c = probe.carrier as usize;
+        let start_m = probe.motion[c].pos_m;
+        s7b0a_hold_targets_with_carrier(
+            &mut probe,
+            Some((start_m.0 + 2.5, start_m.1)),
+        );
+        let mut ev_probe = Vec::new();
+        integrate_shot_setup_segment(
+            &mut probe,
+            &mut ev_probe,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert_ne!(
+            s7b0a_state_fingerprint(&off),
+            s7b0a_state_fingerprint(&probe),
+            "Probe(C′ precision=false) 必须与 Off 正差异（v12 §4.1 identity #2b）"
+        );
+        let probe_beat = ev_probe
+            .iter()
+            .find(|e| e.type_ == EventType::Beat)
+            .expect("Probe drive 应有一条 beat");
+        assert_eq!(probe_beat.dt, Some(0.5), "Probe beat 必须携带 segment_dt");
+        let main = probe_beat.main.as_ref().expect("Probe drive 必须有 main");
+        assert_eq!(main.speed, CARRIER_SPEED_MS, "drive main speed=5.0");
+        let pre_norm = motion::metric::m_to_norm((start_m.0, start_m.1));
+        assert_eq!((main.x, main.y), pre_norm, "main 起点必须是段前 carrier 位置");
+        assert_eq!(
+            (main.x2, main.y2),
+            motion::metric::m_to_norm((probe.motion[c].pos_m.0, probe.motion[c].pos_m.1)),
+            "main 终点必须是段末 carrier 位置"
+        );
+        assert_eq!(probe.shot_setup_probe_entry_pending, false);
+        assert!(probe.motion_valid);
+        assert!(!probe.anchor_pending, "实际 main 必须消费首段锚点");
+        assert!(probe.last_emit.is_some(), "last_emit 必须更新");
+        // Probe 注入点零 RNG：advance_shot_setup 的 Probe 分支不消费 RNG。
+        let mut rng_probe = SeededRng::new(23);
+        let rng_before = rng_state_of(&rng_probe);
+        let mut ev_probe_dispatch = Vec::new();
+        let mut probe_dispatch = build();
+        probe_dispatch.shot_setup_mode = ShotSetupMode::Probe;
+        advance_shot_setup(
+            &mut probe_dispatch,
+            &mut rng_probe,
+            &mut ev_probe_dispatch,
+            0.5,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+        );
+        assert_eq!(
+            rng_state_of(&rng_probe),
+            rng_before,
+            "Probe 注入点不得消费 RNG"
+        );
+    }
+
+    /// identity #3：构造的零-ShotSetup seed 全流与预记录基线相同，且确实没有
+    /// 进入 ShotSetup 臂（非空转）。
+    #[test]
+    fn s7b0a_identity_no_shot_setup_seed() {
+        let mut st = s7b0a_grid_state();
+        // 2.5 s（5 decisions）内不构造射门机会：把 carrier 放在中圈、无目标射门槽。
+        st.carrier = 8;
+        st.possession = 0;
+        let mut rng = SeededRng::new(2026);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        for k in 0..5 {
+            tick(&mut st, &mut rng, &mut events, 0.5 + 0.5 * k as f64, &mut obs);
+        }
+        assert_eq!(
+            st.motion_probe.s7b_shot_setup_segments, 0,
+            "构造 seed 必须零 ShotSetup（否则测试空转）"
+        );
+        assert!(events.len() > 10, "事件样本不足");
+        // 同一构造 seed 的 Off/default 全流与预记录基线一致（a777521 行为）。
+        let sha = s7b0a_events_fingerprint(&events);
+        assert_eq!(
+            sha, S7B0A_NO_SHOT_SETUP_SEED_SHA256,
+            "零-ShotSetup seed 全流与预记录基线不一致"
+        );
+        println!("[s7b0a no-shot-setup] sha256={sha} events={}", events.len());
+    }
+
+    /// identity #4：默认构建全流等于 `a777521`（8 S3C + seed42/300 s + seed401/5400 s）。
+    #[test]
+    fn s7b0a_identity_default_build_event_stream_matches_a777521() {
+        // 8 S3C：复用缓存（8 场 5400 s），逐 seed sha256/计数与已冻结基线一致。
+        let got = s2a_slice_under_test();
+        assert_eq!(got.len(), S3C_STREAM_SHA256.len());
+        for (g, &(seed, want)) in got.iter().zip(S3C_STREAM_SHA256.iter()) {
+            assert_eq!(g.seed, seed);
+            assert_eq!(g.stream_sha256, want, "seed {seed}: S3C 全流 sha256 漂移");
+            let &(_, want_events, want_beats) = S3C_STREAM_COUNTS
+                .iter()
+                .find(|&&(s, _, _)| s == seed)
+                .expect("S3C count 缺失");
+            assert_eq!(
+                (g.events, g.beats),
+                (want_events, want_beats),
+                "seed {seed}: S3C 事件/beat 计数漂移"
+            );
+        }
+        // seed42/300 s 与 seed401/5400 s：预记录（`fcd1e88`/`a777521` engine）全流 + RNG 序列。
+        for (seed, dur, want_sha, want_counts, want_rng) in [
+            (
+                42u64,
+                300.0f64,
+                S7B0A_SEED42_300_SHA256,
+                S7B0A_SEED42_300_COUNTS,
+                S7B0A_SEED42_300_RNG_SHA256,
+            ),
+            (
+                401u64,
+                5400.0f64,
+                S7B0A_SEED401_5400_SHA256,
+                S7B0A_SEED401_5400_COUNTS,
+                S7B0A_SEED401_5400_RNG_SHA256,
+            ),
+        ] {
+            let (events, probe) = probe_run(seed, dur, false);
+            let beats = events.iter().filter(|e| e.type_ == EventType::Beat).count();
+            assert_eq!(
+                s7b0a_events_fingerprint(&events),
+                want_sha,
+                "seed {seed}/{dur}s: 全流 sha256 与 a777521 不一致"
+            );
+            assert_eq!(
+                (events.len(), beats),
+                want_counts,
+                "seed {seed}/{dur}s: 事件/beat 计数与 a777521 不一致"
+            );
+            assert_eq!(
+                s7b0a_rng_sequence_sha(&probe),
+                want_rng,
+                "seed {seed}/{dur}s: decision RNG 序列与 a777521 不一致"
+            );
+        }
+    }
+
+    /// identity #5：forced close-pair（同队 <2.2 m）Off/default 的位置/分离计数/报告一致。
+    #[test]
+    fn s7b0a_identity_close_pair_fixture() {
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            let c = st.carrier as usize;
+            let p = st.motion[c].pos_m;
+            set_player_pos_norm(&mut st, c, motion::metric::m_to_norm((p.0, p.1)));
+            // 同队 9 与 carrier 相距 1.8 m（<2.2 m）。
+            let q = (p.0, p.1 + 1.8);
+            set_player_pos_norm(&mut st, 9, motion::metric::m_to_norm((q.0, q.1)));
+            s7b0a_hold_targets_with_carrier(&mut st, Some((p.0 + 2.0, p.1)));
+            st
+        };
+        let mut a = build();
+        let mut b = build();
+        let mut ev_a = Vec::new();
+        let mut ev_b = Vec::new();
+        integrate_continuous_segment(&mut a, &mut ev_a, 0.5, 0.5, SegmentState::OpenPlay, false);
+        integrate_continuous_segment(&mut b, &mut ev_b, 0.5, 0.5, SegmentState::OpenPlay, false);
+        assert_eq!(
+            s7b0a_combined_fingerprint(&a, &ev_a),
+            S7B0A_BASE_CLOSE_FP,
+            "close-pair fixture 与 a777521/fcd1e88 基线不逐位相同"
+        );
+        assert_eq!(s7b0a_state_fingerprint(&a), s7b0a_state_fingerprint(&b));
+        assert_eq!(s7b0a_events_fingerprint(&ev_a), s7b0a_events_fingerprint(&ev_b));
+        let d = motion::metric::distance_m(a.motion[8].pos_m, a.motion[9].pos_m);
+        assert!(
+            d >= SAME_TEAM_MIN_DIST_M - 1e-9,
+            "close-pair 段末仍 <2.2 m: {d}"
+        );
+        assert_eq!(a.motion_probe.min_separation_margin_m, b.motion_probe.min_separation_margin_m);
+        assert!(a.motion_probe.min_separation_margin_m.is_finite());
+    }
+
+    /// identity #6：all-active steady fixture（22 人、hold 目标）Off/default 逐子步一致。
+    #[test]
+    fn s7b0a_identity_all_active_steady_fixture() {
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            s7b0a_hold_targets_with_carrier(&mut st, None);
+            st
+        };
+        let mut a = build();
+        let mut b = build();
+        let active = [true; 22];
+        let precision = [false; 22];
+        let rep_a = motion::integrate_substeps_masked_ex(
+            &mut a.motion,
+            0.5,
+            &a.targets,
+            &active,
+            &precision,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+        );
+        let rep_b = motion::integrate_substeps_masked_ex_flags(
+            &mut b.motion,
+            0.5,
+            &b.targets,
+            &active,
+            &precision,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+            motion::SolverSegmentFlags::default(),
+        );
+        assert_eq!(
+            format!("{:?}", a.motion),
+            format!("{:?}", b.motion),
+            "all-active steady: 默认 solver 与 flags(default) 状态不一致"
+        );
+        assert_eq!(
+            sha256_hex(format!("{:?}", a.motion).as_bytes()),
+            S7B0A_BASE_STEADY_MOTION_FP,
+            "all-active steady: 与 a777521/fcd1e88 基线 motion 不逐位相同"
+        );
+        assert_eq!(
+            s7b0a_gate_fingerprint(&rep_a),
+            S7B0A_BASE_STEADY_GATE_FP,
+            "all-active steady: 与 a777521/fcd1e88 基线 gate 读数不逐位相同"
+        );
+        assert_eq!(
+            rep_a.gate_bearing_snapshot(),
+            rep_b.gate_bearing_snapshot(),
+            "all-active steady: gate-bearing 读数不一致"
+        );
+        assert_eq!(rep_a.constraint_infeasible_count, rep_b.constraint_infeasible_count);
+        assert!(active.iter().all(|&x| x));
+    }
+
+    /// identity #7：ball save/pre-write/restore 精确；无泄漏进段末（球=post-carrier）。
+    #[test]
+    fn s7b0a_identity_ball_restore_fixture() {
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            st.shot_setup = Some(ShotSetup::new(3.0, false));
+            let c = st.carrier as usize;
+            let p = st.motion[c].pos_m;
+            s7b0a_hold_targets_with_carrier(&mut st, Some((p.0 + 2.5, p.1)));
+            st
+        };
+        // A：球位 B 直接规划；B：pre-write planned_step_end 后规划，再 restore。
+        let mut a = build();
+        let mut b = build();
+        let ball_before = (b.ball_pos, b.ball_m, b.ball_motion.pos_m, b.ball_motion.vel_mps);
+        let c = b.carrier as usize;
+        let p = b.motion[c].pos_m;
+        let prewrite = motion::metric::m_to_norm((p.0 + 2.5, p.1));
+        // 两条独立路径都做 legacy-equal 的 ball pre-write，然后分别 restore；
+        // 比较 restore 后的 planner 输出（预写本身允许改变 formation target）。
+        let a_ball = a.ball_pos;
+        let a_c = a.carrier as usize;
+        let a_p = a.motion[a_c].pos_m;
+        let a_prewrite = motion::metric::m_to_norm((a_p.0 + 2.5, a_p.1));
+        set_ball_pos_norm(&mut a, a_prewrite);
+        set_ball_pos_norm(&mut b, prewrite);
+        let mut rng_a = SeededRng::new(99);
+        let mut rng_b = SeededRng::new(99);
+        let carrier_b = b.carrier;
+        let ta = plan_mover_targets(&mut a, &mut rng_a, 0.5, &[carrier_b]);
+        let tb = plan_mover_targets(&mut b, &mut rng_b, 0.5, &[carrier_b]);
+        assert_eq!(format!("{ta:?}"), format!("{tb:?}"), "ball pre-write 规划不确定");
+        set_ball_pos_norm(&mut a, a_ball);
+        assert_eq!(a.ball_pos, a_ball, "ball restore 不精确（A 臂）");
+        // restore 精确：球三元组回到 before。
+        set_ball_pos_norm(&mut b, ball_before.0);
+        assert_eq!(
+            (b.ball_pos, b.ball_m, b.ball_motion.pos_m, b.ball_motion.vel_mps),
+            ball_before,
+            "ball restore 不精确"
+        );
+        // Probe Drive：段末球 = post-separation carrier；report.ball_post 同步。
+        let mut probe = build();
+        probe.shot_setup_mode = ShotSetupMode::Probe;
+        let pc = probe.carrier as usize;
+        let start = probe.motion[pc].pos_m;
+        s7b0a_hold_targets_with_carrier(&mut probe, Some((start.0 + 2.5, start.1)));
+        let mut ev = Vec::new();
+        integrate_shot_setup_segment(
+            &mut probe,
+            &mut ev,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        let post = probe.motion[pc].pos_m;
+        assert_eq!(probe.ball_m, post, "段末球必须等于 post-separation carrier");
+        let rep = probe
+            .motion_probe
+            .s7b_last_shot_setup_report
+            .as_ref()
+            .expect("Probe 段应留下报告");
+        assert_eq!(rep.ball_post(), Some(post));
+        // Off legacy drive：同样以 carrier 当前点作为球位。
+        let mut off = build();
+        let mut rng = SeededRng::new(99);
+        let mut ev_off = Vec::new();
+        advance_shot_setup(
+            &mut off,
+            &mut rng,
+            &mut ev_off,
+            0.5,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+        );
+        let oc = off.carrier as usize;
+        assert_eq!(off.ball_m, off.motion[oc].pos_m, "Off legacy 段末球应为 carrier");
+    }
+
+    /// identity #8：非终结 entry 清零 active 恰好一次；commit/tackle/foul entry 不清零；
+    /// Off legacy 的段提交同样清零（a777521 参考）。
+    #[test]
+    fn s7b0a_identity_entry_zeroing_fixture() {
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            st.shot_setup = Some(ShotSetup::new(3.0, false));
+            st.shot_setup_mode = ShotSetupMode::Probe;
+            st.shot_setup_probe_entry_pending = true;
+            s7b0a_hold_targets_with_carrier(&mut st, None);
+            for id in 0..22usize {
+                st.motion[id].vel_mps = (1.0 + 0.01 * id as f64, -0.5);
+            }
+            st
+        };
+        // 非终结 entry：清零一次（直接共享段，unconditional entry phase）。
+        let mut probe = build();
+        let mut ev = Vec::new();
+        integrate_shot_setup_segment(
+            &mut probe,
+            &mut ev,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Entry {
+                zero_active_velocities: true,
+            },
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert!(
+            probe.motion.iter().all(|m| m.vel_mps == (0.0, 0.0)),
+            "非终结 entry 必须清零所有 active 速度"
+        );
+        assert_eq!(probe.motion_probe.s7b_shot_setup_entry_zeroings, 1);
+        // commit/tackle/foul entry：不清零。
+        let mut commit = build();
+        integrate_shot_setup_segment(
+            &mut commit,
+            &mut Vec::new(),
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Entry {
+                zero_active_velocities: false,
+            },
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert!(
+            commit.motion.iter().any(|m| m.vel_mps != (0.0, 0.0)),
+            "commit/tackle/foul entry 不得清零速度"
+        );
+        assert_eq!(commit.motion_probe.s7b_shot_setup_entry_zeroings, 0);
+        // double-zero 变异：再跑一次 entry => 计数 2（合同“恰好一次”变红）。
+        integrate_shot_setup_segment(
+            &mut probe,
+            &mut Vec::new(),
+            1.0,
+            0.5,
+            ShotSetupSegmentPhase::Entry {
+                zero_active_velocities: true,
+            },
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert_eq!(
+            probe.motion_probe.s7b_shot_setup_entry_zeroings, 2,
+            "double-zero 变异必须可观测（合同检查应红）"
+        );
+        // Off legacy drive：beat 提交经 set_player_pos_norm 清零（a777521 参考）。
+        let mut off = build();
+        off.shot_setup_mode = ShotSetupMode::Off;
+        off.shot_setup_probe_entry_pending = false;
+        let mut rng = SeededRng::new(5);
+        advance_shot_setup(
+            &mut off,
+            &mut rng,
+            &mut Vec::new(),
+            0.5,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+        );
+        assert!(
+            off.motion.iter().all(|m| m.vel_mps == (0.0, 0.0)),
+            "Off legacy drive 提交应清零速度（a777521 行为）: {:?}",
+            off.motion
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.vel_mps != (0.0, 0.0))
+                .map(|(i, m)| (i, m.vel_mps))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// identity #9：P5b（ShotSetup 创建即 in range）无 movement decision；entry decision=1。
+    #[test]
+    fn s7b0a_identity_p5b_zero_movement_fixture() {
+        let build = || {
+            let mut st = s3c_match_state();
+            // carrier 距右门 30 m、已在 target_dist=35 m 射程内。
+            st.possession = 0;
+            st.carrier = 9;
+            for id in 0..22usize {
+                set_player_pos_norm(&mut st, id, (0.30 + 0.02 * (id % 10) as f64, 0.2 + 0.03 * (id / 11) as f64));
+            }
+            set_player_pos_norm(&mut st, 9, (0.7142857, 0.5)); // 105-30=75m -> x=0.7142857
+            let ball = st.pos[9];
+            set_ball_pos_norm(&mut st, ball);
+            st.shot_setup = Some(ShotSetup::new(35.0, true));
+            st.shot_setup_mode = ShotSetupMode::Probe;
+            st.shot_setup_probe_entry_pending = true;
+            s7b0a_hold_targets_with_carrier(&mut st, None);
+            st
+        };
+        let mut st = build();
+        let before = st.motion[9].pos_m;
+        let mut rng = SeededRng::new(7);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let mut last_rng = None;
+        let _s =
+            scheduler_advance(&mut st, &mut rng, &mut events, 0.5, 60.0, &mut obs, &mut last_rng);
+        assert_eq!(st.motion_probe.s7b_shot_setup_entry_decisions, 1);
+        assert_eq!(st.motion_probe.s7b_shot_setup_drive_decisions, 0);
+        assert_eq!(st.motion_probe.s7b_shot_setup_window_decisions, 0);
+        assert_eq!(st.motion[9].pos_m, before, "P5b entry 不得移动 carrier");
+        let beats: Vec<&Event> = events.iter().filter(|e| e.type_ == EventType::Beat).collect();
+        assert_eq!(beats.len(), 1, "P5b entry 应恰一条 beat");
+        let beat = beats[0];
+        assert_eq!(beat.dt, Some(0.5));
+        let main = beat.main.as_ref().expect("entry 必须发静止 main");
+        assert_eq!(main.speed, 0.0);
+        assert_eq!((main.x, main.y), (main.x2, main.y2));
+        assert!(st.shot_setup.is_some(), "P5b 不应终结 shot_setup");
+        // Off 参考：legacy 进入窗口并产 legacy window beat（dt=None）。
+        let mut off = build();
+        off.shot_setup_mode = ShotSetupMode::Off;
+        off.shot_setup_probe_entry_pending = false;
+        let mut ev_off = Vec::new();
+        advance_shot_setup(
+            &mut off,
+            &mut rng,
+            &mut ev_off,
+            0.5,
+            &mut observation::BehaviorObservationRecorder::disabled(),
+        );
+        assert!(
+            off.motion_probe.s7b_shot_setup_legacy_emits >= 1 || off.shot_setup.is_none(),
+            "Off legacy 窗口 tick 应走 legacy emit 或终结"
+        );
+        assert_eq!(off.motion_probe.s7b_shot_setup_shared_calls, 0);
+    }
+
+    /// identity #10：source identity（默认构建无 Probe 赋值；solver 默认 flags；motion
+    /// 默认路径只在 flag=true 时改 precision）。
+    #[test]
+    fn s7b0a_source_identity_default_build() {
+        let src = include_str!("lib.rs");
+        let prod = src.split("#[cfg(test)]").next().expect("生产段");
+        assert!(
+            prod.contains("shot_setup_mode: ShotSetupMode::Off"),
+            "MatchState 初始化必须显式 Off 默认"
+        );
+        // `==` 比较不算赋值；生产段不得出现 `.shot_setup_mode = ShotSetupMode...`。
+        assert!(
+            !prod.contains(".shot_setup_mode = ShotSetupMode"),
+            "生产段不得赋值 Probe（只能测试注入）"
+        );
+        assert!(
+            prod.contains("integrate_shot_setup_segment("),
+            "共享 ShotSetup 段函数缺失"
+        );
+        assert!(
+            prod.contains("fn integrate_shot_setup_segment("),
+            "共享 ShotSetup 段函数定义缺失"
+        );
+        let motion_src = include_str!("motion.rs");
+        // motion.rs 的第一个 `#[cfg(test)]` 是早期 metric 测试模块；从 integrator 起点
+        // 向后找下一个 `#[cfg(test)]` 作为生产段边界（与既有源扫描同法）。
+        let start = motion_src
+            .find("\npub fn integrate_substeps_masked_ex(")
+            .expect("找不到 integrate_substeps_masked_ex");
+        let rest = &motion_src[start..];
+        let end = rest.find("\n#[cfg(test)]").unwrap_or(rest.len());
+        let mprod = &rest[..end];
+        assert!(
+            mprod.contains("integrate_substeps_masked_ex_flags(")
+                && mprod.contains("SolverSegmentFlags::default()"),
+            "默认 solver 必须走 flags(default) 包装"
+        );
+        assert!(
+            mprod.contains("if flags.carrier_precision"),
+            "carrier_precision 必须默认关闭并有显式开关"
+        );
+        // S7b-0a zero-RNG 源扫描：共享 ShotSetup 段 / swept solver 不得出现 RNG 调用。
+        let seg_i = prod
+            .find("fn integrate_shot_setup_segment(")
+            .expect("找不到共享 ShotSetup 段");
+        let seg = &prod[seg_i..];
+        let seg_end = seg[1..]
+            .find("\nfn ")
+            .map(|k| k + 1)
+            .unwrap_or(seg.len());
+        let seg = &seg[..seg_end];
+        for forbidden in ["next_u64", "next_f64"] {
+            assert!(
+                !seg.contains(forbidden),
+                "共享 ShotSetup 段出现 `{forbidden}`（候选/积分/发射必须零 RNG）"
+            );
+        }
+        let sw_i = mprod
+            .find("pub fn apply_legacy_swept_light_segment(")
+            .expect("找不到 swept-light solver");
+        let sw = &mprod[sw_i..];
+        for forbidden in ["next_u64", "next_f64"] {
+            assert!(
+                !sw.contains(forbidden),
+                "swept-light solver 出现 `{forbidden}`（必须零 RNG）"
+            );
+        }
+    }
+
+    /// v12 §12.2 补充：S7b-0a added-marker strip script + stripped-source hash。
+    ///
+    /// 只移除 S7b-0a 新增的 `// S7B0A_TEST_ONLY_BEGIN`…`END` 标记段（`IntegrationReport`
+    /// 的 cfg(test) 读数/访问器、solver 插桩、`MotionProbe` 探针字段）；**不**移除既有
+    /// `#[cfg(all(test))]` 项。主行为 identity 仍是全流 sha256，本哈希只是补充。
+    const S7B0A_STRIP_SCRIPT: &str = "S7b-0a marker-strip v1: in engine/src/lib.rs and \
+        engine/src/motion.rs (1) truncate at the pre-existing `#[cfg(test)]\\nmod tests {` \
+        marker (production source only); (2) remove every span from a line whose trimmed \
+        content is `// S7B0A_TEST_ONLY_BEGIN` through the next line whose trimmed content is \
+        `// S7B0A_TEST_ONLY_END` (inclusive); sha256(concat(stripped_lib, NUL, stripped_motion))";
+    const S7B0A_STRIP_SCRIPT_SHA256: &str =
+        "fa8bad6dd50083b139c4d19c041a14132541a009fe58b2c7edf8fbe2bd9feb12";
+    const S7B0A_STRIPPED_SOURCE_SHA256: &str =
+        "de8a6a8d7a82855fe866bf5805f9be4046abf85c4101812c06301910f198fcfc";
+
+    fn s7b0a_strip_test_only(src: &str) -> String {
+        let cut = src
+            .find("#[cfg(test)]\nmod tests {")
+            .unwrap_or(src.len());
+        let src = &src[..cut];
+        let mut out = String::new();
+        let mut skipping = false;
+        for line in src.lines() {
+            let t = line.trim();
+            if t == "// S7B0A_TEST_ONLY_BEGIN" {
+                skipping = true;
+                continue;
+            }
+            if t == "// S7B0A_TEST_ONLY_END" {
+                skipping = false;
+                continue;
+            }
+            if !skipping {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn s7b0a_stripped_source_hash_recorded() {
+        let lib = s7b0a_strip_test_only(include_str!("lib.rs"));
+        let motion = s7b0a_strip_test_only(include_str!("motion.rs"));
+        assert!(
+            !lib.contains("s7b_last_shot_setup_report: Option<motion::IntegrationReport>"),
+            "strip 后仍含 MotionProbe 探针字段声明"
+        );
+        assert!(
+            !motion.contains("pub pre_projection_predicted_end:"),
+            "strip 后仍含 IntegrationReport 探针字段声明"
+        );
+        assert!(
+            lib.contains("fn integrate_shot_setup_segment("),
+            "strip 不得移除共享生产段函数"
+        );
+        assert!(
+            motion.contains("fn integrate_substeps_masked_ex_flags(")
+                && motion.contains("fn apply_legacy_swept_light_segment("),
+            "strip 必须覆盖 motion.rs 的完整生产段（不只早期 metric 模块）"
+        );
+        assert!(
+            lib.contains("shot_setup_mode: ShotSetupMode::Off"),
+            "strip 不得移除 Off 默认"
+        );
+        let combined = format!("{lib}\0{motion}");
+        assert_eq!(
+            sha256_hex(S7B0A_STRIP_SCRIPT.as_bytes()),
+            S7B0A_STRIP_SCRIPT_SHA256,
+            "strip 脚本哈希漂移"
+        );
+        assert_eq!(
+            sha256_hex(combined.as_bytes()),
+            S7B0A_STRIPPED_SOURCE_SHA256,
+            "stripped source 哈希漂移"
+        );
+    }
+
+    /// identity #11：IntegrationReport 新 accessors 在 Off/default 下等于生产值（不改变
+    /// 现有字段）；Probe 段填充 pre/post/ball_post/min_swept/sep_dx。
+    #[test]
+    fn s7b0a_identity_integration_report_accessors() {
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            let c = st.carrier as usize;
+            let p = st.motion[c].pos_m;
+            s7b0a_hold_targets_with_carrier(&mut st, Some((p.0 + 2.0, p.1)));
+            st
+        };
+        let mut a = build();
+        let mut b = build();
+        let active = [true; 22];
+        let precision = [false; 22];
+        let ra = motion::integrate_substeps_masked_ex(
+            &mut a.motion,
+            0.5,
+            &a.targets,
+            &active,
+            &precision,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+        );
+        let rb = motion::integrate_substeps_masked_ex_flags(
+            &mut b.motion,
+            0.5,
+            &b.targets,
+            &active,
+            &precision,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+            motion::SolverSegmentFlags::default(),
+        );
+        assert_eq!(ra.gate_bearing_snapshot(), rb.gate_bearing_snapshot());
+        assert_eq!(ra.pre_projection_end(), None);
+        assert_eq!(ra.post_projection_end(), None);
+        assert_eq!(ra.ball_post(), None);
+        assert_eq!(ra.min_swept_separation(), 0.0);
+        assert_eq!(ra.separation_push_dx(), 0.0);
+        assert_eq!(ra.reallocation_dx(), 0.0);
+        assert_eq!(ra.sep_dx_endpoint(), 0.0);
+        // Probe：新 accessors 填充。
+        let mut st = s7b0a_grid_state();
+        st.shot_setup_mode = ShotSetupMode::Probe;
+        let c = st.carrier as usize;
+        let p = st.motion[c].pos_m;
+        s7b0a_hold_targets_with_carrier(&mut st, Some((p.0 + 2.0, p.1)));
+        let start_motion = st.motion;
+        let targets = st.targets;
+        let mut ev = Vec::new();
+        integrate_shot_setup_segment(
+            &mut st,
+            &mut ev,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        let rep = st
+            .motion_probe
+            .s7b_last_shot_setup_report
+            .as_ref()
+            .expect("Probe 报告缺失");
+        assert!(rep.pre_projection_end().is_some());
+        assert!(rep.post_projection_end().is_some());
+        assert_eq!(rep.ball_post(), Some(st.ball_m));
+        assert!(rep.min_swept_separation() > 0.0);
+        // sep_dx_endpoint 与 actual−planned 一致（同口径，攻击投影后）。
+        let planned_end = shot_setup_carrier_only_nominal_end(
+            &start_motion,
+            &targets,
+            st.carrier,
+            st.target_mode[c],
+            false,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+        );
+        let dir = if st.possession == 0 { 1.0 } else { -1.0 };
+        let actual_dx = dir * (st.motion[c].pos_m.0 - p.0);
+        let planned_dx = dir * (planned_end.0 - p.0);
+        assert!(
+            (rep.sep_dx_endpoint() - (actual_dx - planned_dx)).abs() <= 1e-9,
+            "sep_dx_endpoint 与 actual-planned 不一致: {} vs {}",
+            rep.sep_dx_endpoint(),
+            actual_dx - planned_dx
+        );
+    }
+
+    /// identity #12：call-site guard（恰一次共享调用/一条 beat/无 legacy emit/无重复 beat）
+    /// + 合同变异（drop main / dt=None / double emit / anchor not consumed / stale ball /
+    /// zero twice / legacy emit）必须使合同检查变红。
+    #[test]
+    fn s7b0a_enabled_path_contract_and_mutations() {
+        #[derive(Default)]
+        struct Contract {
+            violations: Vec<&'static str>,
+        }
+        impl Contract {
+            fn check(
+                &mut self,
+                beats: &[Event],
+                carrier_id: i32,
+                pre_carrier: (f64, f64),
+                post_carrier: (f64, f64),
+                ball: (f64, f64),
+                anchor_pending: bool,
+                last_emit: bool,
+                motion_valid: bool,
+                shared_calls: u64,
+                legacy_emits: u64,
+                pending_left: bool,
+                entry_zeroings: u64,
+            ) {
+                if beats.len() != 1 {
+                    self.violations.push("beat_count");
+                }
+                let beat = beats.first();
+                if let Some(b) = beat {
+                    if b.dt.is_none() {
+                        self.violations.push("dt_none");
+                    }
+                    match b.main.as_ref() {
+                        None => self.violations.push("missing_main"),
+                        Some(m) => {
+                            if m.subject != carrier_id {
+                                self.violations.push("main_subject");
+                            }
+                            if (m.x, m.y) != pre_carrier || (m.x2, m.y2) != post_carrier {
+                                self.violations.push("main_pre_post");
+                            }
+                            if m.speed != CARRIER_SPEED_MS {
+                                self.violations.push("main_speed");
+                            }
+                        }
+                    }
+                    if let Some(ms) = b.movers.as_ref() {
+                        if ms.iter().any(|m| m.id == carrier_id) {
+                            self.violations.push("carrier_in_movers");
+                        }
+                    }
+                }
+                if ball != post_carrier {
+                    self.violations.push("stale_ball");
+                }
+                if anchor_pending {
+                    self.violations.push("anchor_not_consumed");
+                }
+                if !last_emit {
+                    self.violations.push("last_emit_missing");
+                }
+                if !motion_valid {
+                    self.violations.push("motion_valid_false");
+                }
+                if shared_calls != 1 {
+                    self.violations.push("shared_calls_not_one");
+                }
+                if legacy_emits != 0 {
+                    self.violations.push("legacy_emit");
+                }
+                if pending_left {
+                    self.violations.push("pending_beat_left");
+                }
+                if entry_zeroings > 1 {
+                    self.violations.push("zero_twice");
+                }
+            }
+        }
+        let build = || {
+            let mut st = s7b0a_grid_state();
+            st.shot_setup = Some(ShotSetup::new(3.0, false));
+            st.shot_setup_mode = ShotSetupMode::Probe;
+            st.shot_setup_probe_entry_pending = false;
+            let c = st.carrier as usize;
+            let p = st.motion[c].pos_m;
+            s7b0a_hold_targets_with_carrier(&mut st, Some((p.0 + 2.5, p.1)));
+            st
+        };
+        let mut st = build();
+        let c = st.carrier as usize;
+        let pre = st.pos[c];
+        let post = {
+            let mut m = st.motion[c];
+            m.pos_m = (m.pos_m.0 + 2.5, m.pos_m.1);
+            motion::metric::m_to_norm((m.pos_m.0, m.pos_m.1))
+        };
+        let mut ev = Vec::new();
+        let rep = integrate_shot_setup_segment(
+            &mut st,
+            &mut ev,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        let beats: Vec<Event> = ev
+            .iter()
+            .filter(|e| e.type_ == EventType::Beat)
+            .cloned()
+            .collect();
+        assert_eq!(st.motion_probe.s7b_shot_setup_shared_calls, 1);
+        assert_eq!(st.motion_probe.s7b_shot_setup_beats, 1);
+        assert_eq!(st.motion_probe.s7b_shot_setup_legacy_emits, 0);
+        assert_eq!(rep.ball_post(), Some(st.ball_m));
+        let mut ok = Contract::default();
+        ok.check(
+            &beats,
+            st.carrier,
+            pre,
+            st.pos[c],
+            st.ball_pos,
+            st.anchor_pending,
+            st.last_emit.is_some(),
+            st.motion_valid,
+            st.motion_probe.s7b_shot_setup_shared_calls,
+            st.motion_probe.s7b_shot_setup_legacy_emits,
+            st.pending_beat.is_some(),
+            st.motion_probe.s7b_shot_setup_entry_zeroings,
+        );
+        assert!(ok.violations.is_empty(), "enabled path 合同失败: {:?}", ok.violations);
+
+        // 同边界已存在的 pending beat 必须按 `set_pending_beat` 合同合并（不丢弃 prior
+        // movers），且仍只 flush 一条 beat。
+        let mut merge_st = build();
+        merge_st.pending_beat = Some(BeatPayload {
+            main: None,
+            ball: None,
+            movers: vec![Mover {
+                id: 9,
+                from_x: 0.1,
+                from_y: 0.1,
+                to_x: 0.11,
+                to_y: 0.1,
+                speed: 4.0,
+                action: "run".to_string(),
+            }],
+            dt: None,
+        });
+        let mut ev_merge = Vec::new();
+        integrate_shot_setup_segment(
+            &mut merge_st,
+            &mut ev_merge,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        let merge_beats: Vec<&Event> = ev_merge
+            .iter()
+            .filter(|e| e.type_ == EventType::Beat)
+            .collect();
+        assert_eq!(merge_beats.len(), 1, "合并 pending beat 后仍应恰 1 条 beat");
+        assert!(
+            merge_beats[0]
+                .movers
+                .as_ref()
+                .map_or(false, |ms| ms.iter().any(|m| m.id == 9)),
+            "prior mover 被丢弃（违反 set_pending_beat 合并合同）"
+        );
+        assert!(
+            merge_beats[0].main.is_some(),
+            "合并后仍应携带 ShotSetup main"
+        );
+
+        // 调度器单一调用点：Probe Drive 段恰 1 个 movement decision、1 条 beat、
+        // 0 次 legacy emit。
+        let mut sched = build();
+        sched.shot_setup_mode = ShotSetupMode::Probe;
+        sched.shot_setup_probe_entry_pending = false;
+        let mut ev_sched = Vec::new();
+        let mut rng_sched = SeededRng::new(31);
+        let mut obs_sched = observation::BehaviorObservationRecorder::disabled();
+        let mut last_rng = None;
+        let _ = scheduler_advance(
+            &mut sched,
+            &mut rng_sched,
+            &mut ev_sched,
+            0.5,
+            60.0,
+            &mut obs_sched,
+            &mut last_rng,
+        );
+        assert_eq!(sched.motion_probe.s7b_shot_setup_drive_decisions, 1);
+        assert_eq!(sched.motion_probe.s7b_shot_setup_shared_calls, 1);
+        assert_eq!(sched.motion_probe.s7b_shot_setup_beats, 1);
+        assert_eq!(sched.motion_probe.s7b_shot_setup_legacy_emits, 0);
+        let sched_beats: Vec<&Event> = ev_sched
+            .iter()
+            .filter(|e| e.type_ == EventType::Beat)
+            .collect();
+        assert_eq!(sched_beats.len(), 1, "调度器 Probe 段必须恰 1 条 beat");
+        assert_eq!(sched_beats[0].dt, Some(0.5));
+        assert!(sched.pending_beat.is_none(), "flush 后不得残留 pending beat");
+
+        // 变异 1：drop main（carrier 非法 => main=None）。关 segment_mode 以绕过
+        // DriveState 的 debug 不变量（该变异就是要构造非法形状给合同检查）。
+        let mut drop_main = build();
+        drop_main.carrier = -1;
+        drop_main.segment_mode = false;
+        let mut ev_dm = Vec::new();
+        integrate_shot_setup_segment(
+            &mut drop_main,
+            &mut ev_dm,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        let mut c_dm = Contract::default();
+        c_dm.check(
+            &ev_dm.iter().filter(|e| e.type_ == EventType::Beat).cloned().collect::<Vec<_>>(),
+            -1,
+            pre,
+            post,
+            drop_main.ball_pos,
+            drop_main.anchor_pending,
+            drop_main.last_emit.is_some(),
+            drop_main.motion_valid,
+            drop_main.motion_probe.s7b_shot_setup_shared_calls,
+            drop_main.motion_probe.s7b_shot_setup_legacy_emits,
+            drop_main.pending_beat.is_some(),
+            0,
+        );
+        assert!(c_dm.violations.contains(&"missing_main"), "drop-main 变异未被抓到");
+
+        // 变异 2：dt=None（手工 flush）。
+        let mut dt_none = build();
+        dt_none.pending_beat = Some(BeatPayload {
+            main: Some(MainAction {
+                subject: dt_none.carrier,
+                x: pre.0,
+                y: pre.1,
+                x2: post.0,
+                y2: post.1,
+                speed: CARRIER_SPEED_MS,
+                touch_freq: 1.5,
+            }),
+            ball: None,
+            movers: Vec::new(),
+            dt: None,
+        });
+        let mut ev_dn = Vec::new();
+        emit_segment(&mut dt_none, &mut ev_dn, 0.5, None);
+        let mut c_dn = Contract::default();
+        c_dn.check(
+            &ev_dn,
+            dt_none.carrier,
+            pre,
+            post,
+            dt_none.ball_pos,
+            dt_none.anchor_pending,
+            dt_none.last_emit.is_some(),
+            dt_none.motion_valid,
+            1,
+            0,
+            dt_none.pending_beat.is_some(),
+            0,
+        );
+        assert!(c_dn.violations.contains(&"dt_none"), "dt=None 变异未被抓到");
+
+        // 变异 3：double emit（两次 flush 同一 pending 场景 => 两条 beat）。
+        let mut double_st = build();
+        let mut ev_double = Vec::new();
+        integrate_shot_setup_segment(
+            &mut double_st,
+            &mut ev_double,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        double_st.pending_beat = Some(BeatPayload {
+            main: Some(MainAction {
+                subject: double_st.carrier,
+                x: pre.0,
+                y: pre.1,
+                x2: post.0,
+                y2: post.1,
+                speed: CARRIER_SPEED_MS,
+                touch_freq: 1.5,
+            }),
+            ball: None,
+            movers: Vec::new(),
+            dt: None,
+        });
+        emit_segment(&mut double_st, &mut ev_double, 0.5, Some(0.5));
+        let beat_count = ev_double.iter().filter(|e| e.type_ == EventType::Beat).count();
+        assert_eq!(beat_count, 2, "double-emit 变异未被抓到");
+        let mut c_de = Contract::default();
+        c_de.check(
+            &ev_double.iter().filter(|e| e.type_ == EventType::Beat).cloned().collect::<Vec<_>>(),
+            double_st.carrier,
+            pre,
+            post,
+            double_st.ball_pos,
+            double_st.anchor_pending,
+            double_st.last_emit.is_some(),
+            double_st.motion_valid,
+            1,
+            0,
+            double_st.pending_beat.is_some(),
+            0,
+        );
+        assert!(c_de.violations.contains(&"beat_count"), "double-emit 变异未被抓到");
+
+        // 变异 4：anchor not consumed。
+        let mut anchor_bad = build();
+        integrate_shot_setup_segment(
+            &mut anchor_bad,
+            &mut Vec::new(),
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        anchor_bad.anchor_pending = true;
+        let mut c_anchor = Contract::default();
+        c_anchor.check(
+            &Vec::new(),
+            anchor_bad.carrier,
+            pre,
+            post,
+            anchor_bad.ball_pos,
+            anchor_bad.anchor_pending,
+            anchor_bad.last_emit.is_some(),
+            anchor_bad.motion_valid,
+            1,
+            0,
+            false,
+            0,
+        );
+        assert!(
+            c_anchor.violations.contains(&"anchor_not_consumed"),
+            "anchor-not-consumed 变异未被抓到"
+        );
+
+        // 变异 5：stale ball。
+        let mut stale_ball = build();
+        integrate_shot_setup_segment(
+            &mut stale_ball,
+            &mut Vec::new(),
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        stale_ball.ball_pos = pre;
+        let mut c_ball = Contract::default();
+        c_ball.check(
+            &Vec::new(),
+            stale_ball.carrier,
+            pre,
+            stale_ball.pos[stale_ball.carrier as usize],
+            stale_ball.ball_pos,
+            stale_ball.anchor_pending,
+            stale_ball.last_emit.is_some(),
+            stale_ball.motion_valid,
+            1,
+            0,
+            false,
+            0,
+        );
+        assert!(c_ball.violations.contains(&"stale_ball"), "stale-ball 变异未被抓到");
+
+        // 变异 6：zero twice（identity #8 的第二次 entry 已产生 counter=2）。
+        let mut c_zero = Contract::default();
+        c_zero.check(
+            &Vec::new(),
+            0,
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            false,
+            true,
+            true,
+            1,
+            0,
+            false,
+            2,
+        );
+        assert!(c_zero.violations.contains(&"zero_twice"), "zero-twice 变异未被抓到");
+
+        // 变异 7：legacy emit（对手工调用 legacy window beat 的观测）。
+        let mut legacy = build();
+        let mut ev_legacy = Vec::new();
+        legacy.pending_beat = None;
+        legacy.motion_probe.s7b_shot_setup_legacy_emits = 0;
+        emit_shot_window_beat(
+            &mut legacy,
+            &mut SeededRng::new(1),
+            &mut ev_legacy,
+            0.5,
+        );
+        assert!(
+            legacy.motion_probe.s7b_shot_setup_legacy_emits > 0,
+            "legacy emit 变异未被观测到"
+        );
+    }
+
+    /// v12 §8.2 gate-2 短 fixture：(a) `prioritized_budget_delta` 非零 s 的收缩；
+    /// (b) 5-substep 段内 `sep_dx_internal == actual-planned`、`abs <= EPS_SEP_X`；
+    /// 删除 reallocation 字段必须红。
+    #[test]
+    fn s7b0a_gate2_short_fixture() {
+        // (a) 直接单测：非零 s、预算不足 => 目标响应被缩放（reallocation）。
+        let (t, s, budget) = ((0.8, 0.0), (0.5, 0.2), 0.8);
+        let (new_delta, scaled) = motion::prioritized_budget_delta_for_test(t, s, budget);
+        assert!(scaled, "非零 s + 超预算必须触发目标响应收缩");
+        assert!(motion::norm_for_test(new_delta) <= budget + 1e-12);
+        let target_applied = (new_delta.0 - s.0, new_delta.1 - s.1);
+        assert!(
+            target_applied.0 < t.0 - 1e-9,
+            "目标响应 x 分量未被 shrink：{target_applied:?}"
+        );
+
+        // (b) 5-substep 段：carrier 与同队队友在 y 上贴近，early substep 触发收缩。
+        let mut st = s7b0a_grid_state();
+        st.shot_setup_mode = ShotSetupMode::Probe;
+        st.shot_setup = Some(ShotSetup::new(3.0, false));
+        let c = st.carrier as usize;
+        let p = st.motion[c].pos_m;
+        // 队友 9 在 carrier 的 +y 0.9m（同队 <2.2m），其 hold 目标制造分离。
+        set_player_pos_norm(&mut st, 9, motion::metric::m_to_norm((p.0, p.1 + 0.9)));
+        s7b0a_hold_targets_with_carrier(&mut st, Some((p.0 + 2.5, p.1 + 0.2)));
+        // 让 carrier 有初速度（朝向目标），提高预算冲突概率。
+        st.motion[c].vel_mps = (3.0, 0.0);
+        st.motion[9].vel_mps = (0.0, -2.0);
+        let mut ev = Vec::new();
+        let rep = integrate_shot_setup_segment(
+            &mut st,
+            &mut ev,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert!(
+            st.motion_probe.substeps >= 5,
+            "gate-2 fixture 必须跑满 5 个子步（实得 {}）",
+            st.motion_probe.substeps
+        );
+        // sep_dx_internal 定义 = predicted_precommit_x − planned_end_x（攻击投影后）。
+        println!(
+            "[s7b0a gate2] internal={} endpoint={} push={} realloc={} pre={:?} post={:?} proj={} infeas={}",
+            rep.sep_dx_internal(),
+            rep.sep_dx_endpoint(),
+            rep.separation_push_dx(),
+            rep.reallocation_dx(),
+            rep.pre_projection_end(),
+            rep.post_projection_end(),
+            rep.projection_triggers,
+            rep.constraint_infeasible_count,
+        );
+        assert!(
+            rep.prediction_clipped > 0,
+            "fixture 必须实际触发 prioritized_budget_delta 的 target-response shrink"
+        );
+        assert!(
+            rep.prediction_corrections > 0,
+            "fixture 必须实际应用 separation correction"
+        );
+        assert!(
+            rep.sep_dx_internal_recorded(),
+            "sep_dx_internal 未记录（S7b-0b 应 STOP）"
+        );
+        if let (Some(pre), Some(post)) =
+            (rep.pre_projection_end(), rep.post_projection_end())
+        {
+            assert_eq!(
+                pre.0, post.0,
+                "fixture 的投影层不得移动 carrier x（否则 gate-2(b) 不可满足）"
+            );
+        }
+        assert!(
+            rep.reallocation_dx().abs() > 1e-12,
+            "fixture 必须触发 reallocation（实得 {}）",
+            rep.reallocation_dx()
+        );
+        // 分解恒等式由段函数保证（定义字段是 `sep_dx_internal`）；下面断言只是把
+        // “删除 reallocation 字段”的变异变成可判别：只报 push 时 identity 不成立。
+        assert!(
+            (rep.sep_dx_internal() - (rep.separation_push_dx() - rep.reallocation_dx())).abs()
+                <= 1e-9,
+            "sep_dx_internal 必须等于 push − reallocation：{} vs {}−{}",
+            rep.sep_dx_internal(),
+            rep.separation_push_dx(),
+            rep.reallocation_dx()
+        );
+        assert!(
+            rep.sep_dx_internal().abs() <= 0.80,
+            "sep_dx_internal 超 two-sided 预算: {}",
+            rep.sep_dx_internal()
+        );
+        assert!(
+            (rep.sep_dx_endpoint() - rep.sep_dx_internal()).abs() <= 1e-6,
+            "gate-2(b) 一致性失败：endpoint={} internal={}",
+            rep.sep_dx_endpoint(),
+            rep.sep_dx_internal()
+        );
+        // 删除 reallocation 字段的变异：internal 不再等于 push。
+        let mutated_internal = rep.separation_push_dx() - 0.0;
+        assert!(
+            (mutated_internal - rep.sep_dx_internal()).abs() > 1e-12,
+            "删除 reallocation 字段必须使 identity 变红（reallocation 太小）"
+        );
+    }
+
+    /// S7b-0a：swept-light 正对照与 zero-share/omit 变异。
+    #[test]
+    fn s7b0a_swept_light_positive_control_and_mutations() {
+        // 构造 0.5 s 段：同队 8/9 在 y 方向对穿，端点对称、扫掠区间 <2.14 m。
+        // 0.5 s 段区间：8/9 对穿；起点 5.5 m、端点 2.23 m（端点合规），轨迹内凹 0.6 m。
+        // 0.12 份额的端部侧推 1.88 m < A_MAX·dt²=2 m，0.5 s 区间可达 2.14 m。
+        let base = s7b0a_grid_state();
+        let mut start = base.motion;
+        start[8].pos_m = (65.1, 10.0);
+        start[9].pos_m = (65.7, 15.5);
+        let mut end = start;
+        end[8].pos_m = (65.1, 12.14);
+        end[9].pos_m = (65.7, 10.0);
+        let mut targets = base.targets;
+        targets[8] = Some(Target { pos_m: start[8].pos_m });
+        targets[9] = Some(Target { pos_m: start[9].pos_m });
+        let active = [true; 22];
+        let mut normal = end;
+        let out = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut normal,
+            &targets,
+            &active,
+            8,
+            0.5,
+            f64::INFINITY,
+            motion::SweptLightMutation::None,
+        );
+        assert!(out.applied, "正对照必须实际应用 swept-light 修正");
+        assert_eq!(
+            out.share,
+            motion::SWEPT_LIGHT_SHARE,
+            "正对照必须观察到 12 % carrier 份额（实得 {}）",
+            out.share
+        );
+        assert!(
+            out.pre_share_correction_m > 0.0,
+            "正对照的 pre-share 向量必须非零（自然接触非空转）"
+        );
+        assert!(
+            out.pre_share_vec != (0.0, 0.0),
+            "正对照必须记录 pre-share 向量（v12 §8.7）"
+        );
+        assert!(
+            !out.fallback_0_5_observed,
+            "0.12 正对照不应观察到 0.5 fallback"
+        );
+        assert!(
+            out.min_swept_m >= motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
+            "swept-light 后 0.5 s 区间 min={} < 2.14",
+            out.min_swept_m
+        );
+        assert!(
+            out.endpoint_min_margin_m >= -1e-9,
+            "端点分离被破坏：margin={}",
+            out.endpoint_min_margin_m
+        );
+        // carrier 的 y 位移（R1 分量）必须小（0.12 份额取向）。
+        let carrier_dy = (normal[8].pos_m.1 - start[8].pos_m.1).abs();
+        let teammate_dy = (normal[9].pos_m.1 - start[9].pos_m.1).abs();
+        assert!(
+            carrier_dy <= teammate_dy + 1e-9,
+            "carrier 的 swept 位移应不高于队友（carrier_dy={carrier_dy}, teammate_dy={teammate_dy}）"
+        );
+
+        // 变异 1：zero-share（0.12→0）必须被份额检查抓红。
+        let mut zero = end;
+        let out_zero = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut zero,
+            &targets,
+            &active,
+            8,
+            0.5,
+            f64::INFINITY,
+            motion::SweptLightMutation::ZeroShare,
+        );
+        assert_eq!(
+            out_zero.share, 0.0,
+            "zero-share 变异必须把 observed carrier 份额记为 0（实得 {}）",
+            out_zero.share
+        );
+        // 变异 2：omit 必须使 0.5 s 区间门变红。
+        let mut omit = end;
+        let out_omit = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut omit,
+            &targets,
+            &active,
+            8,
+            0.5,
+            f64::INFINITY,
+            motion::SweptLightMutation::Omit,
+        );
+        assert!(
+            out_omit.min_swept_m < motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
+            "omit 变异必须保持 <2.14（实得 {}）",
+            out_omit.min_swept_m
+        );
+
+        // 0.5 fallback 观测（legacy 两档份额循环）：sk≈0.19 的近对穿，0.12 的
+        // 0.88 侧推 7.1 m 超过几何 cap 6.6 m，回退 0.5（每侧 4.05 m < cap）。
+        // ⚠️ 该合成几何的端部侧推 > A_MAX·dt²=2 m，预算裁剪后 0.5 s 区间达不到
+        // 2.14 m —— 这是 v12 §8.7 已登记的 STOP 风险（12 %/0.5 与预算的可行性），
+        // 不是 S7b-0a 的 identity 失败；本 fixture 只证明 fallback 代码路径可观测。
+        let base_fb = s7b0a_grid_state();
+        let mut start_fb = base_fb.motion;
+        start_fb[8].pos_m = (65.1, 10.0);
+        start_fb[9].pos_m = (65.7, 12.2);
+        let mut end_fb = start_fb;
+        end_fb[8].pos_m = (65.1, 20.0);
+        end_fb[9].pos_m = (65.7, 10.62);
+        let mut targets_fb = base_fb.targets;
+        targets_fb[8] = Some(Target { pos_m: start_fb[8].pos_m });
+        targets_fb[9] = Some(Target { pos_m: start_fb[9].pos_m });
+        let out_fb = motion::apply_legacy_swept_light_segment(
+            &start_fb,
+            &mut end_fb,
+            &targets_fb,
+            &[true; 22],
+            8,
+            0.5,
+            f64::INFINITY,
+            motion::SweptLightMutation::None,
+        );
+        assert_eq!(out_fb.share, 0.5, "fallback 必须观察到 0.5 份额");
+        assert!(
+            out_fb.fallback_0_5_observed,
+            "fallback 观测 flag 必须置位（v12 control 要求）"
+        );
+        assert!(out_fb.applied, "fallback 必须实际应用修正");
+        assert!(
+            out_fb.pre_share_correction_m > 0.0,
+            "fallback 的 pre-share 向量必须非零"
+        );
+        assert!(out_fb.min_swept_m.is_finite());
+        println!(
+            "[s7b0a swept fallback] share={} min_swept={} endpoint_margin={}",
+            out_fb.share, out_fb.min_swept_m, out_fb.endpoint_min_margin_m
         );
     }
 }

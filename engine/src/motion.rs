@@ -203,6 +203,185 @@ pub struct IntegrationReport {
     pub boundary_infeasible_count: u64,
     /// 不可行明细（前 [`SEPARATION_INFEASIBLE_EXAMPLES_MAX`] 条；带 step/pair/量）。
     pub infeasible: Vec<SeparationInfeasible>,
+
+    // S7B0A_TEST_ONLY_BEGIN
+    // ---- S7b-0a 测试专用读数（`#[cfg(all(test))]`：生产构建不存在） ----
+    /// 本子步**投影前**的目标响应终点（probe carrier；米制）。S7b-0a 的
+    /// `pre_projection_predicted_x/y` 来源；只有 `SolverSegmentFlags::probe_carrier`
+    /// 合法时写入。
+    #[cfg(all(test))]
+    pub pre_projection_predicted_end: Option<Vec2>,
+    /// 本子步**投影后**的实际终点（probe carrier；米制）。S7b-0a 的
+    /// `post_projection_projected_x/y` 来源。
+    #[cfg(all(test))]
+    pub post_projection_projected_end: Option<Vec2>,
+    /// 0.5 s emitted-beat 区间（decision start→end 线性插值）的最小同队间距（米）。
+    /// 由段函数在全部子步后写入（`swept_light` 真路径与诊断共用）。
+    #[cfg(all(test))]
+    pub min_swept_separation_m: f64,
+    /// 0.1 s 子步端点的最小同队间距（米，诊断；不得替代 0.5 s 区间门）。
+    #[cfg(all(test))]
+    pub min_swept_substep_m: f64,
+    /// `sep_dx_internal` 的分解：分离修正沿 x 的累积位移（米，攻击投影前 / pitch-x）。
+    #[cfg(all(test))]
+    pub separation_push_dx: f64,
+    /// `sep_dx_internal` 的分解残差：目标响应重分配/缩减 + 跨子步传播
+    /// （米，pitch-x；段函数保证 `sep_dx_internal = separation_push_dx - reallocation_dx`；
+    /// 分解字段只报告，定义字段仍是 `sep_dx_internal`）。
+    #[cfg(all(test))]
+    pub reallocation_dx: f64,
+    /// 全段 `sep_dx_internal = predicted_precommit_x - planned_end_x`（米，攻击投影后）。
+    #[cfg(all(test))]
+    pub sep_dx_internal: f64,
+    /// `sep_dx_endpoint = actual_dx - planned_dx`（米，攻击投影后；只作一致性诊断）。
+    #[cfg(all(test))]
+    pub sep_dx_endpoint: f64,
+    /// `sep_dx_internal` 是否**真实记录**（gate 1/2 的 `null` STOP 的 `--lib` 等价物）。
+    /// f64 无 null；S7b-0b analyzer 必须检查本 flag，false => STOP。
+    #[cfg(all(test))]
+    pub sep_dx_internal_recorded: bool,
+    /// 段末球位（= post-separation carrier，米制）。
+    #[cfg(all(test))]
+    pub ball_post: Option<Vec2>,
+    /// 段末同队端点最小余量（米，`d - 2.2`）。
+    #[cfg(all(test))]
+    pub endpoint_min_separation_margin_m: f64,
+    /// swept-light 是否实际应用了修正。
+    #[cfg(all(test))]
+    pub swept_light_applied: bool,
+    /// swept-light 实际观察到的份额（0.12 / 0.5；未应用为 0）。
+    #[cfg(all(test))]
+    pub swept_light_share: f64,
+    /// swept-light 修正前的向量模（米；自然接触/正对照证据）。
+    #[cfg(all(test))]
+    pub swept_pre_share_correction_m: f64,
+    /// swept-light 修正前的请求向量（米；最恶劣 pair 的最近点 a→b 方向 × 模）。
+    #[cfg(all(test))]
+    pub swept_pre_share_vec: Option<Vec2>,
+    /// swept-light 实际应用后 carrier 的净位移（米）。
+    #[cfg(all(test))]
+    pub swept_carrier_applied_delta: Option<Vec2>,
+    /// swept-light 是否观察到 0.5 fallback。
+    #[cfg(all(test))]
+    pub swept_fallback_0_5_observed: bool,
+    /// swept-light 修正后 0.5 s 区间最小间距（米；与 `min_swept_separation_m` 同口径）。
+    #[cfg(all(test))]
+    pub swept_interval_min_m: f64,
+    /// swept-light 修正后端点最小余量（米）。
+    #[cfg(all(test))]
+    pub swept_endpoint_min_margin_m: f64,
+    // S7B0A_TEST_ONLY_END
+}
+
+// S7B0A_TEST_ONLY_BEGIN
+#[cfg(all(test))]
+impl IntegrationReport {
+    /// S7b-0a 访问器：投影前预测终点（米）。
+    pub fn pre_projection_end(&self) -> Option<Vec2> {
+        self.pre_projection_predicted_end
+    }
+    /// S7b-0a 访问器：投影后实际终点（米）。
+    pub fn post_projection_end(&self) -> Option<Vec2> {
+        self.post_projection_projected_end
+    }
+    /// S7b-0a 访问器：0.5 s 区间最小同队间距（米）。
+    pub fn min_swept_separation(&self) -> f64 {
+        self.min_swept_separation_m
+    }
+    /// S7b-0a 访问器：`sep_dx_internal` 分解（分离修正 x 位移，米）。
+    pub fn separation_push_dx(&self) -> f64 {
+        self.separation_push_dx
+    }
+    /// S7b-0a 访问器：`sep_dx_internal` 分解残差（重分配 + 跨子步传播，米）。
+    pub fn reallocation_dx(&self) -> f64 {
+        self.reallocation_dx
+    }
+    /// S7b-0a 访问器：全段 `sep_dx_internal`（米，攻击投影后）。
+    pub fn sep_dx_internal(&self) -> f64 {
+        self.sep_dx_internal
+    }
+    /// S7b-0a 访问器：`sep_dx_internal` 是否真实记录（false => STOP）。
+    pub fn sep_dx_internal_recorded(&self) -> bool {
+        self.sep_dx_internal_recorded
+    }
+    /// S7b-0a 访问器：`sep_dx_endpoint`（米）。
+    pub fn sep_dx_endpoint(&self) -> f64 {
+        self.sep_dx_endpoint
+    }
+    /// S7b-0a 访问器：段末球位（米）。
+    pub fn ball_post(&self) -> Option<Vec2> {
+        self.ball_post
+    }
+    /// S7b-0a 访问器：v12 §12.1 的 gate-bearing 读数快照。
+    ///
+    /// 现有字段全部保留；本方法只是给 `--lib` probe 一个稳定的具名读取面。
+    pub fn gate_bearing_snapshot(&self) -> S7bGateSnapshot {
+        S7bGateSnapshot {
+            projection_triggers: self.projection_triggers,
+            constraint_infeasible_count: self.constraint_infeasible_count,
+            min_separation_margin_m: self.min_separation_margin_m,
+            min_wall_separation_margin_m: self.min_wall_separation_margin_m,
+            prediction_pairs: self.prediction_pairs,
+            prediction_corrections: self.prediction_corrections,
+            prediction_clipped: self.prediction_clipped,
+            prediction_extra_rounds: self.prediction_extra_rounds,
+            prediction_line_directions: self.prediction_line_directions,
+            prediction_wall_margin_triggers: self.prediction_wall_margin_triggers,
+            prediction_extra_pair_scans: self.prediction_extra_pair_scans,
+            max_prediction_bias_mps: self.max_prediction_bias_mps,
+            projection_first: self.projection_first,
+            projection_later: self.projection_later,
+            projection_corrections: self.projection_corrections,
+            projection_clipped: self.projection_clipped,
+            max_projection_correction_m: self.max_projection_correction_m,
+            boundary_infeasible_count: self.boundary_infeasible_count,
+        }
+    }
+}
+
+/// S7b-0a：v12 §12.1 gate-bearing 字段的具名快照（测试构建）。
+#[cfg(all(test))]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct S7bGateSnapshot {
+    pub projection_triggers: u64,
+    pub constraint_infeasible_count: u64,
+    pub min_separation_margin_m: f64,
+    pub min_wall_separation_margin_m: f64,
+    pub prediction_pairs: u64,
+    pub prediction_corrections: u64,
+    pub prediction_clipped: u64,
+    pub prediction_extra_rounds: u64,
+    pub prediction_line_directions: u64,
+    pub prediction_wall_margin_triggers: u64,
+    pub prediction_extra_pair_scans: u64,
+    pub max_prediction_bias_mps: f64,
+    pub projection_first: u64,
+    pub projection_later: u64,
+    pub projection_corrections: u64,
+    pub projection_clipped: u64,
+    pub max_projection_correction_m: f64,
+    pub boundary_infeasible_count: u64,
+}
+// S7B0A_TEST_ONLY_END
+
+/// S7b-0a：生产段/求解器的显式开关（全部默认关闭；Off/default 行为逐位不变）。
+///
+/// `probe_carrier` 只在测试构建的 Probe 注入里设为合法 id；生产调用方一律 `-1`。
+/// `carrier_precision` 只为 Probe 的 carrier 槽位打开精确到达（0.25 m）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolverSegmentFlags {
+    pub probe_carrier: i32,
+    pub carrier_precision: bool,
+}
+
+impl Default for SolverSegmentFlags {
+    fn default() -> Self {
+        SolverSegmentFlags {
+            // 默认无 probe carrier（`i32::default()` 是 0，会误记 0 号球员）。
+            probe_carrier: -1,
+            carrier_precision: false,
+        }
+    }
 }
 
 #[inline]
@@ -1478,6 +1657,41 @@ pub fn integrate_substeps_masked_ex(
     extra_iters: usize,
     wall_tangent_fix: bool,
 ) -> IntegrationReport {
+    integrate_substeps_masked_ex_flags(
+        states,
+        dt_total,
+        targets,
+        active,
+        precision,
+        extra_iters,
+        wall_tangent_fix,
+        SolverSegmentFlags::default(),
+    )
+}
+
+/// [`integrate_substeps_masked_ex`] 的 S7b-0a 开关形态。
+///
+/// `SolverSegmentFlags::default()` 与旧调用逐位等价；`carrier_precision=true` 只为
+/// `probe_carrier` 槽位打开精确到达。`probe_carrier` 合法时额外写入测试读数
+/// （投影前/后终点、`sep_dx_internal` 分解）；生产调用方 `probe_carrier=-1`，不写。
+pub fn integrate_substeps_masked_ex_flags(
+    states: &mut [MotionState; 22],
+    dt_total: f64,
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    precision: &[bool; 22],
+    extra_iters: usize,
+    wall_tangent_fix: bool,
+    flags: SolverSegmentFlags,
+) -> IntegrationReport {
+    let mut precision_local = *precision;
+    if flags.carrier_precision
+        && flags.probe_carrier >= 0
+        && (flags.probe_carrier as usize) < states.len()
+    {
+        precision_local[flags.probe_carrier as usize] = true;
+    }
+    let precision: &[bool; 22] = &precision_local;
     let mut report = IntegrationReport::default();
     // 余量读数的 capping 初值：窗口外 pair 的余量不小于此值；窗口内 pair 会更新。
     report.min_separation_margin_m = SEPARATION_MARGIN_MEASURE_M;
@@ -1537,6 +1751,16 @@ pub fn integrate_substeps_masked_ex(
             wall_tangent_fix,
             &mut report,
         );
+        // S7b-0a：层 2 预测对 probe carrier 的**直接** x 位移（本子步）。
+        // `sep_dx_internal - separation_push_dx` 是跨子步传播/目标响应重分配残差
+        // （段函数写入 `reallocation_dx`；分解字段只报告）。
+        // S7B0A_TEST_ONLY_BEGIN
+        #[cfg(all(test))]
+        if flags.probe_carrier >= 0 && (flags.probe_carrier as usize) < states.len() {
+            let cid = flags.probe_carrier as usize;
+            report.separation_push_dx += predicted_pos[cid].0 - nominal[cid].pos_m.0;
+        }
+        // S7B0A_TEST_ONLY_END
         for id in 0..states.len() {
             if !active[id] {
                 continue;
@@ -1585,6 +1809,19 @@ pub fn integrate_substeps_masked_ex(
             }
         }
 
+        // S7b-0a：投影前目标响应终点（probe carrier；测试构建）。层 2 提交后的实际状态
+        // 就是「预测的 pre-commit 终点」；投影层之后记录 post-projection 终点。
+        // S7B0A_TEST_ONLY_BEGIN
+        #[cfg(all(test))]
+        let pre_projection_end = if flags.probe_carrier >= 0
+            && (flags.probe_carrier as usize) < states.len()
+        {
+            Some(states[flags.probe_carrier as usize].pos_m)
+        } else {
+            None
+        };
+        // S7B0A_TEST_ONLY_END
+
         project_same_team(
             states,
             targets,
@@ -1596,6 +1833,15 @@ pub fn integrate_substeps_masked_ex(
             SEPARATION_MIN_DIST_M,
             &mut report,
         );
+
+        // S7B0A_TEST_ONLY_BEGIN
+        #[cfg(all(test))]
+        if let Some(pre) = pre_projection_end {
+            report.pre_projection_predicted_end = Some(pre);
+            report.post_projection_projected_end =
+                Some(states[flags.probe_carrier as usize].pos_m);
+        }
+        // S7B0A_TEST_ONLY_END
 
         // 实际（投影后）同队最小间距余量：`d − 2.2m`。这是 0/200 门的真实余量读数；
         // 预测层的 `d_min` 会因轨迹交叉接近 0，不能当作该余量。
@@ -1642,6 +1888,20 @@ pub fn integrate_substeps_masked_ex(
 /// 上限，不是「目标响应优先」；预测层在冲突时让出目标方向分量是允许的（速度更小）。
 ///
 /// 返回 `(最终 Δv, 是否发生预算缩放)`。
+// S7B0A_TEST_ONLY_BEGIN
+/// S7b-0a 测试访问器：直接单测 `prioritized_budget_delta` 的非零 `s` 收缩。
+#[cfg(all(test))]
+pub fn prioritized_budget_delta_for_test(t: Vec2, s: Vec2, budget: f64) -> (Vec2, bool) {
+    prioritized_budget_delta(t, s, budget)
+}
+
+/// S7b-0a 测试访问器：向量模。
+#[cfg(all(test))]
+pub fn norm_for_test(v: Vec2) -> f64 {
+    norm(v)
+}
+// S7B0A_TEST_ONLY_END
+
 fn prioritized_budget_delta(t: Vec2, s: Vec2, budget: f64) -> (Vec2, bool) {
     let s_len = norm(s);
     if s_len > budget {
@@ -1875,6 +2135,512 @@ pub fn project_entry_separation(
         &mut report,
     );
     report
+}
+
+/// S7b-0a：legacy swept-light 的 carrier 份额（与 `lib.rs::SWEPT_LIGHT_SHARE` 同值）。
+pub const SWEPT_LIGHT_SHARE: f64 = 0.12;
+/// S7b-0a：拍内扫掠阈值（与 `lib.rs::SAME_TEAM_SWEPT_MIN_M` 同值同源：2.2 − 0.06）。
+pub const SAME_TEAM_SWEPT_MIN_M: f64 = crate::SAME_TEAM_MIN_DIST_M - 0.06;
+/// 拍内扫掠侧向推移的几何上限（米；与 legacy 同值，只防极端几何）。
+const SAME_TEAM_SWEPT_PUSH_CAP_M: f64 = crate::SAME_TEAM_MIN_DIST_M * 3.0;
+/// 同队分离迭代上限（与 legacy 同值）。
+const SAME_TEAM_SEPARATION_MAX_ROUNDS: usize = 12;
+
+/// S7b-0a：swept-light 的测试注入变异（正对照/变异矩阵用；生产永不设置）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SweptLightMutation {
+    /// 正常 legacy 语义：carrier 承担 0.12，队友 0.88；失败时回退 0.5/0.5。
+    #[default]
+    None,
+    /// 0.12→0（carrier 份额 0，队友 1.0）：正对照必须因此变红（记录份额 ≠ 0.12/0.5）。
+    ZeroShare,
+    /// 完全省略 swept-light 修正：0.5 s 区间门必须因此变红。
+    Omit,
+}
+
+/// S7b-0a：一次 legacy swept-light 段修正的读数。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SweptLightOutcome {
+    /// 是否实际修改了任何终点位置。
+    pub applied: bool,
+    /// 实际取得最优轨迹的份额（0.12 或 0.5；未应用/单侧可动时为 0 或 1）。
+    pub share: f64,
+    /// 修正前（按份额分摊前）所需侧推向量模（米；自然接触证据）。
+    pub pre_share_correction_m: f64,
+    /// 修正前所需侧推向量（米；最恶劣 pair 的最近点 a→b 方向 × 所需模）。
+    pub pre_share_vec: Vec2,
+    /// carrier 的段末位置 − 段首位置（米；applied swept 修正的净位移）。
+    pub carrier_applied_delta: Vec2,
+    /// 是否观察到 0.5 fallback 份额（v12 “control must observe ≥1 0.5 decision”）。
+    pub fallback_0_5_observed: bool,
+    /// 修正后 0.5 s 区间（start→end 线性插值）最小同队间距（米）。
+    pub min_swept_m: f64,
+    /// 0.1 s 子步端点最小同队间距（米；诊断，由调用方传入）。
+    pub min_swept_substep_m: f64,
+    /// 修正后同队端点最小余量（米，`d − 2.2`）。
+    pub endpoint_min_margin_m: f64,
+    /// 最恶劣 pair（只报告）。
+    pub worst_pair: (usize, usize),
+    /// 预算缩减次数（只报告）。
+    pub clipped: u64,
+}
+
+#[inline]
+fn metric_pos(p: Vec2) -> Vec2 {
+    p
+}
+
+#[inline]
+fn pitch_clamp_m(p: Vec2) -> Vec2 {
+    metric::clamp_to_pitch_m(p)
+}
+
+/// 该米制位置沿 `dir` 是否被球场边界挡住（贴边且方向指向场外）。
+fn direction_hits_wall_m(pos: Vec2, dir: Vec2) -> bool {
+    const WALL_EPS: f64 = 1e-9;
+    (pos.0 <= WALL_EPS && dir.0 < -WALL_EPS)
+        || (pos.0 >= PITCH_LENGTH_M - WALL_EPS && dir.0 > WALL_EPS)
+        || (pos.1 <= WALL_EPS && dir.1 < -WALL_EPS)
+        || (pos.1 >= PITCH_WIDTH_M - WALL_EPS && dir.1 > WALL_EPS)
+}
+
+/// 两条米制线性轨迹（start→end）的最近距离与最近点参数 `sk ∈ [0,1]`。
+pub fn trajectory_min_separation_m(
+    a0: Vec2,
+    a1: Vec2,
+    b0: Vec2,
+    b1: Vec2,
+) -> (f64, f64) {
+    let r0 = sub(a0, b0);
+    let r1 = sub(a1, b1);
+    let d = sub(r1, r0);
+    let vv = dot(d, d);
+    let sk = if vv < 1e-12 {
+        0.0
+    } else {
+        (-dot(r0, d) / vv).clamp(0.0, 1.0)
+    };
+    let r = add(r0, scale(d, sk));
+    (norm(r), sk)
+}
+
+/// 当前状态（子步端点）的同队最小间距（米）与 pair。
+pub fn min_same_team_separation_m(
+    states: &[MotionState; 22],
+    active: &[bool; 22],
+) -> (f64, (usize, usize)) {
+    let mut best = (f64::INFINITY, (0usize, 0usize));
+    for (team_start, team_end) in [(0usize, 11usize), (11usize, 22usize)] {
+        for a in team_start..team_end {
+            if !active[a] {
+                continue;
+            }
+            for b in a + 1..team_end {
+                if !active[b] {
+                    continue;
+                }
+                let d = dist(states[a].pos_m, states[b].pos_m);
+                if d < best.0 {
+                    best = (d, (a, b));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// 段 start→end 线性轨迹（0.5 s emitted-beat 区间）的同队最小间距（米）与 pair。
+pub fn min_swept_separation_segment_m(
+    start: &[MotionState; 22],
+    end: &[MotionState; 22],
+    active: &[bool; 22],
+) -> (f64, (usize, usize)) {
+    let mut best = (f64::INFINITY, (0usize, 0usize));
+    for (team_start, team_end) in [(0usize, 11usize), (11usize, 22usize)] {
+        for a in team_start..team_end {
+            if !active[a] {
+                continue;
+            }
+            for b in a + 1..team_end {
+                if !active[b] {
+                    continue;
+                }
+                let (dmin, _) = trajectory_min_separation_m(
+                    start[a].pos_m,
+                    end[a].pos_m,
+                    start[b].pos_m,
+                    end[b].pos_m,
+                );
+                if dmin < best.0 {
+                    best = (dmin, (a, b));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// 单名球员的分离位置预算（米；`A_MAX·dt²`，与 legacy `SeparationPushBudget` 同口径）。
+struct SweptBudget {
+    dt: f64,
+    used: [Vec2; 22],
+    clipped: u64,
+}
+
+impl SweptBudget {
+    fn new(dt: f64) -> Self {
+        SweptBudget {
+            dt: dt.max(0.0),
+            used: [(0.0, 0.0); 22],
+            clipped: 0,
+        }
+    }
+    fn remaining_m(&self, id: usize) -> f64 {
+        let budget = A_MAX * self.dt * self.dt;
+        (budget - norm(self.used[id])).max(0.0)
+    }
+    /// 请求把 `id` 从 `from` 推到 `to`（米制），返回预算内可达位置。
+    fn push(&mut self, id: usize, from: Vec2, to: Vec2) -> Vec2 {
+        if self.dt <= 0.0 || from == to {
+            return from;
+        }
+        let desired = sub(to, from);
+        let total = add(self.used[id], desired);
+        let dt = self.dt;
+        let outcome = apply_separation_correction(
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (total.0 / dt, total.1 / dt),
+            dt,
+        );
+        if outcome.clipped {
+            self.clipped += 1;
+        }
+        let applied_total = scale(outcome.applied_delta_v, dt);
+        let additional = sub(applied_total, self.used[id]);
+        self.used[id] = applied_total;
+        add(from, additional)
+    }
+}
+
+/// S7b-0a：把 legacy `sweep_pair_lateral` 的**两档份额循环**搬到连续段的
+/// start→end 0.5 s 区间（米制）。
+///
+/// 语义逐条对应 `lib.rs::separate_same_team_m_tallied` 的 sweep 路径：
+/// - 端点分离仍按 2.2 m（每轮先做端点、再做拍内扫掠；共享 `A_MAX·dt²` 预算）；
+/// - 起点已 < 2.14 m 的 pair 本拍无解，跳过（起点不可动）；
+/// - carrier 侧承担 `SWEPT_LIGHT_SHARE=0.12`，队友 0.88；若 0.12 达不到 2.14 m，
+///   回退到 0.5/0.5 再试，取轨迹最优者；
+/// - 墙边且推移方向指向场外的球员不承担份额；
+/// - 推移上限 `SAME_TEAM_SWEPT_PUSH_CAP_M`、pair 内 8 轮、全局 12 轮。
+///
+/// `mutation` 仅供 S7b-0a 正对照/变异测试；生产传 `None`。
+#[allow(clippy::too_many_arguments)]
+pub fn apply_legacy_swept_light_segment(
+    start: &[MotionState; 22],
+    end: &mut [MotionState; 22],
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    carrier: i32,
+    dt: f64,
+    substep_min_m: f64,
+    mutation: SweptLightMutation,
+) -> SweptLightOutcome {
+    let start_pos: [Vec2; 22] = std::array::from_fn(|i| metric_pos(start[i].pos_m));
+    let mut pos: [Vec2; 22] = std::array::from_fn(|i| metric_pos(end[i].pos_m));
+    let mut outcome = SweptLightOutcome {
+        min_swept_substep_m: substep_min_m,
+        ..Default::default()
+    };
+    if !active.iter().any(|&a| a) || mutation == SweptLightMutation::Omit {
+        let (dmin, pair) = min_swept_separation_segment_m(start, end, active);
+        let (ep, _) = min_endpoint_separation_m(&pos, active);
+        outcome.min_swept_m = dmin;
+        outcome.worst_pair = pair;
+        outcome.endpoint_min_margin_m = ep - crate::SAME_TEAM_MIN_DIST_M;
+        return outcome;
+    }
+    let mut budget = SweptBudget::new(dt);
+    let mut touched = false;
+    let mut share_recorded = false;
+    for _ in 0..SAME_TEAM_SEPARATION_MAX_ROUNDS {
+        let mut changed = false;
+        for (team_start, team_end) in [(0usize, 11usize), (11usize, 22usize)] {
+            for a in team_start..team_end {
+                if !active[a] {
+                    continue;
+                }
+                for b in a + 1..team_end {
+                    if !active[b] {
+                        continue;
+                    }
+                    // ---- 端点分离（2.2 m；与 legacy 同） ----
+                    let d_end = dist(pos[a], pos[b]);
+                    if d_end < crate::SAME_TEAM_MIN_DIST_M - 1e-9 {
+                        let u = if d_end < 1e-9 {
+                            (1.0, 0.0)
+                        } else {
+                            scale(sub(pos[b], pos[a]), 1.0 / d_end)
+                        };
+                        let pa = pos[a];
+                        let pb = pos[b];
+                        let a_movable =
+                            targets[a].is_some() && budget.remaining_m(a) > 1e-9;
+                        let b_movable =
+                            targets[b].is_some() && budget.remaining_m(b) > 1e-9;
+                        if !a_movable && !b_movable {
+                            continue;
+                        }
+                        let (sa, sb) = match (a_movable, b_movable) {
+                            (true, true) => (0.5, 0.5),
+                            (true, false) => (1.0, 0.0),
+                            (false, true) => (0.0, 1.0),
+                            (false, false) => unreachable!(),
+                        };
+                        let gap = crate::SAME_TEAM_MIN_DIST_M - d_end;
+                        if a_movable {
+                            let want = pitch_clamp_m(add(pa, scale(u, -gap * sa)));
+                            let got = budget.push(a, pa, want);
+                            if got != pa {
+                                pos[a] = got;
+                                changed = true;
+                            }
+                        }
+                        if b_movable {
+                            let want = pitch_clamp_m(add(pb, scale(u, gap * sb)));
+                            let got = budget.push(b, pb, want);
+                            if got != pb {
+                                pos[b] = got;
+                                changed = true;
+                            }
+                        }
+                    }
+                    // ---- 拍内扫掠（0.5 s 区间；legacy 两档份额） ----
+                    if dist(start_pos[a], start_pos[b]) < SAME_TEAM_SWEPT_MIN_M {
+                        continue;
+                    }
+                    let (dmin0, _) =
+                        trajectory_min_separation_m(start_pos[a], pos[a], start_pos[b], pos[b]);
+                    if dmin0 >= SAME_TEAM_SWEPT_MIN_M {
+                        continue;
+                    }
+                    let (_, sk0) =
+                        trajectory_min_separation_m(start_pos[a], pos[a], start_pos[b], pos[b]);
+                    if sk0 < 1e-9 {
+                        continue;
+                    }
+                    // 最近点调整方向（与 legacy 相同：沿当前最近点的相对位置连线）。
+                    let r0 = sub(start_pos[a], start_pos[b]);
+                    let r1 = sub(pos[a], pos[b]);
+                    let d = sub(r1, r0);
+                    let sk = sk0;
+                    let r = add(r0, scale(d, sk));
+                    let u = if norm(r) < 1e-9 {
+                        let l = norm(d);
+                        if l < 1e-12 {
+                            (1.0, 0.0)
+                        } else {
+                            (-d.1 / l, d.0 / l)
+                        }
+                    } else {
+                        scale(r, 1.0 / norm(r))
+                    };
+                    let dir_a = scale(u, -1.0);
+                    let dir_b = u;
+                    let a_feasible = !direction_hits_wall_m(pos[a], dir_a);
+                    let b_feasible = !direction_hits_wall_m(pos[b], dir_b);
+                    let a_movable = targets[a].is_some()
+                        && a_feasible
+                        && budget.remaining_m(a) > 1e-9;
+                    let b_movable = targets[b].is_some()
+                        && b_feasible
+                        && budget.remaining_m(b) > 1e-9;
+                    if !a_movable && !b_movable {
+                        continue;
+                    }
+                    let gap = SAME_TEAM_SWEPT_MIN_M - dmin0;
+                    let required = gap / sk;
+                    if required > outcome.pre_share_correction_m {
+                        outcome.pre_share_correction_m = required;
+                        outcome.pre_share_vec = scale(u, required);
+                    }
+                    let share = if mutation == SweptLightMutation::ZeroShare {
+                        0.0
+                    } else {
+                        SWEPT_LIGHT_SHARE
+                    };
+                    let base = match (a_movable, b_movable) {
+                        (true, false) => (1.0, 0.0),
+                        (false, true) => (0.0, 1.0),
+                        (true, true) => {
+                            if carrier == a as i32 {
+                                (share, 1.0 - share)
+                            } else if carrier == b as i32 {
+                                (1.0 - share, share)
+                            } else {
+                                (0.5, 0.5)
+                            }
+                        }
+                        (false, false) => continue,
+                    };
+                    let shares: [[f64; 2]; 2] = [
+                        [base.0, base.1],
+                        if a_movable && b_movable {
+                            [0.5, 0.5]
+                        } else {
+                            [base.0, base.1]
+                        },
+                    ];
+                    let mut best = (pos[a], pos[b]);
+                    let mut best_dmin = -1.0f64;
+                    let mut best_share = base.0.max(base.1);
+                    for [wa, wb] in shares {
+                        let (mut ca, mut cb) = (pos[a], pos[b]);
+                        for _ in 0..8 {
+                            let (dmin, sk) = trajectory_min_separation_m(
+                                start_pos[a], ca, start_pos[b], cb,
+                            );
+                            if dmin >= SAME_TEAM_SWEPT_MIN_M || sk < 1e-9 {
+                                break;
+                            }
+                            let r0 = sub(start_pos[a], start_pos[b]);
+                            let r1 = sub(ca, cb);
+                            let d = sub(r1, r0);
+                            let r = add(r0, scale(d, sk));
+                            let u = if norm(r) < 1e-9 {
+                                let l = norm(d);
+                                if l < 1e-12 {
+                                    (1.0, 0.0)
+                                } else {
+                                    (-d.1 / l, d.0 / l)
+                                }
+                            } else {
+                                scale(r, 1.0 / norm(r))
+                            };
+                            let gap = SAME_TEAM_SWEPT_MIN_M - dmin;
+                            let la = gap * wa / sk;
+                            let lb = gap * wb / sk;
+                            let nca = pitch_clamp_m(add(ca, scale(u, la)));
+                            let ncb = pitch_clamp_m(add(cb, scale(u, -lb)));
+                            if nca == ca && ncb == cb {
+                                break;
+                            }
+                            if a_movable
+                                && dist(nca, pos[a]) > SAME_TEAM_SWEPT_PUSH_CAP_M
+                            {
+                                break;
+                            }
+                            if b_movable
+                                && dist(ncb, pos[b]) > SAME_TEAM_SWEPT_PUSH_CAP_M
+                            {
+                                break;
+                            }
+                            // 两档份额先在**纯几何**下求解（与 legacy `sweep_pair_lateral`
+                            // 相同）；预算只在选定 best 后应用一次。
+                            if nca == ca && ncb == cb {
+                                break;
+                            }
+                            ca = nca;
+                            cb = ncb;
+                        }
+                        let (dm, _) = trajectory_min_separation_m(
+                            start_pos[a], ca, start_pos[b], cb,
+                        );
+                        if dm > best_dmin {
+                            best_dmin = dm;
+                            best = (ca, cb);
+                            best_share = if carrier == a as i32 {
+                                wa
+                            } else if carrier == b as i32 {
+                                wb
+                            } else {
+                                wa.max(wb)
+                            };
+                        }
+                        if best_dmin >= SAME_TEAM_SWEPT_MIN_M {
+                            break;
+                        }
+                    }
+                    let applied_a = if a_movable {
+                        budget.push(a, pos[a], best.0)
+                    } else {
+                        pos[a]
+                    };
+                    let applied_b = if b_movable {
+                        budget.push(b, pos[b], best.1)
+                    } else {
+                        pos[b]
+                    };
+                    if applied_a != pos[a] || applied_b != pos[b] {
+                        pos[a] = applied_a;
+                        pos[b] = applied_b;
+                        // 只记录**首个实际应用**的 carrier-pair 份额（0.12/0.5）；
+                        // 单侧可动 pair 的 1.0 不覆盖该语义。
+                        if !share_recorded
+                            && a_movable
+                            && b_movable
+                            && (carrier == a as i32 || carrier == b as i32)
+                        {
+                            outcome.share = best_share;
+                            share_recorded = true;
+                        }
+                        if best_share == 0.5
+                            && a_movable
+                            && b_movable
+                            && (carrier == a as i32 || carrier == b as i32)
+                        {
+                            outcome.fallback_0_5_observed = true;
+                        }
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            touched = true;
+        } else {
+            break;
+        }
+    }
+    // 写回终点位置（只改位置；不改速度/朝向）。
+    for id in 0..22usize {
+        if active[id] {
+            end[id].pos_m = pos[id];
+        }
+    }
+    if carrier >= 0 && (carrier as usize) < 22 {
+        outcome.carrier_applied_delta =
+            sub(end[carrier as usize].pos_m, start_pos[carrier as usize]);
+    }
+    let (dmin, pair) = min_swept_separation_segment_m(start, end, active);
+    let (ep, _) = min_endpoint_separation_m(&pos, active);
+    outcome.applied = touched;
+    outcome.min_swept_m = dmin;
+    outcome.worst_pair = pair;
+    outcome.endpoint_min_margin_m = ep - crate::SAME_TEAM_MIN_DIST_M;
+    outcome.clipped = budget.clipped;
+    outcome
+}
+
+fn min_endpoint_separation_m(pos: &[Vec2; 22], active: &[bool; 22]) -> (f64, (usize, usize)) {
+    let mut best = (f64::INFINITY, (0usize, 0usize));
+    for (team_start, team_end) in [(0usize, 11usize), (11usize, 22usize)] {
+        for a in team_start..team_end {
+            if !active[a] {
+                continue;
+            }
+            for b in a + 1..team_end {
+                if !active[b] {
+                    continue;
+                }
+                let d = dist(pos[a], pos[b]);
+                if d < best.0 {
+                    best = (d, (a, b));
+                }
+            }
+        }
+    }
+    best
 }
 
 /// 视野内最近接近：返回 `(最近接近时刻, 最近距离)`。
