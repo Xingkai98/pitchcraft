@@ -348,6 +348,82 @@ fn drive_json(d: &DriveRec, idx: usize) -> String {
     s
 }
 
+/// Test-only per-seed shot counts (same口径 as realism.rs `aggregate`), so the
+/// 20-seed paired metrics report can be computed without a second simulator.
+pub fn print_shot_counts(seed: u64, events: &[crate::Event]) {
+    let mut n_box = 0usize;
+    let mut n_box_goal = 0usize;
+    let mut n_box_saved = 0usize;
+    let mut n_box_off = 0usize;
+    let mut n_arc = 0usize;
+    let mut n_arc_goal = 0usize;
+    let mut n_arc_saved = 0usize;
+    let mut n_arc_off = 0usize;
+    let mut n_far = 0usize;
+    let mut n_far_goal = 0usize;
+    let mut n_far_saved = 0usize;
+    let mut n_far_off = 0usize;
+    let mut n_goal_in_rect = 0usize;
+    let mut goals = 0usize;
+    for e in events {
+        if e.type_ != crate::EventType::Shot {
+            continue;
+        }
+        let result = e.result.as_deref().unwrap_or("");
+        let is_header = e.detail.as_deref() == Some("header");
+        let dist_m = if e.subject <= 10 {
+            (1.0 - e.x) * crate::PITCH_LENGTH_M
+        } else {
+            e.x * crate::PITCH_LENGTH_M
+        };
+        if result == "goal" {
+            goals += 1;
+            // Same口径 as realism.rs `aggregate`: rect goals include headers.
+            if dist_m <= 16.5 && (e.y - 0.5).abs() * crate::PITCH_WIDTH_M <= 20.16 {
+                n_goal_in_rect += 1;
+            }
+        }
+        if is_header {
+            continue;
+        }
+        let (n, ng, ns, no) = if dist_m <= 16.5 {
+            (&mut n_box, &mut n_box_goal, &mut n_box_saved, &mut n_box_off)
+        } else if dist_m <= 25.0 {
+            (&mut n_arc, &mut n_arc_goal, &mut n_arc_saved, &mut n_arc_off)
+        } else {
+            (&mut n_far, &mut n_far_goal, &mut n_far_saved, &mut n_far_off)
+        };
+        *n += 1;
+        match result {
+            "goal" => *ng += 1,
+            "saved" => *ns += 1,
+            "off_target" => *no += 1,
+            _ => {}
+        }
+    }
+    println!(
+        "S7B0_SEED_COUNTS seed={} box={} box_goal={} box_saved={} box_off={} \
+         arc={} arc_goal={} arc_saved={} arc_off={} far={} far_goal={} far_saved={} \
+         far_off={} regular={} n_goal_in_rect={} goals={}",
+        seed,
+        n_box,
+        n_box_goal,
+        n_box_saved,
+        n_box_off,
+        n_arc,
+        n_arc_goal,
+        n_arc_saved,
+        n_arc_off,
+        n_far,
+        n_far_goal,
+        n_far_saved,
+        n_far_off,
+        n_box + n_arc + n_far,
+        n_goal_in_rect,
+        goals
+    );
+}
+
 // ===== Tests (only compiled through the probe patch) =====
 
 #[test]
@@ -361,12 +437,20 @@ fn s7b0_fixture_entry_identity() {
     let r_a = inj::fixture_entry_decision(0.0, 7.0, 3.0, Candidate::A);
     let r_c = inj::fixture_entry_decision(0.0, 7.0, 3.0, Candidate::C);
     let r_b = inj::fixture_entry_decision(0.0, 7.0, 3.0, Candidate::B);
+    // Forced exhaustion fixture: unreachable rem=100m from rest must not enter within
+    // the 16 drive ticks (returns 17 = exhausted), per prereg §2.8 anti-vacuity.
+    let exhausted = inj::fixture_entry_decision(0.0, 100.0, 0.0, Candidate::A);
     println!(
-        "S7B0_PREFLIGHT M A={} C={} B={} | R A={} C={} B={} | expected M A/C=3 B=4, R A/B/C=4",
-        m_a, m_c, m_b, r_a, r_c, r_b
+        "S7B0_PREFLIGHT M A={} C={} B={} | R A={} C={} B={} | forced_exhaust={} | expected M A/C=3 B=4, R A/B/C=4, forced=17",
+        m_a, m_c, m_b, r_a, r_c, r_b, exhausted
     );
     assert_eq!((m_a, m_c, m_b), (3, 3, 4), "fixture M entry identity mismatch");
     assert_eq!((r_a, r_c, r_b), (4, 4, 4), "fixture R entry identity mismatch");
+    assert_eq!(
+        exhausted,
+        crate::SHOT_DRIVE_MAX_TICKS + 1,
+        "forced exhaustion fixture did not exhaust"
+    );
 }
 
 #[test]
@@ -403,7 +487,8 @@ fn s7b0_probe() {
             model_version: crate::MODEL_VERSION,
         };
         let mut obs = crate::observation::BehaviorObservationRecorder::disabled();
-        let _events = crate::match_events(seed, cfg, &mut obs);
+        let events = crate::match_events(seed, cfg, &mut obs);
+        print_shot_counts(seed, &events);
         end_match(seed);
     }
 }

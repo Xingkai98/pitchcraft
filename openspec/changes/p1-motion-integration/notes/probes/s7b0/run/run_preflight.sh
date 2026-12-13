@@ -20,7 +20,7 @@ trap 'cd "$ROOT" && git checkout -- engine/src/lib.rs' EXIT
 STATUS=$?
 grep -q "^running 1 test" "$OUT" || { echo "GUARD_FAIL: zero tests"; exit 3; }
 grep -q "test result: ok. 1 passed" "$OUT" || { echo "GUARD_FAIL: not 1 passed"; exit 3; }
-grep -E "S7B0_PREFLIGHT M A=3 C=3 B=4 \| R A=4 C=4 B=4" "$OUT" \
-  || { echo "GUARD_FAIL: fixture identity print missing/mismatched"; exit 3; }
+grep -E "S7B0_PREFLIGHT M A=3 C=3 B=4 \| R A=4 C=4 B=4 \| forced_exhaust=17" "$OUT" \
+  || { echo "GUARD_FAIL: fixture identity/exhaustion print missing/mismatched"; exit 3; }
 echo "PREFLIGHT_OK log=${OUT}"
 exit "$STATUS"

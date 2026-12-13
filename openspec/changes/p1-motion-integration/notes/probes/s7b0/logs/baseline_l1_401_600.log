@@ -1,0 +1,2171 @@
+   Compiling fm-engine v0.1.0 (/tmp/s7b0-baseline.PTncL8/engine)
+warning: value assigned to `ok` is never read
+    --> src/lib.rs:7090:17
+     |
+7090 |                 ok = true;
+     |                 ^^^^^^^^^ this value is reassigned later and never used
+...
+7107 |         ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
+     |         ------------------------------------------------------------ `ok` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `tau` is never read
+    --> src/lib.rs:7205:13
+     |
+7205 |             tau = t2;
+     |             ^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: function `point_seg_dist_m` is never used
+    --> src/lib.rs:1087:4
+     |
+1087 | fn point_seg_dist_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+     |    ^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `SAME_TEAM_OVERLAP_MIN_M` is never used
+    --> src/lib.rs:1118:7
+     |
+1118 | const SAME_TEAM_OVERLAP_MIN_M: f64 = 2.0;
+     |       ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `last_rng_after_decision` is never read
+    --> src/lib.rs:3215:5
+     |
+3132 | struct MotionProbe {
+     |        ----------- field in this struct
+...
+3215 |     last_rng_after_decision: Option<u64>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `MotionProbe` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `code` is never used
+    --> src/lib.rs:3440:8
+     |
+3437 | impl DriveState {
+     | --------------- method in this implementation
+...
+3440 |     fn code(self) -> usize {
+     |        ^^^^
+
+warning: function `tick` is never used
+    --> src/lib.rs:4710:4
+     |
+4710 | fn tick(
+     |    ^^^^
+
+warning: fields `pos` and `ball_end` are never read
+    --> src/lib.rs:6677:5
+     |
+6670 | struct ParticipantEnds {
+     |        --------------- fields in this struct
+...
+6677 |     pos: [(f64, f64); 22],
+     |     ^^^
+6678 |     /// 队形目标用的球位（规划落点）。
+6679 |     ball_end: (f64, f64),
+     |     ^^^^^^^^
+     |
+     = note: `ParticipantEnds` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: constant `FORM_MIX_X` is never used
+    --> src/lib.rs:9162:7
+     |
+9162 | const FORM_MIX_X: f64 = 0.5;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_MIX_Y` is never used
+    --> src/lib.rs:9164:7
+     |
+9164 | const FORM_MIX_Y: f64 = 0.7;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_TRACK_Y` is never used
+    --> src/lib.rs:9166:7
+     |
+9166 | const FORM_TRACK_Y: f64 = 0.3;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_X` is never used
+    --> src/lib.rs:9168:7
+     |
+9168 | const FORM_SPREAD_X: f64 = 0.8;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_Y` is never used
+    --> src/lib.rs:9170:7
+     |
+9170 | const FORM_SPREAD_Y: f64 = 1.3;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_HOME` is never used
+    --> src/lib.rs:9172:7
+     |
+9172 | const FORM_CENTER_HOME: f64 = 0.358;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_AWAY` is never used
+    --> src/lib.rs:9173:7
+     |
+9173 | const FORM_CENTER_AWAY: f64 = 0.642;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_TRACK_X` is never used
+    --> src/lib.rs:9175:7
+     |
+9175 | const FORM_TRACK_X: f64 = 0.5;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_OFFSET` is never used
+    --> src/lib.rs:9177:7
+     |
+9177 | const FORM_CENTER_OFFSET: f64 = 0.033;
+     |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_ATTACK_SIGN` is never used
+    --> src/lib.rs:9179:7
+     |
+9179 | const FORM_ATTACK_SIGN: f64 = 1.0;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `B_COMPACT` is never used
+    --> src/lib.rs:9292:7
+     |
+9292 | const B_COMPACT: u8 = 1;
+     |       ^^^^^^^^^
+
+warning: function `open_play_interception_p` is never used
+    --> src/lib.rs:9899:4
+     |
+9899 | fn open_play_interception_p(def_dist_m: f64, meters: f64) -> f64 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `fm-engine` (lib) generated 20 warnings
+    Finished `release` profile [optimized] target(s) in 12.78s
+     Running tests/realism.rs (target/release/build/fm-engine/5ff88652c7d7b7fc/out/realism-5ff88652c7d7b7fc)
+
+running 1 test
+test l1_shot_result_distributions has been running for over 60 seconds
+S7B0_SEED_COUNTS seed=401 box=14 box_goal=0 box_saved=9 box_off=5 arc=10 arc_goal=0 arc_saved=2 arc_off=8 far=0 far_goal=0 far_saved=0 far_off=0 regular=24 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=401 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=401 metric=box_saved_r value=0.642857143
+L1_SEED_METRIC seed=401 metric=box_off_r value=0.357142857
+L1_SEED_METRIC seed=401 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=401 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=401 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=401 metric=box_shot_share value=0.583333333
+S7B0_SEED_COUNTS seed=402 box=8 box_goal=0 box_saved=4 box_off=4 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=1 far_goal=0 far_saved=1 far_off=0 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=402 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=402 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=402 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=402 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=402 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=402 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=402 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=402 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=402 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=402 metric=box_shot_share value=0.533333333
+S7B0_SEED_COUNTS seed=403 box=7 box_goal=0 box_saved=5 box_off=2 arc=3 arc_goal=0 arc_saved=1 arc_off=2 far=1 far_goal=0 far_saved=0 far_off=1 regular=11 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=403 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=403 metric=box_saved_r value=0.714285714
+L1_SEED_METRIC seed=403 metric=box_off_r value=0.285714286
+L1_SEED_METRIC seed=403 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=403 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=403 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=403 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=403 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=403 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=403 metric=box_shot_share value=0.636363636
+S7B0_SEED_COUNTS seed=404 box=9 box_goal=1 box_saved=5 box_off=3 arc=3 arc_goal=0 arc_saved=1 arc_off=2 far=1 far_goal=0 far_saved=1 far_off=0 regular=13 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=404 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=404 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=404 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=404 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=404 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=404 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=404 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=404 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=404 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=404 metric=box_shot_share value=0.692307692
+S7B0_SEED_COUNTS seed=405 box=12 box_goal=1 box_saved=5 box_off=6 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=405 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=405 metric=box_saved_r value=0.416666667
+L1_SEED_METRIC seed=405 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=405 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=405 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=405 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=405 metric=box_shot_share value=0.705882353
+S7B0_SEED_COUNTS seed=406 box=15 box_goal=1 box_saved=6 box_off=8 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=21 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=406 metric=box_goal_r value=0.066666667
+L1_SEED_METRIC seed=406 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=406 metric=box_off_r value=0.533333333
+L1_SEED_METRIC seed=406 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=406 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=406 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=406 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=406 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=406 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=406 metric=box_shot_share value=0.714285714
+S7B0_SEED_COUNTS seed=407 box=11 box_goal=2 box_saved=3 box_off=6 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=16 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=407 metric=box_goal_r value=0.181818182
+L1_SEED_METRIC seed=407 metric=box_saved_r value=0.272727273
+L1_SEED_METRIC seed=407 metric=box_off_r value=0.545454545
+L1_SEED_METRIC seed=407 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=407 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=407 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=407 metric=box_shot_share value=0.687500000
+S7B0_SEED_COUNTS seed=408 box=7 box_goal=0 box_saved=4 box_off=3 arc=8 arc_goal=1 arc_saved=2 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=408 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=408 metric=box_saved_r value=0.571428571
+L1_SEED_METRIC seed=408 metric=box_off_r value=0.428571429
+L1_SEED_METRIC seed=408 metric=arc_goal_r value=0.125000000
+L1_SEED_METRIC seed=408 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=408 metric=arc_off_r value=0.625000000
+L1_SEED_METRIC seed=408 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=408 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=408 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=408 metric=box_shot_share value=0.437500000
+S7B0_SEED_COUNTS seed=409 box=15 box_goal=3 box_saved=6 box_off=6 arc=6 arc_goal=0 arc_saved=3 arc_off=3 far=3 far_goal=0 far_saved=1 far_off=2 regular=24 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=409 metric=box_goal_r value=0.200000000
+L1_SEED_METRIC seed=409 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=409 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=409 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=409 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=409 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=409 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=409 metric=far_saved_r value=0.333333333
+L1_SEED_METRIC seed=409 metric=far_off_r value=0.666666667
+L1_SEED_METRIC seed=409 metric=box_shot_share value=0.625000000
+S7B0_SEED_COUNTS seed=410 box=9 box_goal=1 box_saved=5 box_off=3 arc=10 arc_goal=0 arc_saved=6 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=19 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=410 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=410 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=410 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=410 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=410 metric=arc_saved_r value=0.600000000
+L1_SEED_METRIC seed=410 metric=arc_off_r value=0.400000000
+L1_SEED_METRIC seed=410 metric=box_shot_share value=0.473684211
+S7B0_SEED_COUNTS seed=411 box=8 box_goal=0 box_saved=5 box_off=3 arc=7 arc_goal=0 arc_saved=0 arc_off=7 far=4 far_goal=0 far_saved=0 far_off=4 regular=19 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=411 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=411 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=411 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=411 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=411 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=411 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=411 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=411 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=411 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=411 metric=box_shot_share value=0.421052632
+S7B0_SEED_COUNTS seed=412 box=5 box_goal=0 box_saved=3 box_off=2 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=10 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=412 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=412 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=412 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=412 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=412 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=412 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=412 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=412 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=412 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=412 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=413 box=13 box_goal=2 box_saved=5 box_off=6 arc=4 arc_goal=0 arc_saved=2 arc_off=2 far=1 far_goal=0 far_saved=0 far_off=1 regular=18 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=413 metric=box_goal_r value=0.153846154
+L1_SEED_METRIC seed=413 metric=box_saved_r value=0.384615385
+L1_SEED_METRIC seed=413 metric=box_off_r value=0.461538462
+L1_SEED_METRIC seed=413 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=413 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=413 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=413 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=413 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=413 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=413 metric=box_shot_share value=0.722222222
+S7B0_SEED_COUNTS seed=414 box=9 box_goal=0 box_saved=4 box_off=5 arc=4 arc_goal=0 arc_saved=0 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=14 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=414 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=414 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=414 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=414 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=414 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=414 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=414 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=414 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=414 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=414 metric=box_shot_share value=0.642857143
+S7B0_SEED_COUNTS seed=415 box=10 box_goal=1 box_saved=5 box_off=4 arc=9 arc_goal=0 arc_saved=0 arc_off=9 far=0 far_goal=0 far_saved=0 far_off=0 regular=19 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=415 metric=box_goal_r value=0.100000000
+L1_SEED_METRIC seed=415 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=415 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=415 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=415 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=415 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=415 metric=box_shot_share value=0.526315789
+S7B0_SEED_COUNTS seed=416 box=9 box_goal=2 box_saved=4 box_off=3 arc=9 arc_goal=0 arc_saved=2 arc_off=7 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=416 metric=box_goal_r value=0.222222222
+L1_SEED_METRIC seed=416 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=416 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=416 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=416 metric=arc_saved_r value=0.222222222
+L1_SEED_METRIC seed=416 metric=arc_off_r value=0.777777778
+L1_SEED_METRIC seed=416 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=416 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=416 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=416 metric=box_shot_share value=0.473684211
+S7B0_SEED_COUNTS seed=417 box=8 box_goal=0 box_saved=4 box_off=4 arc=9 arc_goal=0 arc_saved=1 arc_off=8 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=417 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=417 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=417 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=417 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=417 metric=arc_saved_r value=0.111111111
+L1_SEED_METRIC seed=417 metric=arc_off_r value=0.888888889
+L1_SEED_METRIC seed=417 metric=box_shot_share value=0.470588235
+S7B0_SEED_COUNTS seed=418 box=11 box_goal=0 box_saved=7 box_off=4 arc=9 arc_goal=1 arc_saved=3 arc_off=5 far=3 far_goal=0 far_saved=1 far_off=2 regular=23 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=418 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=418 metric=box_saved_r value=0.636363636
+L1_SEED_METRIC seed=418 metric=box_off_r value=0.363636364
+L1_SEED_METRIC seed=418 metric=arc_goal_r value=0.111111111
+L1_SEED_METRIC seed=418 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=418 metric=arc_off_r value=0.555555556
+L1_SEED_METRIC seed=418 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=418 metric=far_saved_r value=0.333333333
+L1_SEED_METRIC seed=418 metric=far_off_r value=0.666666667
+L1_SEED_METRIC seed=418 metric=box_shot_share value=0.478260870
+S7B0_SEED_COUNTS seed=419 box=13 box_goal=1 box_saved=7 box_off=5 arc=8 arc_goal=0 arc_saved=1 arc_off=7 far=2 far_goal=0 far_saved=0 far_off=2 regular=23 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=419 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=419 metric=box_saved_r value=0.538461538
+L1_SEED_METRIC seed=419 metric=box_off_r value=0.384615385
+L1_SEED_METRIC seed=419 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=419 metric=arc_saved_r value=0.125000000
+L1_SEED_METRIC seed=419 metric=arc_off_r value=0.875000000
+L1_SEED_METRIC seed=419 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=419 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=419 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=419 metric=box_shot_share value=0.565217391
+S7B0_SEED_COUNTS seed=420 box=16 box_goal=0 box_saved=8 box_off=8 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=2 far_goal=0 far_saved=0 far_off=2 regular=23 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=420 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=420 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=420 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=420 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=420 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=420 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=420 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=420 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=420 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=420 metric=box_shot_share value=0.695652174
+S7B0_SEED_COUNTS seed=421 box=12 box_goal=2 box_saved=7 box_off=3 arc=5 arc_goal=1 arc_saved=2 arc_off=2 far=2 far_goal=0 far_saved=0 far_off=2 regular=19 n_goal_in_rect=2 goals=3
+L1_SEED_METRIC seed=421 metric=box_goal_r value=0.166666667
+L1_SEED_METRIC seed=421 metric=box_saved_r value=0.583333333
+L1_SEED_METRIC seed=421 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=421 metric=arc_goal_r value=0.200000000
+L1_SEED_METRIC seed=421 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=421 metric=arc_off_r value=0.400000000
+L1_SEED_METRIC seed=421 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=421 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=421 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=421 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=422 box=11 box_goal=1 box_saved=7 box_off=3 arc=7 arc_goal=1 arc_saved=2 arc_off=4 far=3 far_goal=1 far_saved=0 far_off=2 regular=21 n_goal_in_rect=1 goals=3
+L1_SEED_METRIC seed=422 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=422 metric=box_saved_r value=0.636363636
+L1_SEED_METRIC seed=422 metric=box_off_r value=0.272727273
+L1_SEED_METRIC seed=422 metric=arc_goal_r value=0.142857143
+L1_SEED_METRIC seed=422 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=422 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=422 metric=far_goal_r value=0.333333333
+L1_SEED_METRIC seed=422 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=422 metric=far_off_r value=0.666666667
+L1_SEED_METRIC seed=422 metric=box_shot_share value=0.523809524
+S7B0_SEED_COUNTS seed=423 box=12 box_goal=1 box_saved=4 box_off=7 arc=10 arc_goal=0 arc_saved=1 arc_off=9 far=1 far_goal=0 far_saved=0 far_off=1 regular=23 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=423 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=423 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=423 metric=box_off_r value=0.583333333
+L1_SEED_METRIC seed=423 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=423 metric=arc_saved_r value=0.100000000
+L1_SEED_METRIC seed=423 metric=arc_off_r value=0.900000000
+L1_SEED_METRIC seed=423 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=423 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=423 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=423 metric=box_shot_share value=0.521739130
+S7B0_SEED_COUNTS seed=424 box=18 box_goal=2 box_saved=11 box_off=5 arc=5 arc_goal=0 arc_saved=3 arc_off=2 far=3 far_goal=0 far_saved=0 far_off=3 regular=26 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=424 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=424 metric=box_saved_r value=0.611111111
+L1_SEED_METRIC seed=424 metric=box_off_r value=0.277777778
+L1_SEED_METRIC seed=424 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=424 metric=arc_saved_r value=0.600000000
+L1_SEED_METRIC seed=424 metric=arc_off_r value=0.400000000
+L1_SEED_METRIC seed=424 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=424 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=424 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=424 metric=box_shot_share value=0.692307692
+S7B0_SEED_COUNTS seed=425 box=6 box_goal=2 box_saved=3 box_off=1 arc=10 arc_goal=0 arc_saved=5 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=18 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=425 metric=box_goal_r value=0.333333333
+L1_SEED_METRIC seed=425 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=425 metric=box_off_r value=0.166666667
+L1_SEED_METRIC seed=425 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=425 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=425 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=425 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=425 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=425 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=425 metric=box_shot_share value=0.333333333
+S7B0_SEED_COUNTS seed=426 box=9 box_goal=0 box_saved=4 box_off=5 arc=7 arc_goal=0 arc_saved=1 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=17 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=426 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=426 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=426 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=426 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=426 metric=arc_saved_r value=0.142857143
+L1_SEED_METRIC seed=426 metric=arc_off_r value=0.857142857
+L1_SEED_METRIC seed=426 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=426 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=426 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=426 metric=box_shot_share value=0.529411765
+S7B0_SEED_COUNTS seed=427 box=9 box_goal=2 box_saved=1 box_off=6 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=2 far_goal=0 far_saved=0 far_off=2 regular=18 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=427 metric=box_goal_r value=0.222222222
+L1_SEED_METRIC seed=427 metric=box_saved_r value=0.111111111
+L1_SEED_METRIC seed=427 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=427 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=427 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=427 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=427 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=427 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=427 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=427 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=428 box=16 box_goal=1 box_saved=6 box_off=9 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=23 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=428 metric=box_goal_r value=0.062500000
+L1_SEED_METRIC seed=428 metric=box_saved_r value=0.375000000
+L1_SEED_METRIC seed=428 metric=box_off_r value=0.562500000
+L1_SEED_METRIC seed=428 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=428 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=428 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=428 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=428 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=428 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=428 metric=box_shot_share value=0.695652174
+S7B0_SEED_COUNTS seed=429 box=13 box_goal=1 box_saved=7 box_off=5 arc=4 arc_goal=0 arc_saved=0 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=429 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=429 metric=box_saved_r value=0.538461538
+L1_SEED_METRIC seed=429 metric=box_off_r value=0.384615385
+L1_SEED_METRIC seed=429 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=429 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=429 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=429 metric=box_shot_share value=0.764705882
+S7B0_SEED_COUNTS seed=430 box=21 box_goal=3 box_saved=10 box_off=8 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=27 n_goal_in_rect=4 goals=4
+L1_SEED_METRIC seed=430 metric=box_goal_r value=0.142857143
+L1_SEED_METRIC seed=430 metric=box_saved_r value=0.476190476
+L1_SEED_METRIC seed=430 metric=box_off_r value=0.380952381
+L1_SEED_METRIC seed=430 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=430 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=430 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=430 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=430 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=430 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=430 metric=box_shot_share value=0.777777778
+S7B0_SEED_COUNTS seed=431 box=8 box_goal=2 box_saved=1 box_off=5 arc=12 arc_goal=1 arc_saved=1 arc_off=10 far=3 far_goal=0 far_saved=2 far_off=1 regular=23 n_goal_in_rect=2 goals=3
+L1_SEED_METRIC seed=431 metric=box_goal_r value=0.250000000
+L1_SEED_METRIC seed=431 metric=box_saved_r value=0.125000000
+L1_SEED_METRIC seed=431 metric=box_off_r value=0.625000000
+L1_SEED_METRIC seed=431 metric=arc_goal_r value=0.083333333
+L1_SEED_METRIC seed=431 metric=arc_saved_r value=0.083333333
+L1_SEED_METRIC seed=431 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=431 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=431 metric=far_saved_r value=0.666666667
+L1_SEED_METRIC seed=431 metric=far_off_r value=0.333333333
+L1_SEED_METRIC seed=431 metric=box_shot_share value=0.347826087
+S7B0_SEED_COUNTS seed=432 box=9 box_goal=0 box_saved=4 box_off=5 arc=9 arc_goal=0 arc_saved=4 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=432 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=432 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=432 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=432 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=432 metric=arc_saved_r value=0.444444444
+L1_SEED_METRIC seed=432 metric=arc_off_r value=0.555555556
+L1_SEED_METRIC seed=432 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=432 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=432 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=432 metric=box_shot_share value=0.473684211
+S7B0_SEED_COUNTS seed=433 box=7 box_goal=2 box_saved=2 box_off=3 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=13 n_goal_in_rect=2 goals=3
+L1_SEED_METRIC seed=433 metric=box_goal_r value=0.285714286
+L1_SEED_METRIC seed=433 metric=box_saved_r value=0.285714286
+L1_SEED_METRIC seed=433 metric=box_off_r value=0.428571429
+L1_SEED_METRIC seed=433 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=433 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=433 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=433 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=433 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=433 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=433 metric=box_shot_share value=0.538461538
+S7B0_SEED_COUNTS seed=434 box=13 box_goal=0 box_saved=6 box_off=7 arc=9 arc_goal=0 arc_saved=5 arc_off=4 far=5 far_goal=0 far_saved=0 far_off=5 regular=27 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=434 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=434 metric=box_saved_r value=0.461538462
+L1_SEED_METRIC seed=434 metric=box_off_r value=0.538461538
+L1_SEED_METRIC seed=434 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=434 metric=arc_saved_r value=0.555555556
+L1_SEED_METRIC seed=434 metric=arc_off_r value=0.444444444
+L1_SEED_METRIC seed=434 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=434 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=434 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=434 metric=box_shot_share value=0.481481481
+S7B0_SEED_COUNTS seed=435 box=6 box_goal=0 box_saved=3 box_off=3 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=4 far_goal=0 far_saved=0 far_off=4 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=435 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=435 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=435 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=435 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=435 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=435 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=435 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=435 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=435 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=435 metric=box_shot_share value=0.400000000
+S7B0_SEED_COUNTS seed=436 box=8 box_goal=1 box_saved=5 box_off=2 arc=8 arc_goal=1 arc_saved=3 arc_off=4 far=4 far_goal=0 far_saved=0 far_off=4 regular=20 n_goal_in_rect=2 goals=3
+L1_SEED_METRIC seed=436 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=436 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=436 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=436 metric=arc_goal_r value=0.125000000
+L1_SEED_METRIC seed=436 metric=arc_saved_r value=0.375000000
+L1_SEED_METRIC seed=436 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=436 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=436 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=436 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=436 metric=box_shot_share value=0.400000000
+S7B0_SEED_COUNTS seed=437 box=8 box_goal=1 box_saved=2 box_off=5 arc=11 arc_goal=1 arc_saved=3 arc_off=7 far=1 far_goal=0 far_saved=0 far_off=1 regular=20 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=437 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=437 metric=box_saved_r value=0.250000000
+L1_SEED_METRIC seed=437 metric=box_off_r value=0.625000000
+L1_SEED_METRIC seed=437 metric=arc_goal_r value=0.090909091
+L1_SEED_METRIC seed=437 metric=arc_saved_r value=0.272727273
+L1_SEED_METRIC seed=437 metric=arc_off_r value=0.636363636
+L1_SEED_METRIC seed=437 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=437 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=437 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=437 metric=box_shot_share value=0.400000000
+S7B0_SEED_COUNTS seed=438 box=13 box_goal=1 box_saved=5 box_off=7 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=22 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=438 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=438 metric=box_saved_r value=0.384615385
+L1_SEED_METRIC seed=438 metric=box_off_r value=0.538461538
+L1_SEED_METRIC seed=438 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=438 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=438 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=438 metric=box_shot_share value=0.590909091
+S7B0_SEED_COUNTS seed=439 box=4 box_goal=0 box_saved=3 box_off=1 arc=6 arc_goal=0 arc_saved=0 arc_off=6 far=3 far_goal=0 far_saved=0 far_off=3 regular=13 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=439 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=439 metric=box_saved_r value=0.750000000
+L1_SEED_METRIC seed=439 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=439 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=439 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=439 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=439 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=439 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=439 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=439 metric=box_shot_share value=0.307692308
+S7B0_SEED_COUNTS seed=440 box=8 box_goal=1 box_saved=4 box_off=3 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=440 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=440 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=440 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=440 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=440 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=440 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=440 metric=box_shot_share value=0.533333333
+S7B0_SEED_COUNTS seed=441 box=15 box_goal=2 box_saved=8 box_off=5 arc=3 arc_goal=0 arc_saved=1 arc_off=2 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=441 metric=box_goal_r value=0.133333333
+L1_SEED_METRIC seed=441 metric=box_saved_r value=0.533333333
+L1_SEED_METRIC seed=441 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=441 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=441 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=441 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=441 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=441 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=441 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=441 metric=box_shot_share value=0.789473684
+S7B0_SEED_COUNTS seed=442 box=8 box_goal=0 box_saved=4 box_off=4 arc=8 arc_goal=0 arc_saved=3 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=442 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=442 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=442 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=442 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=442 metric=arc_saved_r value=0.375000000
+L1_SEED_METRIC seed=442 metric=arc_off_r value=0.625000000
+L1_SEED_METRIC seed=442 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=442 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=442 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=442 metric=box_shot_share value=0.470588235
+S7B0_SEED_COUNTS seed=443 box=16 box_goal=1 box_saved=9 box_off=6 arc=7 arc_goal=0 arc_saved=1 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=23 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=443 metric=box_goal_r value=0.062500000
+L1_SEED_METRIC seed=443 metric=box_saved_r value=0.562500000
+L1_SEED_METRIC seed=443 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=443 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=443 metric=arc_saved_r value=0.142857143
+L1_SEED_METRIC seed=443 metric=arc_off_r value=0.857142857
+L1_SEED_METRIC seed=443 metric=box_shot_share value=0.695652174
+S7B0_SEED_COUNTS seed=444 box=12 box_goal=1 box_saved=8 box_off=3 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=3 far_goal=0 far_saved=0 far_off=3 regular=21 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=444 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=444 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=444 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=444 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=444 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=444 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=444 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=444 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=444 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=444 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=445 box=13 box_goal=3 box_saved=7 box_off=3 arc=7 arc_goal=0 arc_saved=1 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=445 metric=box_goal_r value=0.230769231
+L1_SEED_METRIC seed=445 metric=box_saved_r value=0.538461538
+L1_SEED_METRIC seed=445 metric=box_off_r value=0.230769231
+L1_SEED_METRIC seed=445 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=445 metric=arc_saved_r value=0.142857143
+L1_SEED_METRIC seed=445 metric=arc_off_r value=0.857142857
+L1_SEED_METRIC seed=445 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=445 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=445 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=445 metric=box_shot_share value=0.619047619
+S7B0_SEED_COUNTS seed=446 box=13 box_goal=0 box_saved=4 box_off=9 arc=9 arc_goal=0 arc_saved=2 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=22 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=446 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=446 metric=box_saved_r value=0.307692308
+L1_SEED_METRIC seed=446 metric=box_off_r value=0.692307692
+L1_SEED_METRIC seed=446 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=446 metric=arc_saved_r value=0.222222222
+L1_SEED_METRIC seed=446 metric=arc_off_r value=0.777777778
+L1_SEED_METRIC seed=446 metric=box_shot_share value=0.590909091
+S7B0_SEED_COUNTS seed=447 box=17 box_goal=1 box_saved=8 box_off=8 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=24 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=447 metric=box_goal_r value=0.058823529
+L1_SEED_METRIC seed=447 metric=box_saved_r value=0.470588235
+L1_SEED_METRIC seed=447 metric=box_off_r value=0.470588235
+L1_SEED_METRIC seed=447 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=447 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=447 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=447 metric=box_shot_share value=0.708333333
+S7B0_SEED_COUNTS seed=448 box=11 box_goal=2 box_saved=6 box_off=3 arc=5 arc_goal=0 arc_saved=3 arc_off=2 far=2 far_goal=0 far_saved=0 far_off=2 regular=18 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=448 metric=box_goal_r value=0.181818182
+L1_SEED_METRIC seed=448 metric=box_saved_r value=0.545454545
+L1_SEED_METRIC seed=448 metric=box_off_r value=0.272727273
+L1_SEED_METRIC seed=448 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=448 metric=arc_saved_r value=0.600000000
+L1_SEED_METRIC seed=448 metric=arc_off_r value=0.400000000
+L1_SEED_METRIC seed=448 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=448 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=448 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=448 metric=box_shot_share value=0.611111111
+S7B0_SEED_COUNTS seed=449 box=9 box_goal=0 box_saved=5 box_off=4 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=4 far_goal=0 far_saved=1 far_off=3 regular=22 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=449 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=449 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=449 metric=box_off_r value=0.444444444
+L1_SEED_METRIC seed=449 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=449 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=449 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=449 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=449 metric=far_saved_r value=0.250000000
+L1_SEED_METRIC seed=449 metric=far_off_r value=0.750000000
+L1_SEED_METRIC seed=449 metric=box_shot_share value=0.409090909
+S7B0_SEED_COUNTS seed=450 box=12 box_goal=0 box_saved=6 box_off=6 arc=7 arc_goal=1 arc_saved=2 arc_off=4 far=2 far_goal=0 far_saved=0 far_off=2 regular=21 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=450 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=450 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=450 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=450 metric=arc_goal_r value=0.142857143
+L1_SEED_METRIC seed=450 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=450 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=450 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=450 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=450 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=450 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=451 box=13 box_goal=1 box_saved=9 box_off=3 arc=12 arc_goal=1 arc_saved=1 arc_off=10 far=2 far_goal=0 far_saved=0 far_off=2 regular=27 n_goal_in_rect=2 goals=3
+L1_SEED_METRIC seed=451 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=451 metric=box_saved_r value=0.692307692
+L1_SEED_METRIC seed=451 metric=box_off_r value=0.230769231
+L1_SEED_METRIC seed=451 metric=arc_goal_r value=0.083333333
+L1_SEED_METRIC seed=451 metric=arc_saved_r value=0.083333333
+L1_SEED_METRIC seed=451 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=451 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=451 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=451 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=451 metric=box_shot_share value=0.481481481
+S7B0_SEED_COUNTS seed=452 box=12 box_goal=0 box_saved=7 box_off=5 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=19 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=452 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=452 metric=box_saved_r value=0.583333333
+L1_SEED_METRIC seed=452 metric=box_off_r value=0.416666667
+L1_SEED_METRIC seed=452 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=452 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=452 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=452 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=453 box=12 box_goal=1 box_saved=7 box_off=4 arc=7 arc_goal=0 arc_saved=1 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=19 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=453 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=453 metric=box_saved_r value=0.583333333
+L1_SEED_METRIC seed=453 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=453 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=453 metric=arc_saved_r value=0.142857143
+L1_SEED_METRIC seed=453 metric=arc_off_r value=0.857142857
+L1_SEED_METRIC seed=453 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=454 box=8 box_goal=0 box_saved=6 box_off=2 arc=12 arc_goal=0 arc_saved=3 arc_off=9 far=2 far_goal=0 far_saved=0 far_off=2 regular=22 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=454 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=454 metric=box_saved_r value=0.750000000
+L1_SEED_METRIC seed=454 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=454 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=454 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=454 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=454 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=454 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=454 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=454 metric=box_shot_share value=0.363636364
+S7B0_SEED_COUNTS seed=455 box=9 box_goal=0 box_saved=6 box_off=3 arc=9 arc_goal=0 arc_saved=5 arc_off=4 far=3 far_goal=0 far_saved=1 far_off=2 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=455 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=455 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=455 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=455 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=455 metric=arc_saved_r value=0.555555556
+L1_SEED_METRIC seed=455 metric=arc_off_r value=0.444444444
+L1_SEED_METRIC seed=455 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=455 metric=far_saved_r value=0.333333333
+L1_SEED_METRIC seed=455 metric=far_off_r value=0.666666667
+L1_SEED_METRIC seed=455 metric=box_shot_share value=0.428571429
+S7B0_SEED_COUNTS seed=456 box=13 box_goal=0 box_saved=7 box_off=6 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=20 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=456 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=456 metric=box_saved_r value=0.538461538
+L1_SEED_METRIC seed=456 metric=box_off_r value=0.461538462
+L1_SEED_METRIC seed=456 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=456 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=456 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=456 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=456 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=456 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=456 metric=box_shot_share value=0.650000000
+S7B0_SEED_COUNTS seed=457 box=11 box_goal=0 box_saved=5 box_off=6 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=2 far_goal=0 far_saved=1 far_off=1 regular=20 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=457 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=457 metric=box_saved_r value=0.454545455
+L1_SEED_METRIC seed=457 metric=box_off_r value=0.545454545
+L1_SEED_METRIC seed=457 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=457 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=457 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=457 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=457 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=457 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=457 metric=box_shot_share value=0.550000000
+S7B0_SEED_COUNTS seed=458 box=10 box_goal=1 box_saved=6 box_off=3 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=15 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=458 metric=box_goal_r value=0.100000000
+L1_SEED_METRIC seed=458 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=458 metric=box_off_r value=0.300000000
+L1_SEED_METRIC seed=458 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=458 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=458 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=458 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=458 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=458 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=458 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=459 box=12 box_goal=3 box_saved=5 box_off=4 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=19 n_goal_in_rect=4 goals=4
+L1_SEED_METRIC seed=459 metric=box_goal_r value=0.250000000
+L1_SEED_METRIC seed=459 metric=box_saved_r value=0.416666667
+L1_SEED_METRIC seed=459 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=459 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=459 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=459 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=459 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=460 box=17 box_goal=2 box_saved=5 box_off=10 arc=1 arc_goal=0 arc_saved=0 arc_off=1 far=0 far_goal=0 far_saved=0 far_off=0 regular=18 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=460 metric=box_goal_r value=0.117647059
+L1_SEED_METRIC seed=460 metric=box_saved_r value=0.294117647
+L1_SEED_METRIC seed=460 metric=box_off_r value=0.588235294
+L1_SEED_METRIC seed=460 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=460 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=460 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=460 metric=box_shot_share value=0.944444444
+S7B0_SEED_COUNTS seed=461 box=14 box_goal=4 box_saved=6 box_off=4 arc=11 arc_goal=0 arc_saved=4 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=25 n_goal_in_rect=4 goals=4
+L1_SEED_METRIC seed=461 metric=box_goal_r value=0.285714286
+L1_SEED_METRIC seed=461 metric=box_saved_r value=0.428571429
+L1_SEED_METRIC seed=461 metric=box_off_r value=0.285714286
+L1_SEED_METRIC seed=461 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=461 metric=arc_saved_r value=0.363636364
+L1_SEED_METRIC seed=461 metric=arc_off_r value=0.636363636
+L1_SEED_METRIC seed=461 metric=box_shot_share value=0.560000000
+S7B0_SEED_COUNTS seed=462 box=8 box_goal=1 box_saved=3 box_off=4 arc=2 arc_goal=1 arc_saved=0 arc_off=1 far=1 far_goal=0 far_saved=0 far_off=1 regular=11 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=462 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=462 metric=box_saved_r value=0.375000000
+L1_SEED_METRIC seed=462 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=462 metric=arc_goal_r value=0.500000000
+L1_SEED_METRIC seed=462 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=462 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=462 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=462 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=462 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=462 metric=box_shot_share value=0.727272727
+S7B0_SEED_COUNTS seed=463 box=13 box_goal=0 box_saved=4 box_off=9 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=463 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=463 metric=box_saved_r value=0.307692308
+L1_SEED_METRIC seed=463 metric=box_off_r value=0.692307692
+L1_SEED_METRIC seed=463 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=463 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=463 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=463 metric=box_shot_share value=0.764705882
+S7B0_SEED_COUNTS seed=464 box=10 box_goal=0 box_saved=5 box_off=5 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=20 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=464 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=464 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=464 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=464 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=464 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=464 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=464 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=464 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=464 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=464 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=465 box=10 box_goal=0 box_saved=4 box_off=6 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=1 far_goal=0 far_saved=1 far_off=0 regular=16 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=465 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=465 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=465 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=465 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=465 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=465 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=465 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=465 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=465 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=465 metric=box_shot_share value=0.625000000
+S7B0_SEED_COUNTS seed=466 box=7 box_goal=0 box_saved=3 box_off=4 arc=8 arc_goal=0 arc_saved=3 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=466 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=466 metric=box_saved_r value=0.428571429
+L1_SEED_METRIC seed=466 metric=box_off_r value=0.571428571
+L1_SEED_METRIC seed=466 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=466 metric=arc_saved_r value=0.375000000
+L1_SEED_METRIC seed=466 metric=arc_off_r value=0.625000000
+L1_SEED_METRIC seed=466 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=466 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=466 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=466 metric=box_shot_share value=0.437500000
+S7B0_SEED_COUNTS seed=467 box=8 box_goal=2 box_saved=4 box_off=2 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=14 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=467 metric=box_goal_r value=0.250000000
+L1_SEED_METRIC seed=467 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=467 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=467 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=467 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=467 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=467 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=468 box=13 box_goal=1 box_saved=8 box_off=4 arc=2 arc_goal=0 arc_saved=1 arc_off=1 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=468 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=468 metric=box_saved_r value=0.615384615
+L1_SEED_METRIC seed=468 metric=box_off_r value=0.307692308
+L1_SEED_METRIC seed=468 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=468 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=468 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=468 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=468 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=468 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=468 metric=box_shot_share value=0.812500000
+S7B0_SEED_COUNTS seed=469 box=15 box_goal=1 box_saved=7 box_off=7 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=22 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=469 metric=box_goal_r value=0.066666667
+L1_SEED_METRIC seed=469 metric=box_saved_r value=0.466666667
+L1_SEED_METRIC seed=469 metric=box_off_r value=0.466666667
+L1_SEED_METRIC seed=469 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=469 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=469 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=469 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=469 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=469 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=469 metric=box_shot_share value=0.681818182
+S7B0_SEED_COUNTS seed=470 box=8 box_goal=0 box_saved=1 box_off=7 arc=5 arc_goal=0 arc_saved=3 arc_off=2 far=1 far_goal=0 far_saved=0 far_off=1 regular=14 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=470 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=470 metric=box_saved_r value=0.125000000
+L1_SEED_METRIC seed=470 metric=box_off_r value=0.875000000
+L1_SEED_METRIC seed=470 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=470 metric=arc_saved_r value=0.600000000
+L1_SEED_METRIC seed=470 metric=arc_off_r value=0.400000000
+L1_SEED_METRIC seed=470 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=470 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=470 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=470 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=471 box=16 box_goal=2 box_saved=8 box_off=6 arc=2 arc_goal=0 arc_saved=1 arc_off=1 far=1 far_goal=0 far_saved=1 far_off=0 regular=19 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=471 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=471 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=471 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=471 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=471 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=471 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=471 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=471 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=471 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=471 metric=box_shot_share value=0.842105263
+S7B0_SEED_COUNTS seed=472 box=8 box_goal=0 box_saved=6 box_off=2 arc=10 arc_goal=0 arc_saved=3 arc_off=7 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=472 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=472 metric=box_saved_r value=0.750000000
+L1_SEED_METRIC seed=472 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=472 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=472 metric=arc_saved_r value=0.300000000
+L1_SEED_METRIC seed=472 metric=arc_off_r value=0.700000000
+L1_SEED_METRIC seed=472 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=472 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=472 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=472 metric=box_shot_share value=0.421052632
+S7B0_SEED_COUNTS seed=473 box=8 box_goal=1 box_saved=5 box_off=2 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=14 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=473 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=473 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=473 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=473 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=473 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=473 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=473 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=474 box=12 box_goal=1 box_saved=3 box_off=8 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=18 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=474 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=474 metric=box_saved_r value=0.250000000
+L1_SEED_METRIC seed=474 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=474 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=474 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=474 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=474 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=475 box=9 box_goal=0 box_saved=4 box_off=5 arc=9 arc_goal=0 arc_saved=5 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=18 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=475 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=475 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=475 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=475 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=475 metric=arc_saved_r value=0.555555556
+L1_SEED_METRIC seed=475 metric=arc_off_r value=0.444444444
+L1_SEED_METRIC seed=475 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=476 box=11 box_goal=1 box_saved=5 box_off=5 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=476 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=476 metric=box_saved_r value=0.454545455
+L1_SEED_METRIC seed=476 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=476 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=476 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=476 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=476 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=476 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=476 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=476 metric=box_shot_share value=0.523809524
+S7B0_SEED_COUNTS seed=477 box=10 box_goal=0 box_saved=3 box_off=7 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=477 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=477 metric=box_saved_r value=0.300000000
+L1_SEED_METRIC seed=477 metric=box_off_r value=0.700000000
+L1_SEED_METRIC seed=477 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=477 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=477 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=477 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=478 box=9 box_goal=0 box_saved=6 box_off=3 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=2 far_goal=0 far_saved=1 far_off=1 regular=18 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=478 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=478 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=478 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=478 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=478 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=478 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=478 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=478 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=478 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=478 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=479 box=11 box_goal=0 box_saved=7 box_off=4 arc=10 arc_goal=0 arc_saved=3 arc_off=7 far=1 far_goal=0 far_saved=1 far_off=0 regular=22 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=479 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=479 metric=box_saved_r value=0.636363636
+L1_SEED_METRIC seed=479 metric=box_off_r value=0.363636364
+L1_SEED_METRIC seed=479 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=479 metric=arc_saved_r value=0.300000000
+L1_SEED_METRIC seed=479 metric=arc_off_r value=0.700000000
+L1_SEED_METRIC seed=479 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=479 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=479 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=479 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=480 box=12 box_goal=0 box_saved=10 box_off=2 arc=6 arc_goal=1 arc_saved=2 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=480 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=480 metric=box_saved_r value=0.833333333
+L1_SEED_METRIC seed=480 metric=box_off_r value=0.166666667
+L1_SEED_METRIC seed=480 metric=arc_goal_r value=0.166666667
+L1_SEED_METRIC seed=480 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=480 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=480 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=480 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=480 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=480 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=481 box=5 box_goal=1 box_saved=1 box_off=3 arc=9 arc_goal=0 arc_saved=1 arc_off=8 far=4 far_goal=0 far_saved=0 far_off=4 regular=18 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=481 metric=box_goal_r value=0.200000000
+L1_SEED_METRIC seed=481 metric=box_saved_r value=0.200000000
+L1_SEED_METRIC seed=481 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=481 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=481 metric=arc_saved_r value=0.111111111
+L1_SEED_METRIC seed=481 metric=arc_off_r value=0.888888889
+L1_SEED_METRIC seed=481 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=481 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=481 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=481 metric=box_shot_share value=0.277777778
+S7B0_SEED_COUNTS seed=482 box=8 box_goal=0 box_saved=2 box_off=6 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=14 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=482 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=482 metric=box_saved_r value=0.250000000
+L1_SEED_METRIC seed=482 metric=box_off_r value=0.750000000
+L1_SEED_METRIC seed=482 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=482 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=482 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=482 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=483 box=3 box_goal=0 box_saved=1 box_off=2 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=11 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=483 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=483 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=483 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=483 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=483 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=483 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=483 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=483 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=483 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=483 metric=box_shot_share value=0.272727273
+S7B0_SEED_COUNTS seed=484 box=8 box_goal=1 box_saved=5 box_off=2 arc=7 arc_goal=1 arc_saved=0 arc_off=6 far=2 far_goal=0 far_saved=1 far_off=1 regular=17 n_goal_in_rect=0 goals=2
+L1_SEED_METRIC seed=484 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=484 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=484 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=484 metric=arc_goal_r value=0.142857143
+L1_SEED_METRIC seed=484 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=484 metric=arc_off_r value=0.857142857
+L1_SEED_METRIC seed=484 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=484 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=484 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=484 metric=box_shot_share value=0.470588235
+S7B0_SEED_COUNTS seed=485 box=4 box_goal=0 box_saved=2 box_off=2 arc=4 arc_goal=0 arc_saved=2 arc_off=2 far=3 far_goal=0 far_saved=0 far_off=3 regular=11 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=485 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=485 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=485 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=485 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=485 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=485 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=485 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=485 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=485 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=485 metric=box_shot_share value=0.363636364
+S7B0_SEED_COUNTS seed=486 box=13 box_goal=2 box_saved=2 box_off=9 arc=4 arc_goal=0 arc_saved=2 arc_off=2 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=486 metric=box_goal_r value=0.153846154
+L1_SEED_METRIC seed=486 metric=box_saved_r value=0.153846154
+L1_SEED_METRIC seed=486 metric=box_off_r value=0.692307692
+L1_SEED_METRIC seed=486 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=486 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=486 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=486 metric=box_shot_share value=0.764705882
+S7B0_SEED_COUNTS seed=487 box=13 box_goal=0 box_saved=6 box_off=7 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=487 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=487 metric=box_saved_r value=0.461538462
+L1_SEED_METRIC seed=487 metric=box_off_r value=0.538461538
+L1_SEED_METRIC seed=487 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=487 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=487 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=487 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=487 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=487 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=487 metric=box_shot_share value=0.619047619
+S7B0_SEED_COUNTS seed=488 box=10 box_goal=0 box_saved=6 box_off=4 arc=11 arc_goal=0 arc_saved=7 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=488 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=488 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=488 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=488 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=488 metric=arc_saved_r value=0.636363636
+L1_SEED_METRIC seed=488 metric=arc_off_r value=0.363636364
+L1_SEED_METRIC seed=488 metric=box_shot_share value=0.476190476
+S7B0_SEED_COUNTS seed=489 box=9 box_goal=0 box_saved=5 box_off=4 arc=6 arc_goal=0 arc_saved=0 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=489 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=489 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=489 metric=box_off_r value=0.444444444
+L1_SEED_METRIC seed=489 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=489 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=489 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=489 metric=box_shot_share value=0.600000000
+S7B0_SEED_COUNTS seed=490 box=14 box_goal=0 box_saved=8 box_off=6 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=490 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=490 metric=box_saved_r value=0.571428571
+L1_SEED_METRIC seed=490 metric=box_off_r value=0.428571429
+L1_SEED_METRIC seed=490 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=490 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=490 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=490 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=490 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=490 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=490 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=491 box=15 box_goal=0 box_saved=10 box_off=5 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=24 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=491 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=491 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=491 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=491 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=491 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=491 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=491 metric=box_shot_share value=0.625000000
+S7B0_SEED_COUNTS seed=492 box=13 box_goal=1 box_saved=9 box_off=3 arc=5 arc_goal=1 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=492 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=492 metric=box_saved_r value=0.692307692
+L1_SEED_METRIC seed=492 metric=box_off_r value=0.230769231
+L1_SEED_METRIC seed=492 metric=arc_goal_r value=0.200000000
+L1_SEED_METRIC seed=492 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=492 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=492 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=492 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=492 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=492 metric=box_shot_share value=0.684210526
+S7B0_SEED_COUNTS seed=493 box=7 box_goal=0 box_saved=5 box_off=2 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=0 far_goal=0 far_saved=0 far_off=0 regular=13 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=493 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=493 metric=box_saved_r value=0.714285714
+L1_SEED_METRIC seed=493 metric=box_off_r value=0.285714286
+L1_SEED_METRIC seed=493 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=493 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=493 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=493 metric=box_shot_share value=0.538461538
+S7B0_SEED_COUNTS seed=494 box=11 box_goal=2 box_saved=2 box_off=7 arc=10 arc_goal=0 arc_saved=4 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=21 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=494 metric=box_goal_r value=0.181818182
+L1_SEED_METRIC seed=494 metric=box_saved_r value=0.181818182
+L1_SEED_METRIC seed=494 metric=box_off_r value=0.636363636
+L1_SEED_METRIC seed=494 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=494 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=494 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=494 metric=box_shot_share value=0.523809524
+S7B0_SEED_COUNTS seed=495 box=9 box_goal=0 box_saved=6 box_off=3 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=495 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=495 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=495 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=495 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=495 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=495 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=495 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=495 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=495 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=495 metric=box_shot_share value=0.562500000
+S7B0_SEED_COUNTS seed=496 box=14 box_goal=0 box_saved=11 box_off=3 arc=8 arc_goal=0 arc_saved=5 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=23 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=496 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=496 metric=box_saved_r value=0.785714286
+L1_SEED_METRIC seed=496 metric=box_off_r value=0.214285714
+L1_SEED_METRIC seed=496 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=496 metric=arc_saved_r value=0.625000000
+L1_SEED_METRIC seed=496 metric=arc_off_r value=0.375000000
+L1_SEED_METRIC seed=496 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=496 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=496 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=496 metric=box_shot_share value=0.608695652
+S7B0_SEED_COUNTS seed=497 box=8 box_goal=1 box_saved=6 box_off=1 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=14 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=497 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=497 metric=box_saved_r value=0.750000000
+L1_SEED_METRIC seed=497 metric=box_off_r value=0.125000000
+L1_SEED_METRIC seed=497 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=497 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=497 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=497 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=497 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=497 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=497 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=498 box=13 box_goal=1 box_saved=6 box_off=6 arc=13 arc_goal=0 arc_saved=1 arc_off=12 far=2 far_goal=0 far_saved=1 far_off=1 regular=28 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=498 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=498 metric=box_saved_r value=0.461538462
+L1_SEED_METRIC seed=498 metric=box_off_r value=0.461538462
+L1_SEED_METRIC seed=498 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=498 metric=arc_saved_r value=0.076923077
+L1_SEED_METRIC seed=498 metric=arc_off_r value=0.923076923
+L1_SEED_METRIC seed=498 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=498 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=498 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=498 metric=box_shot_share value=0.464285714
+S7B0_SEED_COUNTS seed=499 box=5 box_goal=0 box_saved=3 box_off=2 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=11 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=499 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=499 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=499 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=499 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=499 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=499 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=499 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=499 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=499 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=499 metric=box_shot_share value=0.454545455
+S7B0_SEED_COUNTS seed=500 box=8 box_goal=1 box_saved=4 box_off=3 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=2 far_goal=0 far_saved=1 far_off=1 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=500 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=500 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=500 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=500 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=500 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=500 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=500 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=500 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=500 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=500 metric=box_shot_share value=0.470588235
+S7B0_SEED_COUNTS seed=501 box=16 box_goal=0 box_saved=7 box_off=9 arc=10 arc_goal=1 arc_saved=2 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=26 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=501 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=501 metric=box_saved_r value=0.437500000
+L1_SEED_METRIC seed=501 metric=box_off_r value=0.562500000
+L1_SEED_METRIC seed=501 metric=arc_goal_r value=0.100000000
+L1_SEED_METRIC seed=501 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=501 metric=arc_off_r value=0.700000000
+L1_SEED_METRIC seed=501 metric=box_shot_share value=0.615384615
+S7B0_SEED_COUNTS seed=502 box=13 box_goal=1 box_saved=6 box_off=6 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=18 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=502 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=502 metric=box_saved_r value=0.461538462
+L1_SEED_METRIC seed=502 metric=box_off_r value=0.461538462
+L1_SEED_METRIC seed=502 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=502 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=502 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=502 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=502 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=502 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=502 metric=box_shot_share value=0.722222222
+S7B0_SEED_COUNTS seed=503 box=12 box_goal=0 box_saved=3 box_off=9 arc=9 arc_goal=0 arc_saved=4 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=23 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=503 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=503 metric=box_saved_r value=0.250000000
+L1_SEED_METRIC seed=503 metric=box_off_r value=0.750000000
+L1_SEED_METRIC seed=503 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=503 metric=arc_saved_r value=0.444444444
+L1_SEED_METRIC seed=503 metric=arc_off_r value=0.555555556
+L1_SEED_METRIC seed=503 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=503 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=503 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=503 metric=box_shot_share value=0.521739130
+S7B0_SEED_COUNTS seed=504 box=12 box_goal=1 box_saved=6 box_off=5 arc=8 arc_goal=0 arc_saved=2 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=504 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=504 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=504 metric=box_off_r value=0.416666667
+L1_SEED_METRIC seed=504 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=504 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=504 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=504 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=504 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=504 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=504 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=505 box=7 box_goal=1 box_saved=4 box_off=2 arc=13 arc_goal=0 arc_saved=6 arc_off=7 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=505 metric=box_goal_r value=0.142857143
+L1_SEED_METRIC seed=505 metric=box_saved_r value=0.571428571
+L1_SEED_METRIC seed=505 metric=box_off_r value=0.285714286
+L1_SEED_METRIC seed=505 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=505 metric=arc_saved_r value=0.461538462
+L1_SEED_METRIC seed=505 metric=arc_off_r value=0.538461538
+L1_SEED_METRIC seed=505 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=505 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=505 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=505 metric=box_shot_share value=0.333333333
+S7B0_SEED_COUNTS seed=506 box=9 box_goal=0 box_saved=5 box_off=4 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=506 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=506 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=506 metric=box_off_r value=0.444444444
+L1_SEED_METRIC seed=506 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=506 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=506 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=506 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=506 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=506 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=506 metric=box_shot_share value=0.562500000
+S7B0_SEED_COUNTS seed=507 box=15 box_goal=1 box_saved=7 box_off=7 arc=9 arc_goal=0 arc_saved=2 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=24 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=507 metric=box_goal_r value=0.066666667
+L1_SEED_METRIC seed=507 metric=box_saved_r value=0.466666667
+L1_SEED_METRIC seed=507 metric=box_off_r value=0.466666667
+L1_SEED_METRIC seed=507 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=507 metric=arc_saved_r value=0.222222222
+L1_SEED_METRIC seed=507 metric=arc_off_r value=0.777777778
+L1_SEED_METRIC seed=507 metric=box_shot_share value=0.625000000
+S7B0_SEED_COUNTS seed=508 box=9 box_goal=0 box_saved=5 box_off=4 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=508 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=508 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=508 metric=box_off_r value=0.444444444
+L1_SEED_METRIC seed=508 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=508 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=508 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=508 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=508 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=508 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=508 metric=box_shot_share value=0.473684211
+S7B0_SEED_COUNTS seed=509 box=8 box_goal=0 box_saved=2 box_off=6 arc=9 arc_goal=0 arc_saved=5 arc_off=4 far=3 far_goal=0 far_saved=0 far_off=3 regular=20 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=509 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=509 metric=box_saved_r value=0.250000000
+L1_SEED_METRIC seed=509 metric=box_off_r value=0.750000000
+L1_SEED_METRIC seed=509 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=509 metric=arc_saved_r value=0.555555556
+L1_SEED_METRIC seed=509 metric=arc_off_r value=0.444444444
+L1_SEED_METRIC seed=509 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=509 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=509 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=509 metric=box_shot_share value=0.400000000
+S7B0_SEED_COUNTS seed=510 box=11 box_goal=1 box_saved=9 box_off=1 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=510 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=510 metric=box_saved_r value=0.818181818
+L1_SEED_METRIC seed=510 metric=box_off_r value=0.090909091
+L1_SEED_METRIC seed=510 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=510 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=510 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=510 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=510 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=510 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=510 metric=box_shot_share value=0.687500000
+S7B0_SEED_COUNTS seed=511 box=9 box_goal=0 box_saved=4 box_off=5 arc=11 arc_goal=0 arc_saved=2 arc_off=9 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=511 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=511 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=511 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=511 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=511 metric=arc_saved_r value=0.181818182
+L1_SEED_METRIC seed=511 metric=arc_off_r value=0.818181818
+L1_SEED_METRIC seed=511 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=511 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=511 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=511 metric=box_shot_share value=0.428571429
+S7B0_SEED_COUNTS seed=512 box=11 box_goal=1 box_saved=10 box_off=0 arc=1 arc_goal=0 arc_saved=1 arc_off=0 far=2 far_goal=0 far_saved=0 far_off=2 regular=14 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=512 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=512 metric=box_saved_r value=0.909090909
+L1_SEED_METRIC seed=512 metric=box_off_r value=0.000000000
+L1_SEED_METRIC seed=512 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=512 metric=arc_saved_r value=1.000000000
+L1_SEED_METRIC seed=512 metric=arc_off_r value=0.000000000
+L1_SEED_METRIC seed=512 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=512 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=512 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=512 metric=box_shot_share value=0.785714286
+S7B0_SEED_COUNTS seed=513 box=9 box_goal=1 box_saved=2 box_off=6 arc=3 arc_goal=0 arc_saved=2 arc_off=1 far=1 far_goal=0 far_saved=0 far_off=1 regular=13 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=513 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=513 metric=box_saved_r value=0.222222222
+L1_SEED_METRIC seed=513 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=513 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=513 metric=arc_saved_r value=0.666666667
+L1_SEED_METRIC seed=513 metric=arc_off_r value=0.333333333
+L1_SEED_METRIC seed=513 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=513 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=513 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=513 metric=box_shot_share value=0.692307692
+S7B0_SEED_COUNTS seed=514 box=10 box_goal=0 box_saved=6 box_off=4 arc=13 arc_goal=1 arc_saved=2 arc_off=10 far=0 far_goal=0 far_saved=0 far_off=0 regular=23 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=514 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=514 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=514 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=514 metric=arc_goal_r value=0.076923077
+L1_SEED_METRIC seed=514 metric=arc_saved_r value=0.153846154
+L1_SEED_METRIC seed=514 metric=arc_off_r value=0.769230769
+L1_SEED_METRIC seed=514 metric=box_shot_share value=0.434782609
+S7B0_SEED_COUNTS seed=515 box=15 box_goal=1 box_saved=7 box_off=7 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=20 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=515 metric=box_goal_r value=0.066666667
+L1_SEED_METRIC seed=515 metric=box_saved_r value=0.466666667
+L1_SEED_METRIC seed=515 metric=box_off_r value=0.466666667
+L1_SEED_METRIC seed=515 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=515 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=515 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=515 metric=box_shot_share value=0.750000000
+S7B0_SEED_COUNTS seed=516 box=10 box_goal=0 box_saved=5 box_off=5 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=516 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=516 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=516 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=516 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=516 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=516 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=516 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=516 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=516 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=516 metric=box_shot_share value=0.588235294
+S7B0_SEED_COUNTS seed=517 box=9 box_goal=1 box_saved=2 box_off=6 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=18 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=517 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=517 metric=box_saved_r value=0.222222222
+L1_SEED_METRIC seed=517 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=517 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=517 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=517 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=517 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=518 box=8 box_goal=3 box_saved=5 box_off=0 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=17 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=518 metric=box_goal_r value=0.375000000
+L1_SEED_METRIC seed=518 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=518 metric=box_off_r value=0.000000000
+L1_SEED_METRIC seed=518 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=518 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=518 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=518 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=518 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=518 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=518 metric=box_shot_share value=0.470588235
+S7B0_SEED_COUNTS seed=519 box=15 box_goal=2 box_saved=6 box_off=7 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=21 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=519 metric=box_goal_r value=0.133333333
+L1_SEED_METRIC seed=519 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=519 metric=box_off_r value=0.466666667
+L1_SEED_METRIC seed=519 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=519 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=519 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=519 metric=box_shot_share value=0.714285714
+S7B0_SEED_COUNTS seed=520 box=8 box_goal=1 box_saved=7 box_off=0 arc=11 arc_goal=0 arc_saved=4 arc_off=7 far=3 far_goal=0 far_saved=0 far_off=3 regular=22 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=520 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=520 metric=box_saved_r value=0.875000000
+L1_SEED_METRIC seed=520 metric=box_off_r value=0.000000000
+L1_SEED_METRIC seed=520 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=520 metric=arc_saved_r value=0.363636364
+L1_SEED_METRIC seed=520 metric=arc_off_r value=0.636363636
+L1_SEED_METRIC seed=520 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=520 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=520 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=520 metric=box_shot_share value=0.363636364
+S7B0_SEED_COUNTS seed=521 box=10 box_goal=1 box_saved=5 box_off=4 arc=11 arc_goal=0 arc_saved=6 arc_off=5 far=0 far_goal=0 far_saved=0 far_off=0 regular=21 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=521 metric=box_goal_r value=0.100000000
+L1_SEED_METRIC seed=521 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=521 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=521 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=521 metric=arc_saved_r value=0.545454545
+L1_SEED_METRIC seed=521 metric=arc_off_r value=0.454545455
+L1_SEED_METRIC seed=521 metric=box_shot_share value=0.476190476
+S7B0_SEED_COUNTS seed=522 box=12 box_goal=1 box_saved=4 box_off=7 arc=10 arc_goal=0 arc_saved=4 arc_off=6 far=0 far_goal=0 far_saved=0 far_off=0 regular=22 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=522 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=522 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=522 metric=box_off_r value=0.583333333
+L1_SEED_METRIC seed=522 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=522 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=522 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=522 metric=box_shot_share value=0.545454545
+S7B0_SEED_COUNTS seed=523 box=11 box_goal=2 box_saved=4 box_off=5 arc=8 arc_goal=0 arc_saved=2 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=20 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=523 metric=box_goal_r value=0.181818182
+L1_SEED_METRIC seed=523 metric=box_saved_r value=0.363636364
+L1_SEED_METRIC seed=523 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=523 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=523 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=523 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=523 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=523 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=523 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=523 metric=box_shot_share value=0.550000000
+S7B0_SEED_COUNTS seed=524 box=14 box_goal=0 box_saved=6 box_off=8 arc=10 arc_goal=0 arc_saved=2 arc_off=8 far=1 far_goal=0 far_saved=1 far_off=0 regular=25 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=524 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=524 metric=box_saved_r value=0.428571429
+L1_SEED_METRIC seed=524 metric=box_off_r value=0.571428571
+L1_SEED_METRIC seed=524 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=524 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=524 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=524 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=524 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=524 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=524 metric=box_shot_share value=0.560000000
+S7B0_SEED_COUNTS seed=525 box=11 box_goal=0 box_saved=6 box_off=5 arc=10 arc_goal=0 arc_saved=3 arc_off=7 far=2 far_goal=0 far_saved=1 far_off=1 regular=23 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=525 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=525 metric=box_saved_r value=0.545454545
+L1_SEED_METRIC seed=525 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=525 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=525 metric=arc_saved_r value=0.300000000
+L1_SEED_METRIC seed=525 metric=arc_off_r value=0.700000000
+L1_SEED_METRIC seed=525 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=525 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=525 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=525 metric=box_shot_share value=0.478260870
+S7B0_SEED_COUNTS seed=526 box=12 box_goal=0 box_saved=7 box_off=5 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=526 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=526 metric=box_saved_r value=0.583333333
+L1_SEED_METRIC seed=526 metric=box_off_r value=0.416666667
+L1_SEED_METRIC seed=526 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=526 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=526 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=526 metric=box_shot_share value=0.705882353
+S7B0_SEED_COUNTS seed=527 box=9 box_goal=0 box_saved=5 box_off=4 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=527 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=527 metric=box_saved_r value=0.555555556
+L1_SEED_METRIC seed=527 metric=box_off_r value=0.444444444
+L1_SEED_METRIC seed=527 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=527 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=527 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=527 metric=box_shot_share value=0.600000000
+S7B0_SEED_COUNTS seed=528 box=9 box_goal=0 box_saved=4 box_off=5 arc=11 arc_goal=1 arc_saved=3 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=20 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=528 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=528 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=528 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=528 metric=arc_goal_r value=0.090909091
+L1_SEED_METRIC seed=528 metric=arc_saved_r value=0.272727273
+L1_SEED_METRIC seed=528 metric=arc_off_r value=0.636363636
+L1_SEED_METRIC seed=528 metric=box_shot_share value=0.450000000
+S7B0_SEED_COUNTS seed=529 box=13 box_goal=2 box_saved=6 box_off=5 arc=9 arc_goal=0 arc_saved=4 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=23 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=529 metric=box_goal_r value=0.153846154
+L1_SEED_METRIC seed=529 metric=box_saved_r value=0.461538462
+L1_SEED_METRIC seed=529 metric=box_off_r value=0.384615385
+L1_SEED_METRIC seed=529 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=529 metric=arc_saved_r value=0.444444444
+L1_SEED_METRIC seed=529 metric=arc_off_r value=0.555555556
+L1_SEED_METRIC seed=529 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=529 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=529 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=529 metric=box_shot_share value=0.565217391
+S7B0_SEED_COUNTS seed=530 box=8 box_goal=0 box_saved=4 box_off=4 arc=7 arc_goal=1 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=530 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=530 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=530 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=530 metric=arc_goal_r value=0.142857143
+L1_SEED_METRIC seed=530 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=530 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=530 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=530 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=530 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=530 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=531 box=17 box_goal=1 box_saved=9 box_off=7 arc=3 arc_goal=0 arc_saved=0 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=22 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=531 metric=box_goal_r value=0.058823529
+L1_SEED_METRIC seed=531 metric=box_saved_r value=0.529411765
+L1_SEED_METRIC seed=531 metric=box_off_r value=0.411764706
+L1_SEED_METRIC seed=531 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=531 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=531 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=531 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=531 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=531 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=531 metric=box_shot_share value=0.772727273
+S7B0_SEED_COUNTS seed=532 box=11 box_goal=1 box_saved=5 box_off=5 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=532 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=532 metric=box_saved_r value=0.454545455
+L1_SEED_METRIC seed=532 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=532 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=532 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=532 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=532 metric=box_shot_share value=0.687500000
+S7B0_SEED_COUNTS seed=533 box=10 box_goal=1 box_saved=3 box_off=6 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=5 far_goal=0 far_saved=1 far_off=4 regular=21 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=533 metric=box_goal_r value=0.100000000
+L1_SEED_METRIC seed=533 metric=box_saved_r value=0.300000000
+L1_SEED_METRIC seed=533 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=533 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=533 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=533 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=533 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=533 metric=far_saved_r value=0.200000000
+L1_SEED_METRIC seed=533 metric=far_off_r value=0.800000000
+L1_SEED_METRIC seed=533 metric=box_shot_share value=0.476190476
+S7B0_SEED_COUNTS seed=534 box=9 box_goal=0 box_saved=7 box_off=2 arc=9 arc_goal=0 arc_saved=1 arc_off=8 far=0 far_goal=0 far_saved=0 far_off=0 regular=18 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=534 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=534 metric=box_saved_r value=0.777777778
+L1_SEED_METRIC seed=534 metric=box_off_r value=0.222222222
+L1_SEED_METRIC seed=534 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=534 metric=arc_saved_r value=0.111111111
+L1_SEED_METRIC seed=534 metric=arc_off_r value=0.888888889
+L1_SEED_METRIC seed=534 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=535 box=14 box_goal=0 box_saved=4 box_off=10 arc=6 arc_goal=0 arc_saved=3 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=535 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=535 metric=box_saved_r value=0.285714286
+L1_SEED_METRIC seed=535 metric=box_off_r value=0.714285714
+L1_SEED_METRIC seed=535 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=535 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=535 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=535 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=535 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=535 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=535 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=536 box=5 box_goal=0 box_saved=2 box_off=3 arc=5 arc_goal=0 arc_saved=0 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=12 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=536 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=536 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=536 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=536 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=536 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=536 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=536 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=536 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=536 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=536 metric=box_shot_share value=0.416666667
+S7B0_SEED_COUNTS seed=537 box=8 box_goal=0 box_saved=7 box_off=1 arc=7 arc_goal=0 arc_saved=1 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=537 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=537 metric=box_saved_r value=0.875000000
+L1_SEED_METRIC seed=537 metric=box_off_r value=0.125000000
+L1_SEED_METRIC seed=537 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=537 metric=arc_saved_r value=0.142857143
+L1_SEED_METRIC seed=537 metric=arc_off_r value=0.857142857
+L1_SEED_METRIC seed=537 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=537 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=537 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=537 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=538 box=12 box_goal=0 box_saved=6 box_off=6 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=538 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=538 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=538 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=538 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=538 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=538 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=538 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=538 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=538 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=538 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=539 box=10 box_goal=0 box_saved=4 box_off=6 arc=6 arc_goal=0 arc_saved=3 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=17 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=539 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=539 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=539 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=539 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=539 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=539 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=539 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=539 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=539 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=539 metric=box_shot_share value=0.588235294
+S7B0_SEED_COUNTS seed=540 box=9 box_goal=2 box_saved=3 box_off=4 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=15 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=540 metric=box_goal_r value=0.222222222
+L1_SEED_METRIC seed=540 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=540 metric=box_off_r value=0.444444444
+L1_SEED_METRIC seed=540 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=540 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=540 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=540 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=540 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=540 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=540 metric=box_shot_share value=0.600000000
+S7B0_SEED_COUNTS seed=541 box=10 box_goal=0 box_saved=2 box_off=8 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=1 far_off=0 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=541 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=541 metric=box_saved_r value=0.200000000
+L1_SEED_METRIC seed=541 metric=box_off_r value=0.800000000
+L1_SEED_METRIC seed=541 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=541 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=541 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=541 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=541 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=541 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=541 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=542 box=9 box_goal=0 box_saved=6 box_off=3 arc=12 arc_goal=0 arc_saved=3 arc_off=9 far=0 far_goal=0 far_saved=0 far_off=0 regular=21 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=542 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=542 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=542 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=542 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=542 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=542 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=542 metric=box_shot_share value=0.428571429
+S7B0_SEED_COUNTS seed=543 box=7 box_goal=1 box_saved=2 box_off=4 arc=10 arc_goal=0 arc_saved=3 arc_off=7 far=4 far_goal=0 far_saved=1 far_off=3 regular=21 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=543 metric=box_goal_r value=0.142857143
+L1_SEED_METRIC seed=543 metric=box_saved_r value=0.285714286
+L1_SEED_METRIC seed=543 metric=box_off_r value=0.571428571
+L1_SEED_METRIC seed=543 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=543 metric=arc_saved_r value=0.300000000
+L1_SEED_METRIC seed=543 metric=arc_off_r value=0.700000000
+L1_SEED_METRIC seed=543 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=543 metric=far_saved_r value=0.250000000
+L1_SEED_METRIC seed=543 metric=far_off_r value=0.750000000
+L1_SEED_METRIC seed=543 metric=box_shot_share value=0.333333333
+S7B0_SEED_COUNTS seed=544 box=10 box_goal=0 box_saved=5 box_off=5 arc=7 arc_goal=1 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=544 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=544 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=544 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=544 metric=arc_goal_r value=0.142857143
+L1_SEED_METRIC seed=544 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=544 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=544 metric=box_shot_share value=0.588235294
+S7B0_SEED_COUNTS seed=545 box=9 box_goal=0 box_saved=7 box_off=2 arc=11 arc_goal=1 arc_saved=5 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=21 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=545 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=545 metric=box_saved_r value=0.777777778
+L1_SEED_METRIC seed=545 metric=box_off_r value=0.222222222
+L1_SEED_METRIC seed=545 metric=arc_goal_r value=0.090909091
+L1_SEED_METRIC seed=545 metric=arc_saved_r value=0.454545455
+L1_SEED_METRIC seed=545 metric=arc_off_r value=0.454545455
+L1_SEED_METRIC seed=545 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=545 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=545 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=545 metric=box_shot_share value=0.428571429
+S7B0_SEED_COUNTS seed=546 box=10 box_goal=0 box_saved=4 box_off=6 arc=4 arc_goal=0 arc_saved=0 arc_off=4 far=2 far_goal=0 far_saved=0 far_off=2 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=546 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=546 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=546 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=546 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=546 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=546 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=546 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=546 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=546 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=546 metric=box_shot_share value=0.625000000
+S7B0_SEED_COUNTS seed=547 box=12 box_goal=1 box_saved=5 box_off=6 arc=4 arc_goal=0 arc_saved=2 arc_off=2 far=1 far_goal=0 far_saved=0 far_off=1 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=547 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=547 metric=box_saved_r value=0.416666667
+L1_SEED_METRIC seed=547 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=547 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=547 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=547 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=547 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=547 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=547 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=547 metric=box_shot_share value=0.705882353
+S7B0_SEED_COUNTS seed=548 box=12 box_goal=0 box_saved=8 box_off=4 arc=3 arc_goal=0 arc_saved=0 arc_off=3 far=2 far_goal=0 far_saved=0 far_off=2 regular=17 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=548 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=548 metric=box_saved_r value=0.666666667
+L1_SEED_METRIC seed=548 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=548 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=548 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=548 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=548 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=548 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=548 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=548 metric=box_shot_share value=0.705882353
+S7B0_SEED_COUNTS seed=549 box=11 box_goal=1 box_saved=5 box_off=5 arc=6 arc_goal=0 arc_saved=3 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=17 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=549 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=549 metric=box_saved_r value=0.454545455
+L1_SEED_METRIC seed=549 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=549 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=549 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=549 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=549 metric=box_shot_share value=0.647058824
+S7B0_SEED_COUNTS seed=550 box=11 box_goal=1 box_saved=5 box_off=5 arc=3 arc_goal=0 arc_saved=2 arc_off=1 far=0 far_goal=0 far_saved=0 far_off=0 regular=14 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=550 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=550 metric=box_saved_r value=0.454545455
+L1_SEED_METRIC seed=550 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=550 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=550 metric=arc_saved_r value=0.666666667
+L1_SEED_METRIC seed=550 metric=arc_off_r value=0.333333333
+L1_SEED_METRIC seed=550 metric=box_shot_share value=0.785714286
+S7B0_SEED_COUNTS seed=551 box=8 box_goal=1 box_saved=2 box_off=5 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=551 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=551 metric=box_saved_r value=0.250000000
+L1_SEED_METRIC seed=551 metric=box_off_r value=0.625000000
+L1_SEED_METRIC seed=551 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=551 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=551 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=551 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=551 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=551 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=551 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=552 box=16 box_goal=1 box_saved=7 box_off=8 arc=1 arc_goal=0 arc_saved=0 arc_off=1 far=1 far_goal=1 far_saved=0 far_off=0 regular=18 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=552 metric=box_goal_r value=0.062500000
+L1_SEED_METRIC seed=552 metric=box_saved_r value=0.437500000
+L1_SEED_METRIC seed=552 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=552 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=552 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=552 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=552 metric=far_goal_r value=1.000000000
+L1_SEED_METRIC seed=552 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=552 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=552 metric=box_shot_share value=0.888888889
+S7B0_SEED_COUNTS seed=553 box=13 box_goal=1 box_saved=5 box_off=7 arc=9 arc_goal=0 arc_saved=4 arc_off=5 far=0 far_goal=0 far_saved=0 far_off=0 regular=22 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=553 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=553 metric=box_saved_r value=0.384615385
+L1_SEED_METRIC seed=553 metric=box_off_r value=0.538461538
+L1_SEED_METRIC seed=553 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=553 metric=arc_saved_r value=0.444444444
+L1_SEED_METRIC seed=553 metric=arc_off_r value=0.555555556
+L1_SEED_METRIC seed=553 metric=box_shot_share value=0.590909091
+S7B0_SEED_COUNTS seed=554 box=11 box_goal=1 box_saved=5 box_off=5 arc=8 arc_goal=0 arc_saved=6 arc_off=2 far=1 far_goal=0 far_saved=0 far_off=1 regular=20 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=554 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=554 metric=box_saved_r value=0.454545455
+L1_SEED_METRIC seed=554 metric=box_off_r value=0.454545455
+L1_SEED_METRIC seed=554 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=554 metric=arc_saved_r value=0.750000000
+L1_SEED_METRIC seed=554 metric=arc_off_r value=0.250000000
+L1_SEED_METRIC seed=554 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=554 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=554 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=554 metric=box_shot_share value=0.550000000
+S7B0_SEED_COUNTS seed=555 box=10 box_goal=1 box_saved=5 box_off=4 arc=15 arc_goal=0 arc_saved=5 arc_off=10 far=1 far_goal=0 far_saved=0 far_off=1 regular=26 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=555 metric=box_goal_r value=0.100000000
+L1_SEED_METRIC seed=555 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=555 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=555 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=555 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=555 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=555 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=555 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=555 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=555 metric=box_shot_share value=0.384615385
+S7B0_SEED_COUNTS seed=556 box=13 box_goal=0 box_saved=6 box_off=7 arc=3 arc_goal=0 arc_saved=1 arc_off=2 far=3 far_goal=0 far_saved=0 far_off=3 regular=19 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=556 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=556 metric=box_saved_r value=0.461538462
+L1_SEED_METRIC seed=556 metric=box_off_r value=0.538461538
+L1_SEED_METRIC seed=556 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=556 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=556 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=556 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=556 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=556 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=556 metric=box_shot_share value=0.684210526
+S7B0_SEED_COUNTS seed=557 box=7 box_goal=0 box_saved=3 box_off=4 arc=3 arc_goal=0 arc_saved=0 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=11 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=557 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=557 metric=box_saved_r value=0.428571429
+L1_SEED_METRIC seed=557 metric=box_off_r value=0.571428571
+L1_SEED_METRIC seed=557 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=557 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=557 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=557 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=557 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=557 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=557 metric=box_shot_share value=0.636363636
+S7B0_SEED_COUNTS seed=558 box=14 box_goal=0 box_saved=5 box_off=9 arc=5 arc_goal=1 arc_saved=0 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=19 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=558 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=558 metric=box_saved_r value=0.357142857
+L1_SEED_METRIC seed=558 metric=box_off_r value=0.642857143
+L1_SEED_METRIC seed=558 metric=arc_goal_r value=0.200000000
+L1_SEED_METRIC seed=558 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=558 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=558 metric=box_shot_share value=0.736842105
+S7B0_SEED_COUNTS seed=559 box=10 box_goal=0 box_saved=4 box_off=6 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=16 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=559 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=559 metric=box_saved_r value=0.400000000
+L1_SEED_METRIC seed=559 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=559 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=559 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=559 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=559 metric=box_shot_share value=0.625000000
+S7B0_SEED_COUNTS seed=560 box=9 box_goal=1 box_saved=2 box_off=6 arc=8 arc_goal=0 arc_saved=3 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=18 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=560 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=560 metric=box_saved_r value=0.222222222
+L1_SEED_METRIC seed=560 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=560 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=560 metric=arc_saved_r value=0.375000000
+L1_SEED_METRIC seed=560 metric=arc_off_r value=0.625000000
+L1_SEED_METRIC seed=560 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=560 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=560 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=560 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=561 box=8 box_goal=0 box_saved=4 box_off=4 arc=10 arc_goal=1 arc_saved=3 arc_off=6 far=1 far_goal=0 far_saved=1 far_off=0 regular=19 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=561 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=561 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=561 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=561 metric=arc_goal_r value=0.100000000
+L1_SEED_METRIC seed=561 metric=arc_saved_r value=0.300000000
+L1_SEED_METRIC seed=561 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=561 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=561 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=561 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=561 metric=box_shot_share value=0.421052632
+S7B0_SEED_COUNTS seed=562 box=16 box_goal=1 box_saved=8 box_off=7 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=25 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=562 metric=box_goal_r value=0.062500000
+L1_SEED_METRIC seed=562 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=562 metric=box_off_r value=0.437500000
+L1_SEED_METRIC seed=562 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=562 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=562 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=562 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=562 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=562 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=562 metric=box_shot_share value=0.640000000
+S7B0_SEED_COUNTS seed=563 box=16 box_goal=2 box_saved=5 box_off=9 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=0 far_goal=0 far_saved=0 far_off=0 regular=23 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=563 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=563 metric=box_saved_r value=0.312500000
+L1_SEED_METRIC seed=563 metric=box_off_r value=0.562500000
+L1_SEED_METRIC seed=563 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=563 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=563 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=563 metric=box_shot_share value=0.695652174
+S7B0_SEED_COUNTS seed=564 box=10 box_goal=2 box_saved=2 box_off=6 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=2 far_goal=0 far_saved=0 far_off=2 regular=17 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=564 metric=box_goal_r value=0.200000000
+L1_SEED_METRIC seed=564 metric=box_saved_r value=0.200000000
+L1_SEED_METRIC seed=564 metric=box_off_r value=0.600000000
+L1_SEED_METRIC seed=564 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=564 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=564 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=564 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=564 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=564 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=564 metric=box_shot_share value=0.588235294
+S7B0_SEED_COUNTS seed=565 box=8 box_goal=0 box_saved=5 box_off=3 arc=5 arc_goal=0 arc_saved=0 arc_off=5 far=0 far_goal=0 far_saved=0 far_off=0 regular=13 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=565 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=565 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=565 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=565 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=565 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=565 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=565 metric=box_shot_share value=0.615384615
+S7B0_SEED_COUNTS seed=566 box=13 box_goal=1 box_saved=8 box_off=4 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=1 far_off=0 regular=18 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=566 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=566 metric=box_saved_r value=0.615384615
+L1_SEED_METRIC seed=566 metric=box_off_r value=0.307692308
+L1_SEED_METRIC seed=566 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=566 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=566 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=566 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=566 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=566 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=566 metric=box_shot_share value=0.722222222
+S7B0_SEED_COUNTS seed=567 box=4 box_goal=0 box_saved=2 box_off=2 arc=6 arc_goal=0 arc_saved=2 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=11 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=567 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=567 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=567 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=567 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=567 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=567 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=567 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=567 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=567 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=567 metric=box_shot_share value=0.363636364
+S7B0_SEED_COUNTS seed=568 box=11 box_goal=2 box_saved=8 box_off=1 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=17 n_goal_in_rect=4 goals=4
+L1_SEED_METRIC seed=568 metric=box_goal_r value=0.181818182
+L1_SEED_METRIC seed=568 metric=box_saved_r value=0.727272727
+L1_SEED_METRIC seed=568 metric=box_off_r value=0.090909091
+L1_SEED_METRIC seed=568 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=568 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=568 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=568 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=568 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=568 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=568 metric=box_shot_share value=0.647058824
+S7B0_SEED_COUNTS seed=569 box=12 box_goal=1 box_saved=7 box_off=4 arc=3 arc_goal=0 arc_saved=1 arc_off=2 far=2 far_goal=0 far_saved=0 far_off=2 regular=17 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=569 metric=box_goal_r value=0.083333333
+L1_SEED_METRIC seed=569 metric=box_saved_r value=0.583333333
+L1_SEED_METRIC seed=569 metric=box_off_r value=0.333333333
+L1_SEED_METRIC seed=569 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=569 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=569 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=569 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=569 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=569 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=569 metric=box_shot_share value=0.705882353
+S7B0_SEED_COUNTS seed=570 box=10 box_goal=0 box_saved=7 box_off=3 arc=8 arc_goal=1 arc_saved=2 arc_off=5 far=1 far_goal=0 far_saved=1 far_off=0 regular=19 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=570 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=570 metric=box_saved_r value=0.700000000
+L1_SEED_METRIC seed=570 metric=box_off_r value=0.300000000
+L1_SEED_METRIC seed=570 metric=arc_goal_r value=0.125000000
+L1_SEED_METRIC seed=570 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=570 metric=arc_off_r value=0.625000000
+L1_SEED_METRIC seed=570 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=570 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=570 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=570 metric=box_shot_share value=0.526315789
+S7B0_SEED_COUNTS seed=571 box=12 box_goal=2 box_saved=4 box_off=6 arc=3 arc_goal=0 arc_saved=2 arc_off=1 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=3 goals=3
+L1_SEED_METRIC seed=571 metric=box_goal_r value=0.166666667
+L1_SEED_METRIC seed=571 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=571 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=571 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=571 metric=arc_saved_r value=0.666666667
+L1_SEED_METRIC seed=571 metric=arc_off_r value=0.333333333
+L1_SEED_METRIC seed=571 metric=box_shot_share value=0.800000000
+S7B0_SEED_COUNTS seed=572 box=10 box_goal=0 box_saved=5 box_off=5 arc=11 arc_goal=0 arc_saved=3 arc_off=8 far=3 far_goal=0 far_saved=2 far_off=1 regular=24 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=572 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=572 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=572 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=572 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=572 metric=arc_saved_r value=0.272727273
+L1_SEED_METRIC seed=572 metric=arc_off_r value=0.727272727
+L1_SEED_METRIC seed=572 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=572 metric=far_saved_r value=0.666666667
+L1_SEED_METRIC seed=572 metric=far_off_r value=0.333333333
+L1_SEED_METRIC seed=572 metric=box_shot_share value=0.416666667
+S7B0_SEED_COUNTS seed=573 box=9 box_goal=1 box_saved=3 box_off=5 arc=6 arc_goal=0 arc_saved=4 arc_off=2 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=573 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=573 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=573 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=573 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=573 metric=arc_saved_r value=0.666666667
+L1_SEED_METRIC seed=573 metric=arc_off_r value=0.333333333
+L1_SEED_METRIC seed=573 metric=box_shot_share value=0.600000000
+S7B0_SEED_COUNTS seed=574 box=19 box_goal=2 box_saved=9 box_off=8 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=24 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=574 metric=box_goal_r value=0.105263158
+L1_SEED_METRIC seed=574 metric=box_saved_r value=0.473684211
+L1_SEED_METRIC seed=574 metric=box_off_r value=0.421052632
+L1_SEED_METRIC seed=574 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=574 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=574 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=574 metric=box_shot_share value=0.791666667
+S7B0_SEED_COUNTS seed=575 box=8 box_goal=2 box_saved=4 box_off=2 arc=6 arc_goal=0 arc_saved=3 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=14 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=575 metric=box_goal_r value=0.250000000
+L1_SEED_METRIC seed=575 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=575 metric=box_off_r value=0.250000000
+L1_SEED_METRIC seed=575 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=575 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=575 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=575 metric=box_shot_share value=0.571428571
+S7B0_SEED_COUNTS seed=576 box=14 box_goal=0 box_saved=9 box_off=5 arc=6 arc_goal=0 arc_saved=3 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=20 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=576 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=576 metric=box_saved_r value=0.642857143
+L1_SEED_METRIC seed=576 metric=box_off_r value=0.357142857
+L1_SEED_METRIC seed=576 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=576 metric=arc_saved_r value=0.500000000
+L1_SEED_METRIC seed=576 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=576 metric=box_shot_share value=0.700000000
+S7B0_SEED_COUNTS seed=577 box=8 box_goal=1 box_saved=3 box_off=4 arc=4 arc_goal=0 arc_saved=4 arc_off=0 far=0 far_goal=0 far_saved=0 far_off=0 regular=12 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=577 metric=box_goal_r value=0.125000000
+L1_SEED_METRIC seed=577 metric=box_saved_r value=0.375000000
+L1_SEED_METRIC seed=577 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=577 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=577 metric=arc_saved_r value=1.000000000
+L1_SEED_METRIC seed=577 metric=arc_off_r value=0.000000000
+L1_SEED_METRIC seed=577 metric=box_shot_share value=0.666666667
+S7B0_SEED_COUNTS seed=578 box=11 box_goal=1 box_saved=8 box_off=2 arc=9 arc_goal=0 arc_saved=4 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=22 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=578 metric=box_goal_r value=0.090909091
+L1_SEED_METRIC seed=578 metric=box_saved_r value=0.727272727
+L1_SEED_METRIC seed=578 metric=box_off_r value=0.181818182
+L1_SEED_METRIC seed=578 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=578 metric=arc_saved_r value=0.444444444
+L1_SEED_METRIC seed=578 metric=arc_off_r value=0.555555556
+L1_SEED_METRIC seed=578 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=578 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=578 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=578 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=579 box=9 box_goal=0 box_saved=3 box_off=6 arc=5 arc_goal=0 arc_saved=5 arc_off=0 far=3 far_goal=0 far_saved=2 far_off=1 regular=17 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=579 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=579 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=579 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=579 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=579 metric=arc_saved_r value=1.000000000
+L1_SEED_METRIC seed=579 metric=arc_off_r value=0.000000000
+L1_SEED_METRIC seed=579 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=579 metric=far_saved_r value=0.666666667
+L1_SEED_METRIC seed=579 metric=far_off_r value=0.333333333
+L1_SEED_METRIC seed=579 metric=box_shot_share value=0.529411765
+S7B0_SEED_COUNTS seed=580 box=7 box_goal=0 box_saved=4 box_off=3 arc=7 arc_goal=0 arc_saved=4 arc_off=3 far=0 far_goal=0 far_saved=0 far_off=0 regular=14 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=580 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=580 metric=box_saved_r value=0.571428571
+L1_SEED_METRIC seed=580 metric=box_off_r value=0.428571429
+L1_SEED_METRIC seed=580 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=580 metric=arc_saved_r value=0.571428571
+L1_SEED_METRIC seed=580 metric=arc_off_r value=0.428571429
+L1_SEED_METRIC seed=580 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=581 box=14 box_goal=2 box_saved=8 box_off=4 arc=4 arc_goal=0 arc_saved=1 arc_off=3 far=1 far_goal=0 far_saved=1 far_off=0 regular=19 n_goal_in_rect=2 goals=2
+L1_SEED_METRIC seed=581 metric=box_goal_r value=0.142857143
+L1_SEED_METRIC seed=581 metric=box_saved_r value=0.571428571
+L1_SEED_METRIC seed=581 metric=box_off_r value=0.285714286
+L1_SEED_METRIC seed=581 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=581 metric=arc_saved_r value=0.250000000
+L1_SEED_METRIC seed=581 metric=arc_off_r value=0.750000000
+L1_SEED_METRIC seed=581 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=581 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=581 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=581 metric=box_shot_share value=0.736842105
+S7B0_SEED_COUNTS seed=582 box=8 box_goal=4 box_saved=4 box_off=0 arc=7 arc_goal=0 arc_saved=2 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=17 n_goal_in_rect=4 goals=4
+L1_SEED_METRIC seed=582 metric=box_goal_r value=0.500000000
+L1_SEED_METRIC seed=582 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=582 metric=box_off_r value=0.000000000
+L1_SEED_METRIC seed=582 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=582 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=582 metric=arc_off_r value=0.714285714
+L1_SEED_METRIC seed=582 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=582 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=582 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=582 metric=box_shot_share value=0.470588235
+S7B0_SEED_COUNTS seed=583 box=10 box_goal=0 box_saved=6 box_off=4 arc=7 arc_goal=0 arc_saved=3 arc_off=4 far=2 far_goal=1 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=583 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=583 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=583 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=583 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=583 metric=arc_saved_r value=0.428571429
+L1_SEED_METRIC seed=583 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=583 metric=far_goal_r value=0.500000000
+L1_SEED_METRIC seed=583 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=583 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=583 metric=box_shot_share value=0.526315789
+S7B0_SEED_COUNTS seed=584 box=13 box_goal=1 box_saved=3 box_off=9 arc=7 arc_goal=1 arc_saved=2 arc_off=4 far=0 far_goal=0 far_saved=0 far_off=0 regular=20 n_goal_in_rect=1 goals=2
+L1_SEED_METRIC seed=584 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=584 metric=box_saved_r value=0.230769231
+L1_SEED_METRIC seed=584 metric=box_off_r value=0.692307692
+L1_SEED_METRIC seed=584 metric=arc_goal_r value=0.142857143
+L1_SEED_METRIC seed=584 metric=arc_saved_r value=0.285714286
+L1_SEED_METRIC seed=584 metric=arc_off_r value=0.571428571
+L1_SEED_METRIC seed=584 metric=box_shot_share value=0.650000000
+S7B0_SEED_COUNTS seed=585 box=12 box_goal=0 box_saved=7 box_off=5 arc=6 arc_goal=0 arc_saved=0 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=585 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=585 metric=box_saved_r value=0.583333333
+L1_SEED_METRIC seed=585 metric=box_off_r value=0.416666667
+L1_SEED_METRIC seed=585 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=585 metric=arc_saved_r value=0.000000000
+L1_SEED_METRIC seed=585 metric=arc_off_r value=1.000000000
+L1_SEED_METRIC seed=585 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=585 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=585 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=585 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=586 box=11 box_goal=0 box_saved=3 box_off=8 arc=9 arc_goal=0 arc_saved=2 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=20 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=586 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=586 metric=box_saved_r value=0.272727273
+L1_SEED_METRIC seed=586 metric=box_off_r value=0.727272727
+L1_SEED_METRIC seed=586 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=586 metric=arc_saved_r value=0.222222222
+L1_SEED_METRIC seed=586 metric=arc_off_r value=0.777777778
+L1_SEED_METRIC seed=586 metric=box_shot_share value=0.550000000
+S7B0_SEED_COUNTS seed=587 box=13 box_goal=0 box_saved=7 box_off=6 arc=10 arc_goal=1 arc_saved=2 arc_off=7 far=3 far_goal=0 far_saved=0 far_off=3 regular=26 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=587 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=587 metric=box_saved_r value=0.538461538
+L1_SEED_METRIC seed=587 metric=box_off_r value=0.461538462
+L1_SEED_METRIC seed=587 metric=arc_goal_r value=0.100000000
+L1_SEED_METRIC seed=587 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=587 metric=arc_off_r value=0.700000000
+L1_SEED_METRIC seed=587 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=587 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=587 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=587 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=588 box=9 box_goal=1 box_saved=3 box_off=5 arc=9 arc_goal=0 arc_saved=2 arc_off=7 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=588 metric=box_goal_r value=0.111111111
+L1_SEED_METRIC seed=588 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=588 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=588 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=588 metric=arc_saved_r value=0.222222222
+L1_SEED_METRIC seed=588 metric=arc_off_r value=0.777777778
+L1_SEED_METRIC seed=588 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=588 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=588 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=588 metric=box_shot_share value=0.473684211
+S7B0_SEED_COUNTS seed=589 box=10 box_goal=0 box_saved=6 box_off=4 arc=6 arc_goal=0 arc_saved=4 arc_off=2 far=1 far_goal=0 far_saved=1 far_off=0 regular=17 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=589 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=589 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=589 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=589 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=589 metric=arc_saved_r value=0.666666667
+L1_SEED_METRIC seed=589 metric=arc_off_r value=0.333333333
+L1_SEED_METRIC seed=589 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=589 metric=far_saved_r value=1.000000000
+L1_SEED_METRIC seed=589 metric=far_off_r value=0.000000000
+L1_SEED_METRIC seed=589 metric=box_shot_share value=0.588235294
+S7B0_SEED_COUNTS seed=590 box=13 box_goal=1 box_saved=5 box_off=7 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=1 far_goal=0 far_saved=0 far_off=1 regular=20 n_goal_in_rect=1 goals=1
+L1_SEED_METRIC seed=590 metric=box_goal_r value=0.076923077
+L1_SEED_METRIC seed=590 metric=box_saved_r value=0.384615385
+L1_SEED_METRIC seed=590 metric=box_off_r value=0.538461538
+L1_SEED_METRIC seed=590 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=590 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=590 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=590 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=590 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=590 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=590 metric=box_shot_share value=0.650000000
+S7B0_SEED_COUNTS seed=591 box=10 box_goal=0 box_saved=3 box_off=7 arc=11 arc_goal=0 arc_saved=2 arc_off=9 far=2 far_goal=0 far_saved=0 far_off=2 regular=23 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=591 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=591 metric=box_saved_r value=0.300000000
+L1_SEED_METRIC seed=591 metric=box_off_r value=0.700000000
+L1_SEED_METRIC seed=591 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=591 metric=arc_saved_r value=0.181818182
+L1_SEED_METRIC seed=591 metric=arc_off_r value=0.818181818
+L1_SEED_METRIC seed=591 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=591 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=591 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=591 metric=box_shot_share value=0.434782609
+S7B0_SEED_COUNTS seed=592 box=9 box_goal=0 box_saved=4 box_off=5 arc=5 arc_goal=0 arc_saved=1 arc_off=4 far=1 far_goal=0 far_saved=0 far_off=1 regular=15 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=592 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=592 metric=box_saved_r value=0.444444444
+L1_SEED_METRIC seed=592 metric=box_off_r value=0.555555556
+L1_SEED_METRIC seed=592 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=592 metric=arc_saved_r value=0.200000000
+L1_SEED_METRIC seed=592 metric=arc_off_r value=0.800000000
+L1_SEED_METRIC seed=592 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=592 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=592 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=592 metric=box_shot_share value=0.600000000
+S7B0_SEED_COUNTS seed=593 box=6 box_goal=0 box_saved=3 box_off=3 arc=5 arc_goal=0 arc_saved=3 arc_off=2 far=0 far_goal=0 far_saved=0 far_off=0 regular=11 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=593 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=593 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=593 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=593 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=593 metric=arc_saved_r value=0.600000000
+L1_SEED_METRIC seed=593 metric=arc_off_r value=0.400000000
+L1_SEED_METRIC seed=593 metric=box_shot_share value=0.545454545
+S7B0_SEED_COUNTS seed=594 box=5 box_goal=0 box_saved=3 box_off=2 arc=9 arc_goal=0 arc_saved=3 arc_off=6 far=1 far_goal=0 far_saved=0 far_off=1 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=594 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=594 metric=box_saved_r value=0.600000000
+L1_SEED_METRIC seed=594 metric=box_off_r value=0.400000000
+L1_SEED_METRIC seed=594 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=594 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=594 metric=arc_off_r value=0.666666667
+L1_SEED_METRIC seed=594 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=594 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=594 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=594 metric=box_shot_share value=0.333333333
+S7B0_SEED_COUNTS seed=595 box=17 box_goal=0 box_saved=8 box_off=9 arc=3 arc_goal=0 arc_saved=2 arc_off=1 far=0 far_goal=0 far_saved=0 far_off=0 regular=20 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=595 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=595 metric=box_saved_r value=0.470588235
+L1_SEED_METRIC seed=595 metric=box_off_r value=0.529411765
+L1_SEED_METRIC seed=595 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=595 metric=arc_saved_r value=0.666666667
+L1_SEED_METRIC seed=595 metric=arc_off_r value=0.333333333
+L1_SEED_METRIC seed=595 metric=box_shot_share value=0.850000000
+S7B0_SEED_COUNTS seed=596 box=8 box_goal=0 box_saved=3 box_off=5 arc=5 arc_goal=0 arc_saved=2 arc_off=3 far=2 far_goal=0 far_saved=1 far_off=1 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=596 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=596 metric=box_saved_r value=0.375000000
+L1_SEED_METRIC seed=596 metric=box_off_r value=0.625000000
+L1_SEED_METRIC seed=596 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=596 metric=arc_saved_r value=0.400000000
+L1_SEED_METRIC seed=596 metric=arc_off_r value=0.600000000
+L1_SEED_METRIC seed=596 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=596 metric=far_saved_r value=0.500000000
+L1_SEED_METRIC seed=596 metric=far_off_r value=0.500000000
+L1_SEED_METRIC seed=596 metric=box_shot_share value=0.533333333
+S7B0_SEED_COUNTS seed=597 box=6 box_goal=0 box_saved=2 box_off=4 arc=9 arc_goal=0 arc_saved=2 arc_off=7 far=0 far_goal=0 far_saved=0 far_off=0 regular=15 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=597 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=597 metric=box_saved_r value=0.333333333
+L1_SEED_METRIC seed=597 metric=box_off_r value=0.666666667
+L1_SEED_METRIC seed=597 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=597 metric=arc_saved_r value=0.222222222
+L1_SEED_METRIC seed=597 metric=arc_off_r value=0.777777778
+L1_SEED_METRIC seed=597 metric=box_shot_share value=0.400000000
+S7B0_SEED_COUNTS seed=598 box=8 box_goal=0 box_saved=5 box_off=3 arc=8 arc_goal=0 arc_saved=3 arc_off=5 far=0 far_goal=0 far_saved=0 far_off=0 regular=16 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=598 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=598 metric=box_saved_r value=0.625000000
+L1_SEED_METRIC seed=598 metric=box_off_r value=0.375000000
+L1_SEED_METRIC seed=598 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=598 metric=arc_saved_r value=0.375000000
+L1_SEED_METRIC seed=598 metric=arc_off_r value=0.625000000
+L1_SEED_METRIC seed=598 metric=box_shot_share value=0.500000000
+S7B0_SEED_COUNTS seed=599 box=12 box_goal=0 box_saved=6 box_off=6 arc=6 arc_goal=1 arc_saved=2 arc_off=3 far=1 far_goal=0 far_saved=0 far_off=1 regular=19 n_goal_in_rect=0 goals=1
+L1_SEED_METRIC seed=599 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=599 metric=box_saved_r value=0.500000000
+L1_SEED_METRIC seed=599 metric=box_off_r value=0.500000000
+L1_SEED_METRIC seed=599 metric=arc_goal_r value=0.166666667
+L1_SEED_METRIC seed=599 metric=arc_saved_r value=0.333333333
+L1_SEED_METRIC seed=599 metric=arc_off_r value=0.500000000
+L1_SEED_METRIC seed=599 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=599 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=599 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=599 metric=box_shot_share value=0.631578947
+S7B0_SEED_COUNTS seed=600 box=10 box_goal=0 box_saved=7 box_off=3 arc=6 arc_goal=0 arc_saved=1 arc_off=5 far=2 far_goal=0 far_saved=0 far_off=2 regular=18 n_goal_in_rect=0 goals=0
+L1_SEED_METRIC seed=600 metric=box_goal_r value=0.000000000
+L1_SEED_METRIC seed=600 metric=box_saved_r value=0.700000000
+L1_SEED_METRIC seed=600 metric=box_off_r value=0.300000000
+L1_SEED_METRIC seed=600 metric=arc_goal_r value=0.000000000
+L1_SEED_METRIC seed=600 metric=arc_saved_r value=0.166666667
+L1_SEED_METRIC seed=600 metric=arc_off_r value=0.833333333
+L1_SEED_METRIC seed=600 metric=far_goal_r value=0.000000000
+L1_SEED_METRIC seed=600 metric=far_saved_r value=0.000000000
+L1_SEED_METRIC seed=600 metric=far_off_r value=1.000000000
+L1_SEED_METRIC seed=600 metric=box_shot_share value=0.555555556
+
+thread 'l1_shot_result_distributions' (611320) panicked at tests/realism.rs:1024:5:
+禁区内 goal 比例 0.067 ∉ [0.10,0.20]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test l1_shot_result_distributions ... FAILED
+
+failures:
+
+failures:
+    l1_shot_result_distributions
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 986.08s
+
+error: test failed, to rerun pass `--test realism`
