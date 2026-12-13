@@ -2857,8 +2857,7 @@ fn execute_action_resolution(
                 st.opportunity_tally.exec_drive_then_shoot += 1;
                 // P29（D1）：不再「到射程即射」——带球推进只是**推进**到射程的手段，
                 // 落点接起脚窗口（`module_shot_pending` 只在窗口 hazard 提交时置位）。
-                st.shot_setup = Some(ShotSetup::new(target_dist, false));
-                note_shot_setup_created(st);
+                start_shot_setup(st, target_dist, false);
                 advance_shot_setup(st, rng, events, t, obs);
             }
             // P29 起脚窗口：已到射程 → 进入窗口（本 tick 只带球一拍，不射）。hazard 掷定
@@ -2866,8 +2865,7 @@ fn execute_action_resolution(
             // 「进窗口」与「窗口内决策」的相位区分（D1）。
             CarrierExecution::EnterShotWindow { target_dist } => {
                 st.opportunity_tally.exec_enter_shot_window += 1;
-                st.shot_setup = Some(ShotSetup::new(target_dist, false));
-                note_shot_setup_created(st);
+                start_shot_setup(st, target_dist, false);
                 advance_shot_setup(st, rng, events, t, obs);
             }
             CarrierExecution::ContinueDribble => {
@@ -3689,10 +3687,22 @@ struct ShotSetup {
 
 /// S7b-0a：ShotSetup 创建后的 Probe 记账（Off 下为 no-op）。
 ///
-/// 只在 Probe 模式置 `entry_pending`；终结路径（commit/tackle/foul）不会创建新的
-/// ShotSetup，故不会触发 entry 清零。
-fn note_shot_setup_created(st: &mut MatchState) {
-    st.shot_setup_probe_entry_pending = st.shot_setup_mode == ShotSetupMode::Probe;
+/// 距离谓词优先（v12 §5.2 Entry phase）：只有创建时**已在射程内**才置
+/// `entry_pending`（下一段为静止 Entry）。out-of-range DriveThenShoot 直接进
+/// Drive 段，避免 S7b-0b 前的“越界也发静态 Entry main”风险。
+fn note_shot_setup_created(st: &mut MatchState, already_in_range: bool) {
+    st.shot_setup_probe_entry_pending =
+        st.shot_setup_mode == ShotSetupMode::Probe && already_in_range;
+}
+
+/// S7b-0a：创建 ShotSetup 并记录 Probe entry 状态（距离谓词与 legacy
+/// `advance_shot_setup` 的 `dist <= target + 1e-6` 同口径）。
+fn start_shot_setup(st: &mut MatchState, target_dist: f64, in_window: bool) {
+    let in_range = st.carrier >= 0
+        && (st.carrier as usize) < 22
+        && dist_to_goal_m(st, st.carrier) <= target_dist + 1e-6;
+    st.shot_setup = Some(ShotSetup::new(target_dist, in_window));
+    note_shot_setup_created(st, in_range);
 }
 
 impl ShotSetup {
@@ -9027,6 +9037,7 @@ fn s7b0a_accumulate_report(
         .max(rep.max_projection_correction_m);
     acc.constraint_infeasible_count += rep.constraint_infeasible_count;
     acc.boundary_infeasible_count += rep.boundary_infeasible_count;
+    acc.carrier_precision_applied |= rep.carrier_precision_applied;
     acc.projection_trigger_examples
         .extend(rep.projection_trigger_examples.iter().copied());
     acc.infeasible.extend(rep.infeasible.iter().copied());
@@ -9205,7 +9216,13 @@ fn integrate_shot_setup_segment(
     };
     #[cfg(all(test))]
     let mut swept_outcome: Option<motion::SweptLightOutcome> = None;
+    #[cfg(all(test))]
+    let mut swept_light_invoked = false;
     if swept_light {
+        #[cfg(all(test))]
+        {
+            swept_light_invoked = true;
+        }
         let outcome = motion::apply_legacy_swept_light_segment(
             &start_motion,
             &mut st.motion,
@@ -9309,6 +9326,7 @@ fn integrate_shot_setup_segment(
             last_report.post_projection_projected_end;
         segment_report.ball_post = Some(st.ball_m);
         segment_report.min_swept_substep_m = substep_min_m;
+        segment_report.swept_light_invoked = swept_light_invoked;
         if !integrate {
             let (ep, _) = motion::min_same_team_separation_m(&st.motion, &active);
             segment_report.min_separation_margin_m = ep - SAME_TEAM_MIN_DIST_M;
@@ -9334,7 +9352,11 @@ fn integrate_shot_setup_segment(
             segment_report.endpoint_min_separation_margin_m = ep - SAME_TEAM_MIN_DIST_M;
             segment_report.swept_endpoint_min_margin_m = ep - SAME_TEAM_MIN_DIST_M;
         }
-        if carrier_ok {
+        let internal_recorded = carrier_ok
+            && st.targets[carrier as usize].is_some()
+            && last_report.pre_projection_predicted_end.is_some();
+        segment_report.sep_dx_internal_recorded = internal_recorded;
+        if internal_recorded {
             let cid = carrier as usize;
             let dir = if st.possession == 0 { 1.0 } else { -1.0 };
             let start_x = start_motion[cid].pos_m.0;
@@ -9349,7 +9371,7 @@ fn integrate_shot_setup_segment(
             };
             let predicted_x = last_report
                 .pre_projection_predicted_end
-                .unwrap_or(st.motion[cid].pos_m)
+                .expect("internal_recorded 已检查 Some")
                 .0;
             let planned_end = shot_setup_carrier_only_nominal_end(
                 &start_motion,
@@ -9365,7 +9387,6 @@ fn integrate_shot_setup_segment(
             let predicted_dx = dir * (predicted_x - start_x);
             segment_report.sep_dx_internal = predicted_dx - planned_dx;
             segment_report.sep_dx_endpoint = actual_dx - planned_dx;
-            segment_report.sep_dx_internal_recorded = true;
             segment_report.separation_push_dx = total_separation_push_dx * dir;
             // 分解（report-only）：即时层 2 推送 vs 跨子步传播/目标响应重分配的残差。
             // 定义字段仍是 `sep_dx_internal`；这里保证 `internal = push − realloc`。
@@ -9427,8 +9448,7 @@ fn tick_inner(
         let dist = dist_to_goal_m(st, receiver);
         let target = sample_shot_target(rng);
         let already_in_range = dist <= target;
-        st.shot_setup = Some(ShotSetup::new(target, already_in_range));
-        note_shot_setup_created(st);
+        start_shot_setup(st, target, already_in_range);
         if already_in_range {
             enter_shot_window(st, dist);
         }
@@ -11772,8 +11792,7 @@ fn finalize_highlight(
                 let target = sample_shot_target(rng);
                 // P29 D1：已到射程 → 进入起脚窗口（不直接射）；否则带球推进到射程
                 let already_in_range = dist <= target;
-                st.shot_setup = Some(ShotSetup::new(target, already_in_range));
-                note_shot_setup_created(st);
+                start_shot_setup(st, target, already_in_range);
                 if already_in_range {
                     enter_shot_window(st, dist);
                 }
@@ -30496,9 +30515,9 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// fixture identity 基线（refactor 前树 `fcd1e88` 同 fixture 实测）：
     /// 非 ShotSetup kind 的状态+事件 fingerprint。
     ///
-    /// 复现：`git worktree add --detach <tmp> fcd1e88`；在 base 树加同名 fixture
-    /// （`s7b0a_base_identity_record`，`--ignored --nocapture`）打印这些值。
-    /// `fcd1e88` 的 engine 与 `a777521` 逐字节相同（`git rev-parse` 已验证）。
+    /// 复现记录（in-repo）：`openspec/changes/p1-motion-integration/notes/probes/
+    /// s7b0-v12/base-identity-reproduction.md`（`fcd1e88` base fixture 源码 + 命令 +
+    /// 全部输出）。`fcd1e88` 的 engine 与 `a777521` 逐字节相同（`git rev-parse` 已验证）。
     const S7B0A_BASE_KIND_FP: [(&str, &str); 5] = [
         (
             "OpenPlay",
@@ -31317,8 +31336,9 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "默认 solver 必须走 flags(default) 包装"
         );
         assert!(
-            mprod.contains("if flags.carrier_precision"),
-            "carrier_precision 必须默认关闭并有显式开关"
+            mprod.contains("flags.carrier_precision")
+                && mprod.contains("carrier_precision_applied"),
+            "carrier_precision 必须默认关闭并有显式开关/读数"
         );
         // S7b-0a zero-RNG 源扫描：共享 ShotSetup 段 / swept solver 不得出现 RNG 调用。
         let seg_i = prod
@@ -31361,7 +31381,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     const S7B0A_STRIP_SCRIPT_SHA256: &str =
         "fa8bad6dd50083b139c4d19c041a14132541a009fe58b2c7edf8fbe2bd9feb12";
     const S7B0A_STRIPPED_SOURCE_SHA256: &str =
-        "de8a6a8d7a82855fe866bf5805f9be4046abf85c4101812c06301910f198fcfc";
+        "9f7c075340ec675bed6046e633acc57d3bf6b709c737f86b43eb267a0b1914e5";
 
     fn s7b0a_strip_test_only(src: &str) -> String {
         let cut = src
@@ -32049,23 +32069,22 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         );
     }
 
-    /// S7b-0a：swept-light 正对照与 zero-share/omit 变异。
+    /// S7b-0a §8.7 positive control (exemption ON): initial vy=0, kin_dy<=0.30,
+    /// per-decision R1_total <=0.10, cumulative/end <=0.30; the same geometry
+    /// without exemption exceeds per-decision 0.10. The carrier pre-share vector
+    /// (`sep_push_y_pre_exemption`) is nonzero, and `substep_min_m` is finite.
     #[test]
     fn s7b0a_swept_light_positive_control_and_mutations() {
-        // 构造 0.5 s 段：同队 8/9 在 y 方向对穿，端点对称、扫掠区间 <2.14 m。
-        // 0.5 s 段区间：8/9 对穿；起点 5.5 m、端点 2.23 m（端点合规），轨迹内凹 0.6 m。
-        // 0.12 份额的端部侧推 1.88 m < A_MAX·dt²=2 m，0.5 s 区间可达 2.14 m。
-        let base = s7b0a_grid_state();
-        let mut start = base.motion;
-        start[8].pos_m = (65.1, 10.0);
-        start[9].pos_m = (65.7, 15.5);
-        let mut end = start;
-        end[8].pos_m = (65.1, 12.14);
-        end[9].pos_m = (65.7, 10.0);
-        let mut targets = base.targets;
-        targets[8] = Some(Target { pos_m: start[8].pos_m });
-        targets[9] = Some(Target { pos_m: start[9].pos_m });
-        let active = [true; 22];
+        let (start, end, targets, active) = s7b0a_swept_control_fixture();
+        assert_eq!(start[8].vel_mps, (0.0, 0.0), "initial vy must be 0");
+        assert!(
+            (end[8].pos_m.1 - start[8].pos_m.1).abs() <= 0.30,
+            "kin_dy > 0.30"
+        );
+        let substep_min = motion::min_same_team_separation_m(&start, &active).0;
+        assert!(substep_min.is_finite(), "substep_min_m 不得为 INFINITY");
+
+        // Exemption ON: carrier 0.12 share.
         let mut normal = end;
         let out = motion::apply_legacy_swept_light_segment(
             &start,
@@ -32074,31 +32093,25 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             &active,
             8,
             0.5,
-            f64::INFINITY,
+            substep_min,
             motion::SweptLightMutation::None,
         );
+        let r1_on = normal[8].pos_m.1 - start[8].pos_m.1;
         assert!(out.applied, "正对照必须实际应用 swept-light 修正");
-        assert_eq!(
-            out.share,
-            motion::SWEPT_LIGHT_SHARE,
-            "正对照必须观察到 12 % carrier 份额（实得 {}）",
-            out.share
-        );
+        assert_eq!(out.share, motion::SWEPT_LIGHT_SHARE);
+        assert!(out.pre_share_correction_m > 0.0);
         assert!(
-            out.pre_share_correction_m > 0.0,
-            "正对照的 pre-share 向量必须非零（自然接触非空转）"
+            out.pre_share_vec.1.abs() > 1e-6,
+            "sep_push_y_pre_exemption（carrier pre-share y）必须非零"
         );
+        assert!(!out.fallback_0_5_observed);
         assert!(
-            out.pre_share_vec != (0.0, 0.0),
-            "正对照必须记录 pre-share 向量（v12 §8.7）"
-        );
-        assert!(
-            !out.fallback_0_5_observed,
-            "0.12 正对照不应观察到 0.5 fallback"
+            out.min_swept_substep_m.is_finite(),
+            "substep_min_m 不得为 INFINITY"
         );
         assert!(
             out.min_swept_m >= motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
-            "swept-light 后 0.5 s 区间 min={} < 2.14",
+            "swept-light 0.5 s 区间 min={} < 2.14",
             out.min_swept_m
         );
         assert!(
@@ -32106,15 +32119,39 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "端点分离被破坏：margin={}",
             out.endpoint_min_margin_m
         );
-        // carrier 的 y 位移（R1 分量）必须小（0.12 份额取向）。
-        let carrier_dy = (normal[8].pos_m.1 - start[8].pos_m.1).abs();
-        let teammate_dy = (normal[9].pos_m.1 - start[9].pos_m.1).abs();
         assert!(
-            carrier_dy <= teammate_dy + 1e-9,
-            "carrier 的 swept 位移应不高于队友（carrier_dy={carrier_dy}, teammate_dy={teammate_dy}）"
+            r1_on.abs() <= 0.10,
+            "per-decision R1_total={r1_on} > 0.10"
+        );
+        assert!(
+            r1_on.abs() <= 0.30,
+            "cumulative/end R1_total={r1_on} > 0.30"
+        );
+        assert!(
+            r1_on * out.pre_share_vec.1 >= 0.0,
+            "carrier R1 y 与 pre-share y 符号不一致"
         );
 
-        // 变异 1：zero-share（0.12→0）必须被份额检查抓红。
+        // Exemption OFF (0.5/0.5): the same geometry exceeds per-decision 0.10.
+        let mut no_exempt = end;
+        let _ = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut no_exempt,
+            &targets,
+            &active,
+            -1,
+            0.5,
+            substep_min,
+            motion::SweptLightMutation::None,
+        );
+        let r1_off = no_exempt[8].pos_m.1 - start[8].pos_m.1;
+        assert!(
+            r1_off.abs() > 0.10,
+            "no-exemption R1={r1_off} 未超 per-decision 0.10"
+        );
+        assert!(r1_off.abs() > r1_on.abs());
+
+        // zero-share mutation -> carrier share 0 (not 0.12).
         let mut zero = end;
         let out_zero = motion::apply_legacy_swept_light_segment(
             &start,
@@ -32123,15 +32160,13 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             &active,
             8,
             0.5,
-            f64::INFINITY,
+            substep_min,
             motion::SweptLightMutation::ZeroShare,
         );
-        assert_eq!(
-            out_zero.share, 0.0,
-            "zero-share 变异必须把 observed carrier 份额记为 0（实得 {}）",
-            out_zero.share
-        );
-        // 变异 2：omit 必须使 0.5 s 区间门变红。
+        assert_eq!(out_zero.share, 0.0, "zero-share 变异必须记 0 份额");
+        let _ = out_zero;
+
+        // omit mutation -> 0.5 s interval gate red.
         let mut omit = end;
         let out_omit = motion::apply_legacy_swept_light_segment(
             &start,
@@ -32140,7 +32175,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             &active,
             8,
             0.5,
-            f64::INFINITY,
+            substep_min,
             motion::SweptLightMutation::Omit,
         );
         assert!(
@@ -32148,46 +32183,376 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             "omit 变异必须保持 <2.14（实得 {}）",
             out_omit.min_swept_m
         );
+        println!(
+            "[s7b0a swept control] r1_on={} r1_off={} share={} pre_y={} min_swept={}",
+            r1_on, r1_off, out.share, out.pre_share_vec.1, out.min_swept_m
+        );
+    }
 
-        // 0.5 fallback 观测（legacy 两档份额循环）：sk≈0.19 的近对穿，0.12 的
-        // 0.88 侧推 7.1 m 超过几何 cap 6.6 m，回退 0.5（每侧 4.05 m < cap）。
-        // ⚠️ 该合成几何的端部侧推 > A_MAX·dt²=2 m，预算裁剪后 0.5 s 区间达不到
-        // 2.14 m —— 这是 v12 §8.7 已登记的 STOP 风险（12 %/0.5 与预算的可行性），
-        // 不是 S7b-0a 的 identity 失败；本 fixture 只证明 fallback 代码路径可观测。
-        let base_fb = s7b0a_grid_state();
-        let mut start_fb = base_fb.motion;
-        start_fb[8].pos_m = (65.1, 10.0);
-        start_fb[9].pos_m = (65.7, 12.2);
-        let mut end_fb = start_fb;
-        end_fb[8].pos_m = (65.1, 20.0);
-        end_fb[9].pos_m = (65.7, 10.62);
-        let mut targets_fb = base_fb.targets;
-        targets_fb[8] = Some(Target { pos_m: start_fb[8].pos_m });
-        targets_fb[9] = Some(Target { pos_m: start_fb[9].pos_m });
-        let out_fb = motion::apply_legacy_swept_light_segment(
-            &start_fb,
-            &mut end_fb,
-            &targets_fb,
-            &[true; 22],
+    /// 0.12 正对照的合成 start/end：carrier x-only（kin_dy=0），teammate 斜穿；
+    /// dmin≈1.79、sk≈0.66、u≈(0.664,-0.748)。
+    fn s7b0a_swept_control_fixture() -> (
+        [motion::MotionState; 22],
+        [motion::MotionState; 22],
+        [Option<Target>; 22],
+        [bool; 22],
+    ) {
+        s7b0a_swept_pair_fixture(
+            (65.1, 10.0),
+            (67.6, 10.0),
+            (66.9, 14.0),
+            (64.9, 10.0),
+            8,
+        )
+    }
+
+    fn s7b0a_swept_pair_fixture(
+        a0: (f64, f64),
+        a1: (f64, f64),
+        b0: (f64, f64),
+        b1: (f64, f64),
+        _carrier: i32,
+    ) -> (
+        [motion::MotionState; 22],
+        [motion::MotionState; 22],
+        [Option<Target>; 22],
+        [bool; 22],
+    ) {
+        let base = s7b0a_grid_state();
+        let mut start = base.motion;
+        let mut end = start;
+        start[8].pos_m = a0;
+        end[8].pos_m = a1;
+        start[9].pos_m = b0;
+        end[9].pos_m = b1;
+        start[8].vel_mps = (0.0, 0.0);
+        let mut targets = base.targets;
+        targets[8] = Some(Target { pos_m: a0 });
+        targets[9] = Some(Target { pos_m: b0 });
+        (start, end, targets, [true; 22])
+    }
+
+    /// Wall-immovable carrier: carrier at the bottom touchline is pushed outward
+    /// by the sweep, so its share must be 0 and its position must not change.
+    /// The teammate absorbs the full correction and the 0.5 s interval reaches 2.14.
+    #[test]
+    fn s7b0a_swept_light_wall_carrier_share_zero() {
+        let (start, end, targets, active) = s7b0a_swept_pair_fixture(
+            (65.1, 0.0),
+            (67.6, 0.0),
+            (63.1, 3.0),
+            (70.1, 1.0),
+            8,
+        );
+        let substep_min = motion::min_same_team_separation_m(&start, &active).0;
+        assert!(substep_min.is_finite());
+        let nominal_end = end[8].pos_m;
+        let mut out_end = end;
+        let out = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut out_end,
+            &targets,
+            &active,
             8,
             0.5,
-            f64::INFINITY,
+            substep_min,
             motion::SweptLightMutation::None,
         );
-        assert_eq!(out_fb.share, 0.5, "fallback 必须观察到 0.5 份额");
-        assert!(
-            out_fb.fallback_0_5_observed,
-            "fallback 观测 flag 必须置位（v12 control 要求）"
+        assert_eq!(out.share, 0.0, "wall-immovable carrier 不得记 0.12");
+        assert_eq!(
+            out_end[8].pos_m.1, start[8].pos_m.1,
+            "wall-immovable carrier 不得被 y 侧推"
         );
-        assert!(out_fb.applied, "fallback 必须实际应用修正");
-        assert!(
-            out_fb.pre_share_correction_m > 0.0,
-            "fallback 的 pre-share 向量必须非零"
+        assert_eq!(
+            out_end[8].pos_m.0, nominal_end.0,
+            "wall-immovable carrier 的 x 不应被 swept 修正"
         );
-        assert!(out_fb.min_swept_m.is_finite());
+        assert!(out.applied, "队友必须吸收修正");
+        assert!(
+            out.pre_share_vec.1 < 0.0,
+            "carrier pre-share y 应指向墙外（实得 {}）",
+            out.pre_share_vec.1
+        );
+        assert!(
+            out.min_swept_m >= motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
+            "wall fixture 0.5 s interval min={} < 2.14（若 budget 裁剪 => STOP risk）",
+            out.min_swept_m
+        );
         println!(
-            "[s7b0a swept fallback] share={} min_swept={} endpoint_margin={}",
-            out_fb.share, out_fb.min_swept_m, out_fb.endpoint_min_margin_m
+            "[s7b0a swept wall] share={} min_swept={} carrier_delta={:?}",
+            out.share, out.min_swept_m, out.carrier_applied_delta
         );
+    }
+
+    /// 0.5 fallback control is budget-clipped: the carrier R1 exceeds 0.30
+    /// cumulative/end, i.e. the v12 §8.7 protection-ON STOP risk is real.
+    /// This test asserts the STOP condition instead of silently accepting it.
+    #[test]
+    fn s7b0a_swept_light_0_5_control_stop() {
+        // sk≈0.19, dmin=0.6, u=(0.6,-0.8): the 0.12 attempt's 0.88 push > cap
+        // 6.6; 0.5 is selected but A_MAX·dt²=2 m clips both, carrier R1>0.30.
+        let (start, end, targets, active) = s7b0a_swept_pair_fixture(
+            (65.1, 10.0),
+            (67.6, 10.0),
+            (66.412, 11.734),
+            (60.112, 5.134),
+            8,
+        );
+        let substep_min = motion::min_same_team_separation_m(&start, &active).0;
+        let mut out_end = end;
+        let out = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut out_end,
+            &targets,
+            &active,
+            8,
+            0.5,
+            substep_min,
+            motion::SweptLightMutation::None,
+        );
+        assert_eq!(out.share, 0.5, "fallback 必须观察到 0.5 份额");
+        assert!(out.fallback_0_5_observed);
+        assert!(out.applied);
+        let r1 = out.carrier_applied_delta.1.abs();
+        assert!(
+            r1 > 0.30,
+            "0.5 control carrier R1={r1} <=0.30 — STOP risk not reproduced"
+        );
+        assert!(
+            out.min_swept_m < motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
+            "0.5 control 未被 budget 裁剪：min={}",
+            out.min_swept_m
+        );
+        println!(
+            "S7B0A_STOP_SWEPT_0_5_CONTROL r1={} min_swept={} share={} \
+             (v12 §8.7 protection-ON STOP risk)",
+            r1, out.min_swept_m, out.share
+        );
+    }
+
+    /// Mutation: 0.1 s substep endpoints are all >=2.14 but the 0.5 s emitted-beat
+    /// linear interpolation dips below 2.14. Substituting the 0.1 s minimum would
+    /// be green; the 0.5 s interval gate is red.
+    #[test]
+    fn s7b0a_swept_interval_0_5_vs_0_1_mutation() {
+        let base = s7b0a_grid_state();
+        let mut start = base.motion;
+        let mut end = start;
+        start[8].pos_m = (65.1, 10.0);
+        start[9].pos_m = (66.9, 14.0);
+        end[8].pos_m = (67.6, 10.0);
+        end[9].pos_m = (64.9, 10.0);
+        let active = [true; 22];
+        let (d05, _) = motion::min_swept_separation_segment_m(&start, &end, &active);
+        assert!(
+            d05 < motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
+            "0.5 s interval min={d05} 未低于 2.14"
+        );
+        // A 0.1 s-only gate sampled at the (far) start positions would pass.
+        let (d01, _) = motion::min_same_team_separation_m(&start, &active);
+        assert!(
+            d01 >= motion::SAME_TEAM_SWEPT_MIN_M - 1e-9,
+            "0.1 s endpoints min={d01} 不应低于 2.14"
+        );
+        assert!(d05 < d01 - 1e-9, "0.5 s gate must be stricter than 0.1 s endpoints");
+    }
+
+    /// Endpoint separation stage coverage: start distance <2.14 makes the swept
+    /// correction skip, and the end distance <2.2 can only be fixed by the
+    /// endpoint stage. Deleting that stage leaves 1.9 m and turns this red.
+    #[test]
+    fn s7b0a_swept_endpoint_separation_stage() {
+        let (start, end, targets, active) = s7b0a_swept_pair_fixture(
+            (65.1, 9.0),
+            (65.1, 9.0),
+            (65.1, 10.9),
+            (65.1, 10.9),
+            8,
+        );
+        let substep_min = motion::min_same_team_separation_m(&start, &active).0;
+        let mut out_end = end;
+        let out = motion::apply_legacy_swept_light_segment(
+            &start,
+            &mut out_end,
+            &targets,
+            &active,
+            8,
+            0.5,
+            substep_min,
+            motion::SweptLightMutation::None,
+        );
+        let d = motion::metric::distance_m(out_end[8].pos_m, out_end[9].pos_m);
+        assert!(out.applied, "endpoint separation stage 未执行");
+        assert!(
+            d >= crate::SAME_TEAM_MIN_DIST_M - 1e-9,
+            "endpoint stage 删除后终点仍 <2.2 m（d={d}）"
+        );
+    }
+
+    /// End-to-end probe wiring: carrier_precision and swept_light are actually
+    /// passed from the shared segment to the solver/swept function.
+    #[test]
+    fn s7b0a_probe_shared_segment_wiring() {
+        let mut st = s7b0a_grid_state();
+        st.shot_setup = Some(ShotSetup::new(3.0, false));
+        st.shot_setup_mode = ShotSetupMode::Probe;
+        st.shot_setup_probe_entry_pending = false;
+        st.shot_setup_probe_swept_light = true;
+        st.shot_setup_probe_carrier_precision = true;
+        set_player_pos_norm(&mut st, 8, motion::metric::m_to_norm((65.1, 10.0)));
+        set_player_pos_norm(&mut st, 9, motion::metric::m_to_norm((66.9, 14.0)));
+        s7b0a_hold_targets_with_carrier(&mut st, Some((67.6, 10.0)));
+        st.targets[9] = Some(Target {
+            pos_m: (64.9, 10.0),
+        });
+        st.target_mode[9] = MotionMode::Hold;
+        st.target_action[9] = ActionKind::Run;
+        let mut ev = Vec::new();
+        integrate_shot_setup_segment(
+            &mut st,
+            &mut ev,
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            true,
+            true,
+            motion::SweptLightMutation::None,
+        );
+        let rep = st
+            .motion_probe
+            .s7b_last_shot_setup_report
+            .as_ref()
+            .expect("Probe 报告缺失");
+        assert!(
+            rep.carrier_precision_applied(),
+            "carrier_precision 未到达 solver carrier 槽位"
+        );
+        assert!(rep.swept_light_invoked(), "swept_light 未到达共享段");
+        assert!(
+            rep.min_swept_substep_m.is_finite(),
+            "substep_min_m 不得为 INFINITY"
+        );
+
+        // 端到端：MatchState 的 probe 字段由 scheduler Probe 臂读入 shared segment。
+        let mut sched = s7b0a_grid_state();
+        sched.shot_setup = Some(ShotSetup::new(3.0, false));
+        sched.shot_setup_mode = ShotSetupMode::Probe;
+        sched.shot_setup_probe_entry_pending = false;
+        sched.shot_setup_probe_swept_light = true;
+        sched.shot_setup_probe_carrier_precision = true;
+        let mut ev_sched = Vec::new();
+        let mut rng_sched = SeededRng::new(43);
+        let mut obs_sched = observation::BehaviorObservationRecorder::disabled();
+        let mut last_rng = None;
+        let _ = scheduler_advance(
+            &mut sched,
+            &mut rng_sched,
+            &mut ev_sched,
+            0.5,
+            60.0,
+            &mut obs_sched,
+            &mut last_rng,
+        );
+        let rep_sched = sched
+            .motion_probe
+            .s7b_last_shot_setup_report
+            .as_ref()
+            .expect("scheduler Probe 报告缺失");
+        assert!(
+            rep_sched.carrier_precision_applied(),
+            "MatchState.carrier_precision 未穿过 scheduler Probe 臂"
+        );
+        assert!(
+            rep_sched.swept_light_invoked(),
+            "MatchState.swept_light 未穿过 scheduler Probe 臂"
+        );
+        assert_eq!(sched.motion_probe.s7b_shot_setup_shared_calls, 1);
+        assert_eq!(sched.motion_probe.s7b_shot_setup_legacy_emits, 0);
+    }
+
+    /// Probe Entry is distance-first: only an in-range creation sets entry_pending;
+    /// out-of-range DriveThenShoot starts with a Drive segment (no static Entry main).
+    #[test]
+    fn s7b0a_probe_entry_distance_first() {
+        let mut st = s7b0a_grid_state();
+        st.shot_setup_mode = ShotSetupMode::Probe;
+        st.carrier = 8;
+        st.possession = 0;
+        // Out of range: 105-50=55 m from goal, target 3 m.
+        set_player_pos_norm(&mut st, 8, motion::metric::m_to_norm((50.0, 34.0)));
+        st.shot_setup = None;
+        start_shot_setup(&mut st, 3.0, false);
+        assert!(
+            !st.shot_setup_probe_entry_pending,
+            "out-of-range DriveThenShoot 不得置 entry_pending"
+        );
+        // In range: 30 m from goal, target 35 m.
+        set_player_pos_norm(&mut st, 8, motion::metric::m_to_norm((75.0, 34.0)));
+        start_shot_setup(&mut st, 35.0, false);
+        assert!(
+            st.shot_setup_probe_entry_pending,
+            "in-range creation 必须置 entry_pending"
+        );
+        // Direct note contract.
+        note_shot_setup_created(&mut st, false);
+        assert!(!st.shot_setup_probe_entry_pending);
+        note_shot_setup_created(&mut st, true);
+        assert!(st.shot_setup_probe_entry_pending);
+    }
+
+    /// `sep_dx_internal=null` (recorded=false) must STOP; a real Drive segment
+    /// records it and passes the same required check.
+    #[test]
+    fn s7b0a_sep_dx_internal_null_is_stop() {
+        let require = |rep: &motion::IntegrationReport| {
+            assert!(
+                rep.sep_dx_internal_recorded(),
+                "S7B0B STOP: sep_dx_internal=null"
+            );
+        };
+        // Entry/no-integration => no pre-projection endpoint => recorded=false.
+        let mut entry = s7b0a_grid_state();
+        entry.shot_setup_mode = ShotSetupMode::Probe;
+        entry.shot_setup = Some(ShotSetup::new(3.0, false));
+        let c = entry.carrier as usize;
+        let p = entry.motion[c].pos_m;
+        s7b0a_hold_targets_with_carrier(&mut entry, Some((p.0 + 2.0, p.1)));
+        let rep_entry = integrate_shot_setup_segment(
+            &mut entry,
+            &mut Vec::new(),
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Entry {
+                zero_active_velocities: false,
+            },
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert!(!rep_entry.sep_dx_internal_recorded());
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            require(&rep_entry)
+        }));
+        assert!(caught.is_err(), "null sep_dx_internal 必须 STOP（panic）");
+
+        // A real Drive records it.
+        let mut drive = s7b0a_grid_state();
+        drive.shot_setup_mode = ShotSetupMode::Probe;
+        drive.shot_setup = Some(ShotSetup::new(3.0, false));
+        let c = drive.carrier as usize;
+        let p = drive.motion[c].pos_m;
+        s7b0a_hold_targets_with_carrier(&mut drive, Some((p.0 + 2.0, p.1)));
+        let rep_drive = integrate_shot_setup_segment(
+            &mut drive,
+            &mut Vec::new(),
+            0.5,
+            0.5,
+            ShotSetupSegmentPhase::Drive,
+            false,
+            false,
+            motion::SweptLightMutation::None,
+        );
+        assert!(rep_drive.sep_dx_internal_recorded());
+        require(&rep_drive);
     }
 }

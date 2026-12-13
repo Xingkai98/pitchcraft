@@ -240,12 +240,18 @@ pub struct IntegrationReport {
     /// f64 无 null；S7b-0b analyzer 必须检查本 flag，false => STOP。
     #[cfg(all(test))]
     pub sep_dx_internal_recorded: bool,
+    /// `carrier_precision` 是否真的传到了 solver 的 carrier 槽位（端到端 wiring）。
+    #[cfg(all(test))]
+    pub carrier_precision_applied: bool,
     /// 段末球位（= post-separation carrier，米制）。
     #[cfg(all(test))]
     pub ball_post: Option<Vec2>,
     /// 段末同队端点最小余量（米，`d - 2.2`）。
     #[cfg(all(test))]
     pub endpoint_min_separation_margin_m: f64,
+    /// swept-light 是否被调用（即使无需修正；端到端 wiring 证据）。
+    #[cfg(all(test))]
+    pub swept_light_invoked: bool,
     /// swept-light 是否实际应用了修正。
     #[cfg(all(test))]
     pub swept_light_applied: bool,
@@ -304,6 +310,10 @@ impl IntegrationReport {
     pub fn sep_dx_internal_recorded(&self) -> bool {
         self.sep_dx_internal_recorded
     }
+    /// S7b-0a 访问器：`carrier_precision` 是否真的到达 solver carrier 槽位。
+    pub fn carrier_precision_applied(&self) -> bool {
+        self.carrier_precision_applied
+    }
     /// S7b-0a 访问器：`sep_dx_endpoint`（米）。
     pub fn sep_dx_endpoint(&self) -> f64 {
         self.sep_dx_endpoint
@@ -311,6 +321,10 @@ impl IntegrationReport {
     /// S7b-0a 访问器：段末球位（米）。
     pub fn ball_post(&self) -> Option<Vec2> {
         self.ball_post
+    }
+    /// S7b-0a 访问器：swept-light 是否被调用（wiring）。
+    pub fn swept_light_invoked(&self) -> bool {
+        self.swept_light_invoked
     }
     /// S7b-0a 访问器：v12 §12.1 的 gate-bearing 读数快照。
     ///
@@ -1685,14 +1699,18 @@ pub fn integrate_substeps_masked_ex_flags(
     flags: SolverSegmentFlags,
 ) -> IntegrationReport {
     let mut precision_local = *precision;
-    if flags.carrier_precision
+    let carrier_precision_applied = flags.carrier_precision
         && flags.probe_carrier >= 0
-        && (flags.probe_carrier as usize) < states.len()
-    {
+        && (flags.probe_carrier as usize) < states.len();
+    if carrier_precision_applied {
         precision_local[flags.probe_carrier as usize] = true;
     }
     let precision: &[bool; 22] = &precision_local;
     let mut report = IntegrationReport::default();
+    #[cfg(all(test))]
+    {
+        report.carrier_precision_applied = carrier_precision_applied;
+    }
     // 余量读数的 capping 初值：窗口外 pair 的余量不小于此值；窗口内 pair 会更新。
     report.min_separation_margin_m = SEPARATION_MARGIN_MEASURE_M;
     report.min_wall_separation_margin_m = SEPARATION_MARGIN_MEASURE_M;
@@ -2165,9 +2183,12 @@ pub struct SweptLightOutcome {
     pub applied: bool,
     /// 实际取得最优轨迹的份额（0.12 或 0.5；未应用/单侧可动时为 0 或 1）。
     pub share: f64,
-    /// 修正前（按份额分摊前）所需侧推向量模（米；自然接触证据）。
+    /// 修正前（按份额分摊前）**carrier pair** 所需侧推向量模（米；自然接触证据）。
+    /// 非 carrier pair 不写入本字段。
     pub pre_share_correction_m: f64,
-    /// 修正前所需侧推向量（米；最恶劣 pair 的最近点 a→b 方向 × 所需模）。
+    /// 修正前 **carrier** 的请求侧推向量（米；方向 = carrier 实际 push 方向）。
+    /// 无 carrier pair（或 carrier=-1）时为 0。`worst_pair` 仍是全 pair 的诊断，
+    /// 两者不是同一语义。
     pub pre_share_vec: Vec2,
     /// carrier 的段末位置 − 段首位置（米；applied swept 修正的净位移）。
     pub carrier_applied_delta: Vec2,
@@ -2445,8 +2466,10 @@ pub fn apply_legacy_swept_light_segment(
                     } else {
                         scale(r, 1.0 / norm(r))
                     };
-                    let dir_a = scale(u, -1.0);
-                    let dir_b = u;
+                    // 实际推移方向（与下面的 `nca=ca+u*la` / `ncb=cb-u*lb` 一致）：
+                    // a 沿 +u、b 沿 -u。wall feasibility 必须检查**实际**方向。
+                    let dir_a = u;
+                    let dir_b = scale(u, -1.0);
                     let a_feasible = !direction_hits_wall_m(pos[a], dir_a);
                     let b_feasible = !direction_hits_wall_m(pos[b], dir_b);
                     let a_movable = targets[a].is_some()
@@ -2460,9 +2483,17 @@ pub fn apply_legacy_swept_light_segment(
                     }
                     let gap = SAME_TEAM_SWEPT_MIN_M - dmin0;
                     let required = gap / sk;
-                    if required > outcome.pre_share_correction_m {
+                    // carrier-specific pre-share vector（方向 = carrier 实际 push）。
+                    if (carrier == a as i32 || carrier == b as i32)
+                        && required > outcome.pre_share_correction_m
+                    {
                         outcome.pre_share_correction_m = required;
-                        outcome.pre_share_vec = scale(u, required);
+                        let carrier_dir = if carrier == a as i32 {
+                            u
+                        } else {
+                            scale(u, -1.0)
+                        };
+                        outcome.pre_share_vec = scale(carrier_dir, required);
                     }
                     let share = if mutation == SweptLightMutation::ZeroShare {
                         0.0
