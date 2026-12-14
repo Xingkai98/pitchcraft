@@ -34,12 +34,11 @@ const PENALTY_AREA_HALF_W_M: f64 = 20.16;
 /// 为什么不直接写 `DECISION_DT`（P1 2.6 / #170 D7.2）：C1 把旧常量拆成
 /// `SIM_DT=0.1` / `DECISION_DT=0.5` / `BEAT_DT=0.2` 三重语义。旧写法
 /// `(dt−TICK)||(dt−2×TICK)` 在 S3b 后会把 10Hz/5Hz 流也判合法（假绿）。
-/// S3b 的路径判定：
-/// - **开放比赛 beat**（JSON 带 `dt`）：`dt ∈ {SIM_DT, BEAT_DT}`，终场末段允许
+/// S7b 的路径判定：
+/// - **所有生产 beat**（JSON 带 `dt`）：`dt ∈ {SIM_DT, BEAT_DT}`，终场末段允许
 ///   `0 < dt ≤ BEAT_DT` 且 `t+dt == DUR`；
-/// - **legacy beat**（无 `dt`）：仍只允许 `{BEAT_INTERVAL_S, 2×}`（S3c 迁完全状态后删除）；
-/// - **死球窗口**：相邻已发 beat gap ≤ `MAX_BEAT_GAP_S=2.0`（S3b 仍由 legacy 2Hz 表达）。
-const BEAT_INTERVAL_S: f64 = 0.5;
+/// - **legacy beat**（无 `dt`）：S7b 起生产流不允许（`n_legacy_beats==0`）；
+/// - **死球窗口**：相邻已发 beat gap ≤ `MAX_BEAT_GAP_S=2.0`。
 /// 死球窗口相邻已发 beat 的上界（design D2.3）。
 const MAX_BEAT_GAP_S: f64 = 2.0;
 /// 精确相等容差。`Event::to_json` 用 `{:.3}` 序列化 `t/dt`；合法值都在 0.1 网格上，
@@ -57,12 +56,8 @@ fn open_play_dt_ok(t: f64, dt: f64, dur: f64) -> bool {
     nominal || terminal
 }
 
-/// legacy（非开放状态）beat 间隙判定：仍只允许 `{0.5, 1.0}`（S3c 删除该分支）。
-fn legacy_beat_gap_ok(dt: f64) -> bool {
-    [BEAT_INTERVAL_S, 2.0 * BEAT_INTERVAL_S]
-        .iter()
-        .any(|g| (dt - g).abs() <= BEAT_GAP_EPS)
-}
+// S7b：旧 `{0.5,1.0}` legacy beat gap 允许集已删除；无 dt beat 由
+// `MatchStats::n_legacy_beats` 计数并在 `l2_cross_event_invariants` 判红。
 
 /// L1 统计聚合场数。200 场：普通射门 n≈1200、头球 n≈240。
 /// 头球样本量决定此值——100 场时 n≈124 的 chi-sq 距 13.82 阈值仅 0.88（固定 seed 1..=100 是 2.9σ 偏样本），
@@ -441,6 +436,8 @@ struct MatchStats {
     beat_dt_violations: usize,
     /// 带 `dt` 的开放比赛 beat 数（非空转读数）。
     n_open_play_beats: usize,
+    /// 无 `dt` 的 legacy beat 数（S7b 完成后生产流必须为 0）。
+    n_legacy_beats: usize,
     max_beat_gap: f64,
     speed_violations: Vec<String>,
     gk_violations: usize,
@@ -571,9 +568,9 @@ fn aggregate(seed: u64) -> MatchStats {
                                 &e[..e.len().min(240)]
                             );
                         }
-                    } else if beat_dt.is_none() && !legacy_beat_gap_ok(gap) {
-                        st.beat_gap_violations += 1;
                     }
+                    // S7b：不再有 legacy 无 dt beat 的 `{0.5,1.0}` 允许集；无 dt 由
+                    // `n_legacy_beats` 在 `l2_cross_event_invariants` 直接判红。
                     if gap > st.max_beat_gap {
                         st.max_beat_gap = gap;
                     }
@@ -583,6 +580,8 @@ fn aggregate(seed: u64) -> MatchStats {
                     if !open_play_dt_ok(t, dt, DUR) {
                         st.beat_dt_violations += 1;
                     }
+                } else {
+                    st.n_legacy_beats += 1;
                 }
                 prev_beat_t = Some(t);
                 prev_beat_dt = beat_dt;
@@ -1581,13 +1580,13 @@ fn l2_pass_fill_constant_matches_engine_tick() {
     );
 }
 
-/// **S3b 路径判定非空转守卫**：开放比赛 `dt` 集合精确等于 `{SIM_DT, BEAT_DT}`
-/// （终场短段另判 `t+dt==dur`）；legacy 集合仍精确等于 `{0.5, 1.0}`。
+/// **S7b 全局 dt 判定非空转守卫**：所有生产 beat 的 `dt` 精确属于
+/// `{SIM_DT, BEAT_DT}`（终场短段另判 `t+dt==dur`）；无 dt 不是合法值。
 ///
-/// 把任一判定改成恒真、或放宽到吸收 0.4/0.75/0.02，都会红。两条集合分属不同路径，
-/// 不得混用（D7.2：0.4 不属于开放比赛合法 gap）。
+/// 把判定改成恒真、或放宽到吸收 0.4/0.75/0.02，都会红（S7a M18 变异证据：
+/// `notes/s7a-verification.md` §6）。
 #[test]
-fn l2_beat_gap_allowed_set_is_exact() {
+fn l2_all_beats_have_dt() {
     let dur = 5400.0;
     assert!(open_play_dt_ok(0.9, SIM_DT, dur), "切段 0.1 必须合法");
     assert!(open_play_dt_ok(0.7, BEAT_DT, dur), "名义 0.2 必须合法");
@@ -1598,28 +1597,19 @@ fn l2_beat_gap_allowed_set_is_exact() {
         !open_play_dt_ok(5399.0, 0.3, dur),
         "非终场 0.3 不得判合法"
     );
-    // 0.4/0.5/0.05 都不是开放比赛合法段长（0.05 只在终场）。
+    // 0.4/0.5/0.75/0.05 都不是合法段长（0.05 只在终场）。
     for dt in [0.4, 0.5, 0.75, 0.05, 0.0, -0.2, f64::NAN] {
         assert!(
             !open_play_dt_ok(100.0, dt, dur),
-            "dt={dt} 不在开放比赛 {{0.1,0.2}}，不得判合法"
+            "dt={dt} 不在 {{0.1,0.2}}（或终场短段），不得判合法"
         );
     }
     // 容差只吸收浮点往返（1e-9 量级）。
     assert!(open_play_dt_ok(0.5, BEAT_DT + 5e-10, dur));
     assert!(!open_play_dt_ok(0.5, BEAT_DT + 1e-6, dur));
-
-    // legacy 集合精确等于 {0.5, 1.0}：0.1/0.2 是开放比赛 dt，不得混入 legacy 分支。
-    assert!(legacy_beat_gap_ok(BEAT_INTERVAL_S));
-    assert!(legacy_beat_gap_ok(2.0 * BEAT_INTERVAL_S));
-    for dt in [SIM_DT, BEAT_DT, 0.4, 0.75, 1.5, 0.0, -0.5, f64::NAN] {
-        assert!(
-            !legacy_beat_gap_ok(dt),
-            "dt={dt} 不在 legacy {{0.5, 1.0}}，不得判合法"
-        );
-    }
-    assert!(legacy_beat_gap_ok(BEAT_INTERVAL_S + 5e-10));
-    assert!(!legacy_beat_gap_ok(BEAT_INTERVAL_S + 1e-6));
+    // `dt=None` 是 S7a 前的 legacy 形态；`l2_cross_event_invariants` 直接断言
+    // `n_legacy_beats==0`，这里只钉住 predicate 不接受 0/负/NaN。
+    assert!(!open_play_dt_ok(100.0, f64::NAN, dur));
 }
 
 #[test]
@@ -1724,22 +1714,24 @@ fn l2_cross_event_invariants() {
         );
         assert_eq!(
             st.beat_gap_violations, 0,
-            "seed {} beat 间隙违例（开放比赛段须满足 prev.t+prev.dt；legacy 段仅 \
-             {{ {}, {} }}）",
-            seed,
-            BEAT_INTERVAL_S,
-            2.0 * BEAT_INTERVAL_S
+            "seed {} beat 间隙违例（所有 beat 须满足 prev.t+prev.dt / suppressed 边界）",
+            seed
+        );
+        assert_eq!(
+            st.n_legacy_beats, 0,
+            "seed {} 仍有 {} 条无 dt 的 legacy beat——S7b 完成不变量要求 legacy_beats==0",
+            seed, st.n_legacy_beats
         );
         assert_eq!(
             st.beat_dt_violations, 0,
-            "seed {} 开放比赛 beat.dt 违例（须 ∈ {{ {}, {} }} 或终场短段）",
+            "seed {} beat.dt 违例（须 ∈ {{ {}, {} }} 或终场短段）",
             seed,
             SIM_DT,
             BEAT_DT
         );
         assert!(
             st.n_open_play_beats > 0,
-            "seed {} 没有任何带 dt 的开放比赛 beat——S3b 调度未生效/测试空转",
+            "seed {} 没有任何带 dt 的 beat——调度未生效/测试空转",
             seed
         );
         // 死球窗口约束是**相邻已发 beat** gap ≤ 2.0s（D2.3）；S3b 非开放状态仍 2Hz，

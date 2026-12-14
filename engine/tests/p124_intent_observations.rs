@@ -645,6 +645,75 @@ fn intent_semantics_are_pinned() {
     );
 }
 
+/// **S7b expiry decision 的意图/快照/beat 顺序**：
+/// 窗口 hold 到 `SHOT_WINDOW_TICKS` 后，expiry decision 清 `shot_setup` →
+/// 同拍 intent 为 `no_shot_setup`；同 t 存在位置快照；同 t beat 带 `dt`（tail 首段）；
+/// tail/下一拍快照不再有 `has_shot_setup`。
+#[test]
+fn p124_expiry_decision_reports_no_shot_setup() {
+    let dm = observe(1);
+    let mut found = 0usize;
+    for i in 0..dm.intent_snapshots.len().saturating_sub(1) {
+        let a = &dm.intent_snapshots[i];
+        let b = &dm.intent_snapshots[i + 1];
+        if !(a.state.has_shot_setup
+            && a.state.in_window
+            && !a.state.committed
+            && a.state.window_ticks >= 3)
+        {
+            continue;
+        }
+        if b.state.has_shot_setup {
+            continue;
+        }
+        let t = b.t.value;
+        // expiry decision 不产 Shot/Tackle/Foul（区分 commit/tackle/foul 退出）。
+        let had_exit_event = dm.events.iter().any(|e| {
+            (e.t - t).abs() <= 1e-9
+                && matches!(
+                    e.type_,
+                    fm_engine::EventType::Shot
+                        | fm_engine::EventType::Tackle
+                        | fm_engine::EventType::Foul
+                )
+        });
+        if had_exit_event {
+            continue;
+        }
+        found += 1;
+        assert!(
+            dm.state_snapshots
+                .iter()
+                .any(|s| (s.t.value - t).abs() <= 1e-9),
+            "expiry decision t={t}: 缺同 t 位置快照"
+        );
+        let beat = dm
+            .events
+            .iter()
+            .find(|e| {
+                e.type_ == fm_engine::EventType::Beat && (e.t - t).abs() <= 1e-9
+            })
+            .unwrap_or_else(|| panic!("expiry decision t={t}: 同 t 缺 tail 首段 beat"));
+        assert!(
+            beat.dt.is_some(),
+            "expiry tail 首段 beat t={t} 必须携带 dt"
+        );
+        let next_has_setup = dm
+            .intent_snapshots
+            .get(i + 2)
+            .map_or(false, |c| c.state.has_shot_setup);
+        assert!(
+            !next_has_setup,
+            "expiry decision t={t}: 下一拍快照仍 has_shot_setup（tail 不应有序列）"
+        );
+    }
+    assert!(
+        found > 0,
+        "seed 1 未找到窗口 expiry decision 样本（测试空转）"
+    );
+    println!("[p124 expiry] checked_expiries={found}");
+}
+
 /// **防守意图是稀疏的、有分母的、且 `defender` 语义如实**。
 ///
 /// 三条：

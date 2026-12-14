@@ -407,11 +407,10 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
         TimeBasis::StateCommit,
         "快照的 TimeBasis 必须是 StateCommit（引擎提交后的状态，不是事件发射时刻）"
     );
-    // ---- S7a beat 轴规则（design D2.4 / prereg §5.2）----
+    // ---- S7b beat 轴规则（design D2.4 / prereg §5.2；S7b 完成不变量）----
     // 1) 不得有 t ≥ dur 的 beat（终场 drain 不产 beat）；
-    // 2) `beat.t ∈ D` 且 `< dur` ⇒ 必须存在同 t 快照；
-    //    **S7a 例外**：dt=None 的 legacy ShotSetup/shot_expiry beat 跳过 from 对账并计数
-    //    `legacy_D_beats_skipped`（8-seed 基线见 lib 测试 `s7a_legacy_d_beats_baseline_8seeds`）；
+    // 2) `beat.t ∈ D` 且 `< dur` ⇒ 必须存在同 t 快照，且**每条 beat 都带 dt**
+    //    （S7b 起 ShotSetup/expiry 连续化，`legacy_beats==0`）；
     // 3) `beat.t ∉ D` ⇒ 同 t 无快照，且落在相邻快照之间（尾段例外：最后一个快照之后）。
     let snap_ts: std::collections::BTreeSet<u64> =
         dm.state_snapshots.iter().map(|s| s.t.value.to_bits()).collect();
@@ -432,6 +431,9 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
             "t={} 的 beat ≥ dur——终场后不得产 beat",
             e.t
         );
+        if e.dt.is_none() {
+            legacy_d_beats_skipped += 1;
+        }
         if is_decision(e.t) {
             beats_at_d += 1;
             assert!(
@@ -439,9 +441,6 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
                 "t={} 是 decision 边界，但快照轴上没有同 t 快照",
                 e.t
             );
-            if e.dt.is_none() {
-                legacy_d_beats_skipped += 1;
-            }
         } else {
             assert!(
                 !snap_ts.contains(&e.t.to_bits()),
@@ -481,8 +480,8 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
         "D beat 样本不足（{beats_at_d}）——测试空转"
     );
     assert_eq!(
-        legacy_d_beats_skipped, 175,
-        "seed2 legacy_D_beats_skipped 应等于预注册基线 175"
+        legacy_d_beats_skipped, 0,
+        "S7b 完成不变量：生产流不得再有 legacy 无 dt beat"
     );
     // 快照里不得出现 t=dur（终场排空不属于比赛时间）。
     assert!(
@@ -497,9 +496,10 @@ fn state_snapshots_are_per_tick_and_bit_identical() {
 /// 0.1m）照样通过**（已实测：把 `observe_state` 里的位置量化到 0.1 m 后，那条断言**仍绿**）。
 /// 而 G1 的立身之本恰恰是「快照 = 决策后边界状态，逐位」。
 ///
-/// **判据**（S7a）：`D` 边界快照在 pre-C 目标规划/入口投影之后、积分之前采样，因此
+/// **判据**（S7b）：`D` 边界快照在 pre-C 目标规划/入口投影之后、积分之前采样，因此
 /// 必须逐位等于同 t 段 beat 的 `from`：`main.x/y`、`mover.from_x/from_y`、`beat.ball.x/y`。
-/// legacy（`dt=None`）的 ShotSetup/shot_expiry D beat 在 S7a 跳过并计数（S7b 清空）。
+/// S7b 起所有生产 beat 带 `dt`（`legacy_D_beats_skipped==0`）；ShotSetup D beat 的
+/// drive/window 两类都必须被真实覆盖（分相位 anti-vacuity 计数）。
 /// 任何舍入/量化都会在这里变红（实测：量化到 0.1 m → 本测试红）。
 #[test]
 fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
@@ -515,6 +515,11 @@ fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
         .iter()
         .map(|s| (s.t.value.to_bits(), s.ball))
         .collect();
+    let intent_by_t: std::collections::BTreeMap<u64, &IntentState> = dm
+        .intent_snapshots
+        .iter()
+        .map(|s| (s.t.value.to_bits(), &s.state))
+        .collect();
     let is_decision = |t: f64| {
         let k = (t - fm_engine::DECISION_DT) / fm_engine::DECISION_DT;
         (k - k.round()).abs() < 1e-9
@@ -524,11 +529,16 @@ fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
     let mut main_anchor_checks = 0usize;
     let mut ball_anchor_checks = 0usize;
     let mut mover_anchor_checks = 0usize;
+    let mut shot_setup_drive_from_checks = 0usize;
+    let mut shot_setup_window_from_checks = 0usize;
     for e in &dm.events {
         if e.type_ != EventType::Beat {
             continue;
         }
         assert!(e.t < DUR - 1e-9, "t={} 的 beat ≥ dur", e.t);
+        if e.dt.is_none() {
+            legacy_d_beats_skipped += 1;
+        }
         if !is_decision(e.t) {
             assert!(
                 !by_t.contains_key(&e.t.to_bits()),
@@ -541,11 +551,11 @@ fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
         let snap = by_t
             .get(&e.t.to_bits())
             .unwrap_or_else(|| panic!("D beat t={} 缺同 t 快照", e.t));
-        if e.dt.is_none() {
-            // S7a 例外：legacy ShotSetup/shot_expiry beat 跳过（S7b 清空）。
-            legacy_d_beats_skipped += 1;
-            continue;
-        }
+        assert!(
+            e.dt.is_some(),
+            "t={}：S7b 完成不变量要求每条生产 beat 带 dt（legacy_beats 必须为 0）",
+            e.t
+        );
         let check = |id: i32, x: f64, y: f64| {
             let (sx, sy) = snap[id as usize];
             assert!(
@@ -578,6 +588,23 @@ fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
             );
             ball_anchor_checks += 1;
         }
+        // S7b：ShotSetup D beat 的 drive/window 两相位 anti-vacuity（分开计数）。
+        if let Some(state) = intent_by_t.get(&e.t.to_bits()) {
+            if state.has_shot_setup {
+                let has_from_check = e.main.is_some()
+                    || e.movers.as_ref().map_or(false, |ms| !ms.is_empty());
+                if has_from_check {
+                    if state.in_window {
+                        shot_setup_window_from_checks += 1;
+                    } else {
+                        shot_setup_drive_from_checks += 1;
+                    }
+                }
+                // 注：同 t intent 只区分 in_window；Entry 段首段 main speed=0 而 intent
+                // 仍 !in_window（drive），故 main speed 按段相位由 lib 测试
+                // `s7b_shot_setup_main_speed_by_phase` 用段日志精确钉住。
+            }
+        }
     }
     // 防空转：分字段计数（本预注册工程设定阈值）。
     assert!(beats_at_d > 10_000, "beats_at_D={beats_at_d} ≤ 10000");
@@ -593,9 +620,22 @@ fn state_snapshot_positions_match_the_beat_projection_bit_for_bit() {
         mover_anchor_checks > 1_000,
         "mover_anchor_checks={mover_anchor_checks} ≤ 1000"
     );
+    assert!(
+        shot_setup_drive_from_checks > 0,
+        "ShotSetup drive from-check 空转（{shot_setup_drive_from_checks}）"
+    );
+    assert!(
+        shot_setup_window_from_checks > 0,
+        "ShotSetup window from-check 空转（{shot_setup_window_from_checks}）"
+    );
     assert_eq!(
-        legacy_d_beats_skipped, 198,
-        "seed1 legacy_D_beats_skipped 应等于预注册基线 198"
+        legacy_d_beats_skipped, 0,
+        "S7b 完成不变量：legacy_D_beats_skipped 必须为 0（实得 {legacy_d_beats_skipped}）"
+    );
+    println!(
+        "[p16 s7b] beats_at_d={beats_at_d} main={main_anchor_checks} ball={ball_anchor_checks} \
+         mover={mover_anchor_checks} drive_from={shot_setup_drive_from_checks} \
+         window_from={shot_setup_window_from_checks}"
     );
 }
 
