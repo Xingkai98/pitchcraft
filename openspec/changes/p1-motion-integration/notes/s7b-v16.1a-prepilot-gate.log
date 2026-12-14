@@ -1,0 +1,746 @@
+START 2026-12-14T15:48:06+08:00 commit=2de6da9b57c3684926e10cf10e2af1106df4d3d6
+   Compiling fm-engine v0.1.0 (/root/code/pitchcraft-s7b0c-v16a/engine)
+warning: variable does not need to be mutable
+    --> src/motion.rs:1246:9
+     |
+1246 |         mut cap_violation,
+     |         ----^^^^^^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `own_used_m`
+    --> src/motion.rs:1362:13
+     |
+1362 |         let own_used_m = cap_y_v.abs() * dt;
+     |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_own_used_m`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/motion.rs:5698:13
+     |
+5698 |         let mut rng = SeededRng::new(5);
+     |             ----^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: unused variable: `states`
+    --> src/s7b0c_probe.rs:2892:19
+     |
+2892 |         let (s1x, states) = s1_pair_fixture_with_targets(
+     |                   ^^^^^^ help: if this is intentional, prefix it with an underscore: `_states`
+
+warning: variable does not need to be mutable
+    --> src/s7b0c_probe.rs:3024:24
+     |
+3024 | ...   let mkdrive = |mut mutator: Box<dyn Fn(&mut DecisionRec, usize)>| {
+     |                      ----^^^^^^^
+     |                      |
+     |                      help: remove this `mut`
+
+warning: value assigned to `ok` is never read
+    --> src/lib.rs:7257:17
+     |
+7257 |                 ok = true;
+     |                 ^^^^^^^^^ this value is reassigned later and never used
+...
+7274 |         ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
+     |         ------------------------------------------------------------ `ok` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `tau` is never read
+    --> src/lib.rs:7372:13
+     |
+7372 |             tau = t2;
+     |             ^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: value assigned to `saw_corner_after_saved` is never read
+     --> src/lib.rs:17988:21
+      |
+17988 |                     saw_corner_after_saved = true;
+      |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: unused variable: `carry_plan`
+     --> src/lib.rs:20523:13
+      |
+20523 |         let carry_plan = CarrierPlan {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_carry_plan`
+
+warning: value assigned to `s` is never read
+     --> src/lib.rs:25971:9
+      |
+25971 |         s = s4_drive(&mut st, &mut rng, &mut events, &mut obs, s, 2.6);
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26047:13
+      |
+26047 | ...   let mut obs = observation::BehaviorObservationRecorder::disable...
+      |           ----^^^
+      |           |
+      |           help: remove this `mut`
+
+warning: unused variable: `obs`
+     --> src/lib.rs:26047:13
+      |
+26047 |         let mut obs = observation::BehaviorObservationRecorder::disab...
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_obs`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26190:13
+      |
+26190 |         let mut rng = SeededRng::new(207);
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `rng`
+     --> src/lib.rs:26190:13
+      |
+26190 |         let mut rng = SeededRng::new(207);
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rng`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26221:13
+      |
+26221 | ...   let mut s = s4_first_highlight_segment(&mut st, &mut events, 0.5);
+      |           ----^
+      |           |
+      |           help: remove this `mut`
+
+warning: function `point_seg_dist_m` is never used
+    --> src/lib.rs:1093:4
+     |
+1093 | fn point_seg_dist_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+     |    ^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `last_rng_after_decision` is never read
+    --> src/lib.rs:3241:5
+     |
+3158 | struct MotionProbe {
+     |        ----------- field in this struct
+...
+3241 |     last_rng_after_decision: Option<u64>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `MotionProbe` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `ball_end` is never read
+    --> src/lib.rs:6846:5
+     |
+6837 | struct ParticipantEnds {
+     |        --------------- field in this struct
+...
+6846 |     ball_end: (f64, f64),
+     |     ^^^^^^^^
+     |
+     = note: `ParticipantEnds` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: constant `FORM_MIX_X` is never used
+    --> src/lib.rs:9826:7
+     |
+9826 | const FORM_MIX_X: f64 = 0.5;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_MIX_Y` is never used
+    --> src/lib.rs:9828:7
+     |
+9828 | const FORM_MIX_Y: f64 = 0.7;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_TRACK_Y` is never used
+    --> src/lib.rs:9830:7
+     |
+9830 | const FORM_TRACK_Y: f64 = 0.3;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_X` is never used
+    --> src/lib.rs:9832:7
+     |
+9832 | const FORM_SPREAD_X: f64 = 0.8;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_Y` is never used
+    --> src/lib.rs:9834:7
+     |
+9834 | const FORM_SPREAD_Y: f64 = 1.3;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_HOME` is never used
+    --> src/lib.rs:9836:7
+     |
+9836 | const FORM_CENTER_HOME: f64 = 0.358;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_AWAY` is never used
+    --> src/lib.rs:9837:7
+     |
+9837 | const FORM_CENTER_AWAY: f64 = 0.642;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_TRACK_X` is never used
+    --> src/lib.rs:9839:7
+     |
+9839 | const FORM_TRACK_X: f64 = 0.5;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_OFFSET` is never used
+    --> src/lib.rs:9841:7
+     |
+9841 | const FORM_CENTER_OFFSET: f64 = 0.033;
+     |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_ATTACK_SIGN` is never used
+    --> src/lib.rs:9843:7
+     |
+9843 | const FORM_ATTACK_SIGN: f64 = 1.0;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `B_COMPACT` is never used
+    --> src/lib.rs:9956:7
+     |
+9956 | const B_COMPACT: u8 = 1;
+     |       ^^^^^^^^^
+
+warning: function `count_detail` is never used
+     --> src/lib.rs:18132:8
+      |
+18132 |     fn count_detail(s: &str, detail: &str) -> usize {
+      |        ^^^^^^^^^^^^
+
+warning: function `count_goals` is never used
+     --> src/lib.rs:18139:8
+      |
+18139 |     fn count_goals(s: &str) -> usize {
+      |        ^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_SHA256` is never used
+     --> src/lib.rs:22901:22
+      |
+22901 |     pub(crate) const S3B_STREAM_SHA256: [(u64, &str); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_COUNTS` is never used
+     --> src/lib.rs:22913:22
+      |
+22913 |     pub(crate) const S3B_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: `fm-engine` (lib test) generated 33 warnings (run `cargo fix --lib -p fm-engine --tests` to apply 11 suggestions)
+    Finished `release` profile [optimized] target(s) in 48.35s
+     Running unittests src/lib.rs (target/release/build/fm-engine/97d5cd87ee4a2cc3/out/fm_engine-97d5cd87ee4a2cc3)
+
+running 471 tests
+test motion::metric::tests::metric_distance_matches_old_geometry ... ok
+test motion::metric::tests::formation_target_metric_input ... ok
+test motion::metric::tests::norm_to_m_roundtrip ... ok
+test motion::metric::tests::planner_targets_are_metric ... ok
+test motion::metric::tests::no_normalized_physics_in_planner ... ok
+test motion::metric::tests::s5a_stream_fingerprint_guard ... ignored, S3b 行为窗口：cadence/积分改变全流；新清单由 s3b_stream_fingerprint_guard 对照
+test motion::metric::tests::planner_pos_m_is_fresh_at_every_decision ... ok
+test motion::target::ball_m_bridge_matches_ball_pos_after_decision ... ok
+test motion::target::carrier_switch_replans_old_carrier_target ... ok
+test motion::target::decision_start_resets_target_slots ... ok
+test motion::target::highlight_participant_target_refreshed_not_frozen ... ok
+test motion::target::planner_reads_motion_authority ... ok
+test motion::target::pos_m_bridge_matches_pos_after_decision ... ok
+test motion::target::sent_off_player_target_cleared_each_decision ... ok
+test motion::target::target_planner_rng_order_unchanged ... ok
+test motion::target::targets_hold_across_substeps ... ok
+test motion::target::zero_pos_m_bridge_references ... ok
+test motion::target::zero_rng_integration ... ok
+test motion::tests::arrive_normal_vs_precision ... ok
+test motion::tests::boundary_reset_rebudget ... ok
+test motion::tests::boundary_reset_rebudget_y_axis ... ok
+test motion::tests::brake_distance_no_overshoot ... ok
+test motion::tests::budget_clip_proportional_and_bounded ... ok
+test motion::tests::budget_includes_turn_not_just_a0 ... ok
+test motion::tests::clamp_lo_wins_when_interval_empty ... ok
+test motion::tests::grid_ceil_exact_and_non_grid ... ok
+test motion::tests::heading_hold_below_veps ... ok
+test motion::tests::heading_recovered_from_velocity_above_veps ... ok
+test motion::tests::low_speed_large_turn_clipped_and_bounded ... ok
+test motion::tests::max_turn_rate_cap_binds_at_low_speed ... ok
+test motion::tests::numeric_example_v1 ... ok
+test motion::tests::reachable_real_T_0475_not_ceil ... ok
+test motion::tests::reachable_remainder_step_changes_result ... ok
+test motion::tests::reachable_settle_vs_impact ... ok
+test motion::tests::reachable_zero_rng ... ok
+test motion::tests::reverse_brake_only_no_instant_turn ... ok
+test motion::tests::s0_ge_vmax ... ok
+test motion::tests::s1_time_constants_pinned ... ok
+test motion::tests::scheduler_boundary_table_0_1s ... ok
+test motion::tests::scheduler_dead_ball_gap_bound ... ok
+test motion::tests::scheduler_no_zero_or_negative_dt ... ok
+test motion::tests::scheduler_rejects_call_at_terminal - should panic ... ok
+test motion::tests::scheduler_restart_decision_no_beat ... ok
+test motion::tests::scheduler_terminal_short_dt ... ok
+test motion::tests::separation_correction_respects_total_budget ... ok
+test motion::tests::separation_prediction_horizon_075 ... ok
+test motion::tests::separation_projection_counts_later_iterations ... ok
+test motion::tests::separation_side_choice_deterministic ... ok
+test motion::tests::v1_constants_are_pinned ... ok
+test observation::tests::action_facts_never_bind_to_a_beat ... ok
+test observation::tests::closed_set_string_names_are_unique_and_snake_case ... ok
+test observation::tests::consecutive_rejects_do_not_accumulate_false_violations ... ok
+test observation::tests::contradictory_input_records_gap_and_does_not_guess ... ok
+test observation::tests::control_facts_never_contradict_their_own_player ... ok
+test observation::tests::dead_ball_lifecycle_requires_preparation_then_taken ... ok
+test observation::tests::deferred_violations_are_never_cleared ... ok
+test observation::tests::demo_mode_sequences_carry_no_facts ... ok
+test observation::tests::detail_must_pair_with_its_fact_kind ... ok
+test observation::tests::disabled_recorder_is_a_no_op ... ok
+test observation::tests::drain_period_bindings_are_suspended_not_gap_reported ... ok
+test observation::tests::episode_and_restart_event_indexes_go_through_the_same_guard ... ok
+test observation::tests::event_index_binding_is_guarded_against_tail_compaction ... ok
+test motion::metric::tests::s3c_stream_fingerprint_guard ... ok
+test motion::metric::tests::s5a_stream_fingerprint_recorded ... ok
+test motion::metric::tests::s2c_stream_fingerprint_recorded ... ok
+test observation::tests::every_closed_set_enum_lists_all_members ... ok
+test observation::tests::first_kickoff_has_no_flight_while_a_goal_restart_kickoff_waits_for_the_flight_to_end ... ok
+test observation::tests::foul_opens_a_free_kick_with_explicit_preparation_then_delivery_restores_open_play ... ok
+test observation::tests::full_time_closes_every_open_object_including_unfinished_flight ... ok
+test observation::tests::full_time_time_comes_from_the_formal_whistle_not_config ... ok
+test observation::tests::gap_does_not_mask_a_later_state_downgrade ... ok
+test observation::tests::gap_reason_counts_aggregate_by_reason_not_just_total ... ok
+test observation::tests::goal_kick_has_no_preparation_phase_and_binds_taken_at_delivery ... ok
+test observation::tests::every_bound_fact_event_index_is_not_after_the_fact ... ok
+test observation::tests::half_time_closes_contest_and_terminates_restart_without_sequencing ... ok
+test observation::tests::interception_starts_a_loose_contest_then_same_tick_pickup_opens_the_new_episode ... ok
+test observation::tests::invariant_checker_catches_each_state_record_mismatch ... ok
+test observation::tests::invariant_checker_catches_overlapping_open_objects ... ok
+test observation::tests::invariant_checker_catches_state_downgraded_below_records ... ok
+test observation::tests::invariant_checker_rejects_corrupted_recorders ... ok
+test observation::tests::invariant_checker_rejects_non_finite_restart_times ... ok
+test observation::tests::invariant_checker_rejects_open_objects_after_match_ended ... ok
+test observation::tests::kickoff_flight_action_is_named_not_unknown ... ok
+test observation::tests::lost_pass_closes_episode_and_enters_contest ... ok
+test observation::tests::every_episode_and_restart_object_has_event_indexes_or_a_documented_exception ... ok
+test observation::tests::minimal_path_closes_kickoff_sequence_and_opens_episode ... ok
+test observation::tests::note_gap_before_match_started_is_not_a_violation ... ok
+test observation::tests::note_gap_records_fact_without_touching_objects ... ok
+test observation::tests::fixed_seed_sidecar_binds_event_indexes_and_leaves_no_gaps ... ok
+test observation::tests::match_started_time_basis_is_event_emit_at_zero ... ok
+test observation::tests::open_play_control_keeps_its_declared_start_reason ... ok
+test observation::tests::opt_in_sidecar_carries_invariant_violations_and_terminal_state ... ok
+test observation::tests::out_of_play_restarts_carry_their_own_team_kind_and_lifecycle_shape ... ok
+test observation::tests::observation_sidecar_is_deterministic_and_has_no_gaps_on_a_full_match ... ok
+test observation::tests::rebinding_a_fact_event_index_must_not_move_it_backwards ... ok
+test observation::tests::reject_does_not_exempt_ill_formed_state ... ok
+test observation::tests::rejected_input_leaves_no_false_positive_violation ... ok
+test observation::tests::restart_delivery_control_start_reason_is_decided_by_the_open_restart ... ok
+test observation::tests::real_match_sidecar_has_control_facts_and_closes_all_objects ... ok
+test observation::tests::restart_preparation_without_a_scheduled_restart_is_rejected_not_invented ... ok
+test observation::tests::rng_draw_helper_is_seed_dependent_and_skip_sensitive ... ok
+test observation::tests::same_team_receive_continues_episode_without_new_boundary ... ok
+test observation::tests::shot_off_target_ends_the_episode_as_out_and_takes_a_goal_kick_without_preparation ... ok
+test observation::tests::shot_outcome_closes_episode_with_its_own_reason ... ok
+test observation::tests::shot_saved_rebound_closes_episode_and_opens_a_rebound_contest_with_matching_reason ... ok
+test observation::tests::stream_end_boundary_takes_the_last_whistle_and_full_time_uses_it ... ok
+test observation::tests::goal_kick_sequence_team_is_the_taking_side ... ok
+test observation::tests::superseding_an_unfinished_restart_is_normal_and_records_no_gap ... ok
+test observation::tests::suspended_binding_is_a_silent_no_op_not_a_gap ... ok
+test observation::tests::tackle_success_opens_a_loose_contest_before_anyone_has_control ... ok
+test observation::tests::truncated_stream_produces_a_full_time_gap_by_design ... ok
+test observation::tests::unattributed_facts_watermark_binds_exactly_the_new_facts ... ok
+test observation::tests::unknown_basis_allows_non_finite_fact_time ... ok
+test observation::tests::unknown_kind_never_downgrades_known_restart_kind ... ok
+test observation::tests::unknown_restart_kind_and_team_are_refinable_not_rejected ... ok
+test observation::tests::whistle_interrupt_is_a_gap_only_when_the_ball_was_in_flight ... ok
+test rng::tests::different_seed_different_sequence ... ok
+test rng::tests::never_zero_state ... ok
+test rng::tests::same_seed_same_sequence ... ok
+test s7b0c_probe::s7b0c_calibration_6801_6840_6880 ... ignored
+test s7b0c_probe::s7b0c_extension_6941_6980 ... ignored
+test s7b0c_probe::s7b0c_pilot_6881_6883 ... ignored
+test s7b0c_probe::s7b0c_selection_6901_6940 ... ignored
+test s7b0c_probe::s7b0c_terminal_7001_7200 ... ignored
+test s7b0c_probe::selftests::s7b0c_a1_a3_y_lock_and_current_y_mutation ... ok
+test s7b0c_probe::selftests::s7b0c_a2_align_law_and_vel_zero_mutation ... ok
+test s7b0c_probe::selftests::s7b0c_decomposition_fields_are_distinct ... ok
+test s7b0c_probe::selftests::s7b0c_decomposition_fixture_and_v12_bug_red ... ok
+test s7b0c_probe::selftests::s7b0c_default_off_no_probe_effect ... ok
+test s7b0c_probe::selftests::s7b0c_entry_decision_index_is_one_based ... ok
+test s7b0c_probe::selftests::s7b0c_forced_lateral_disturbance_levels ... ok
+test s7b0c_probe::selftests::s7b0c_g3_band_and_population ... ok
+test s7b0c_probe::selftests::s7b0c_g3_planned_operator_and_exclusions ... ok
+test s7b0c_probe::selftests::s7b0c_g8_split_operators_fixtures ... ok
+test s7b0c_probe::selftests::s7b0c_judgment_counts_and_floors ... ok
+test s7b0c_probe::selftests::s7b0c_k_i_max_form_fixtures_and_mutations ... ok
+test s7b0c_probe::selftests::s7b0c_missing_decision_end_and_g3_exhausted ... ok
+test s7b0c_probe::selftests::s7b0c_pass_caught_origin_recorded ... ok
+test s7b0c_probe::selftests::s7b0c_path_identity_source ... ok
+test s7b0c_probe::selftests::s7b0c_probe_decision_segment_wiring ... ok
+test s7b0c_probe::selftests::s7b0c_raw_json_header_and_schema_selfcheck ... ok
+test s7b0c_probe::selftests::s7b0c_remainder_signs_and_carrier_direction ... ok
+test s7b0c_probe::selftests::s7b0c_s1_cap_remainder_signs_opposite_request ... ok
+test s7b0c_probe::selftests::s7b0c_s1_merge_preserves_remainder_signs ... ok
+test s7b0c_probe::selftests::s7b0c_s1_over_application_not_a_clipped_remainder ... ok
+test s7b0c_probe::selftests::s7b0c_s1_pair_infeasible_is_per_pair ... ok
+test s7b0c_probe::selftests::s7b0c_s1_share_cap_and_gauss_seidel_aggregate ... ok
+test s7b0c_probe::selftests::s7b0c_source_guard_every_call_site ... ok
+test s7b0c_probe::selftests::s7b0c_window_hold_legacy_beat_suppressed ... ok
+test s7b0c_probe::selftests::s7b0c_window_record_g8_fixtures ... ok
+test s7b0c_probe_v16::s7b0c_v16_calibration_6801_6840_6880 ... ignored
+test s7b0c_probe_v16::s7b0c_v16_extension_6941_6980 ... ignored
+test s7b0c_probe_v16::s7b0c_v16_pilot_6841_6843 ... ignored
+test s7b0c_probe_v16::s7b0c_v16_selection_6901_6940 ... ignored
+test s7b0c_probe_v16::s7b0c_v16_terminal_7001_7200 ... ignored
+test s7b0c_probe_v16::selftests::s7b0c_v16_a1_a2_fixture_mapping ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_candidate_roles_and_raw_schema ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_collection_first_test_the_test_and_env_refusal ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_decomposition_and_layer_distinct_fields ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_default_off_and_pass_caught_origin ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_forced_lateral_and_other_player_fixtures ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_g3_exact_predicate_and_pool ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_g8_operators_and_layers ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_incomplete_drive_path_checks ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_k_i_c_track_full_fixture_table ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_m1_cap_drive_level_authority ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_m1_phase_law ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_m1_sweep_diagnostic ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_probe_decision_segment_wiring_and_zero_rng ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_reference_per_beat_and_mutation ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_s1_actual_vs_predicted_and_unique_semantics ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_s1_multiteration_finalize_recomputes_predicted ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_source_guard_and_path_identity ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_stage_mapping_covers_pilot_singletons ... ok
+test s7b0c_probe_v16::selftests::s7b0c_v16_window_rec_pair_gate_and_unique_keys ... ok
+test tests::after_highlight_first_controlled_forces_main ... ok
+test tests::arrival_no_dead_zone_stall ... ok
+test tests::b1_decision_entry_applies_predictive_adjust ... ok
+test tests::b1_non_decision_entry_skips_predictive_adjust ... ok
+test tests::b5_shot_check_only_is_read_only ... ok
+test tests::b6_out_pass_audit_is_check_only ... ok
+test observation::tests::restart_delivery_start_reason_matches_the_restart_kind_on_real_matches ... ok
+test tests::beat_movers_id_unique_on_tackle_push ... ok
+test tests::bug0001_natural_max_loose_scan ... ignored, BUG-0001 natural-max scan; run --release --ignored explicitly
+test tests::bug0001_probe_seed_margin ... ignored, BUG-0001 re-anchor safety probe; run --release --ignored explicitly
+test tests::c1_natural_deadline_dt_uses_expired_opportunity ... ok
+test tests::c1_per_second_hazard_composes_over_opportunity_windows ... ok
+test tests::c1_shot_bucket_probabilities_are_pinned ... ok
+test tests::continuity_class_signatures_are_narrow ... ok
+test tests::continuity_red_card_break_is_class5_not_class1 ... ok
+test observation::tests::observation_api_leaves_formal_events_byte_identical ... ok
+test tests::demo_has_foul_and_free_kick ... ok
+test tests::demo_tackle_has_carrier_from_and_loose ... ok
+test tests::coordinates_in_range ... ok
+test tests::entry_projection_covers_open_play_state_changed ... ok
+test tests::fill_flight_speed_band_guard ... ok
+test tests::fill_flight_uses_beat_dt_019 ... ok
+test tests::first_anchor_controlled_zero_displacement ... ok
+test tests::first_anchor_loose_zero ... ok
+test tests::first_anchor_restart_static_ball ... ok
+test observation::tests::superseded_by_dead_ball_is_a_recorder_level_contract_not_engine_reachable ... ok
+test tests::from_to_continuity_property ... ok
+test tests::full_match_same_team_spacing_ge_2m ... ok
+test tests::highlight_d_snapshot_ball_is_boundary_not_planned_endpoint ... ok
+test tests::highlight_start_event_is_anchor_no_main_ball ... ok
+test tests::home_advantage_channel_semantics ... ok
+test tests::impact_end_speed_cap_and_anchor_bound ... ok
+test tests::invalidation_events_advance_epoch_once ... ok
+test tests::last_emitted_not_emission_criterion ... ok
+test tests::lineup_has_22_players ... ok
+test tests::loose_healthy_pickup_does_not_use_liveness_guard ... ok
+test tests::loose_liveness_force_pickup_breaks_ties_by_ascending_id ... ok
+test tests::loose_liveness_force_pickup_bypasses_battle_at_threshold ... ok
+test tests::loose_liveness_force_pickup_skips_sent_off_nearest ... ok
+test tests::loose_liveness_guard_forces_pickup_at_threshold ... ok
+test tests::motion_authoritative_pos_projection ... ok
+test tests::movers_epsilon_1e_3 ... ok
+test tests::movers_only_beat_does_not_invalidate_epoch ... ok
+test tests::no_dead_zone_freeze_in_any_state ... ok
+test tests::foul_deterministic ... ok
+test tests::open_play_mover_continuity ... ok
+test tests::over_budget_marks_infeasible_not_push ... ok
+test tests::p15_compaction_boundary_is_actually_registered ... ok
+test tests::p15_full_time_source_is_the_stream_not_the_config_duration ... ok
+test tests::p15_observation_overhead_caliber ... ignored, 口径测量，不是门（见 A9-9）
+test tests::p15_recorder_stays_out_of_the_decision_path ... ok
+test tests::p23_all_outfield_sent_off_is_total_and_never_returns_sent_off ... ok
+test tests::p23_kickoff_pick_skips_sent_off ... ok
+test tests::p23_kickoff_receiver_never_equals_kicker ... ok
+test tests::p23_sent_off_keeper_produces_no_keeper_return ... ok
+test tests::p23_sent_off_not_picked_as_close_down ... ok
+test tests::p23_sent_off_not_picked_as_tackler ... ok
+test tests::p23_sent_off_produces_no_mover ... ok
+test tests::p25_forward_pass_degenerate_returns_keeper_not_panic ... ok
+test tests::non_demo_produces_fouls_with_valid_shape ... ok
+test tests::beat_dt_matches_next_segment ... ok
+test tests::p27_clearance_normal_still_contested ... ok
+test tests::p28_action_deadline_formula ... ok
+test tests::p27_contested_preserved_for_restart_passes ... ok
+test tests::p27_out_pass_fields_all_paths ... ok
+test tests::p28_deadline_geometry_directions ... ok
+test tests::p28_resolution_consistent_with_candidates ... ok
+test tests::p28_resolution_priority ... ok
+test tests::p29_back_to_goal_forbids_shoot_candidate ... ok
+test tests::p29_commit_produces_shot_and_clears_setup ... ok
+test tests::p29_committed_is_irreversible ... ok
+test tests::p29_cooldown_feature_is_live ... ok
+test tests::p28_deadline_bounds_over_full_match ... ok
+test tests::p29_cooldown_penalty_shape ... ok
+test tests::p29_distance_quality_reuses_shot_bucket_bands ... ok
+test tests::p29_hazard_factor_directions ... ok
+test tests::p29_hazard_probability_shape ... ok
+test tests::drive_state_exclusive_invariant ... ok
+test tests::p29_window_arrival_enters_window_without_shooting ... ok
+test tests::p28_action_opportunity_is_live has been running for over 60 seconds
+test tests::p29_cooldown_is_local_not_match_wide has been running for over 60 seconds
+test tests::p29_shot_window_is_live_and_only_shot_path has been running for over 60 seconds
+test tests::p29_window_commit_rate_falls_with_pressure has been running for over 60 seconds
+test tests::p28_action_opportunity_is_live ... ok
+test tests::p29_window_not_shot_on_arrival ... ok
+test tests::p29_shot_window_is_live_and_only_shot_path ... ok
+test tests::p30_contain_jockey_state_only ... ok
+test tests::p30_cooldown_is_score_only_not_eligibility ... ok
+test tests::p30_cooldown_write_read_closed_loop ... ok
+test tests::p30_foul_cooldown_decays_every_tick ... ok
+test tests::p30_foul_qualifications ... ok
+test tests::p30_foul_yellow_deterrence ... ok
+test tests::p29_window_tackle_cancels_without_shot has been running for over 60 seconds
+test tests::p30_never_both_tackle_and_foul has been running for over 60 seconds
+test tests::p29_window_tackle_cancels_without_shot ... ok
+test tests::p30_pair_cooldown_direction_and_expiry ... ok
+test tests::p30_select_is_exclusive ... ok
+test tests::p30_tackle_cooldowns_lower_score ... ok
+test tests::p30_never_both_tackle_and_foul ... ok
+test tests::p30_tackle_score_directions ... ok
+test tests::p30_tackle_result_only_two_states has been running for over 60 seconds
+test tests::p30_three_layer_cooldown_live has been running for over 60 seconds
+test tests::p30_tackle_result_only_two_states ... ok
+test tests::p30_window_foul_cancels_without_shot ... ok
+test tests::p31_all_four_liveness_hooks_are_live ... ok
+test tests::p31_deadline_bounds_with_liveness ... ok
+test tests::p31_finalize_on_decision_boundary_keeps_counter_zero ... ok
+test tests::p31_landing_error_grows_with_risk_and_length ... ok
+test tests::p31_landing_error_only_in_open_play_passes ... ok
+test tests::p31_landing_is_deterministic ... ok
+test tests::p31_landing_out_side_classification ... ok
+test tests::p31_liveness_consumed_in_three_places ... ok
+test tests::p31_liveness_profile_three_stages_monotone ... ok
+test tests::p31_liveness_section_never_emits_events ... ok
+test tests::p30_three_layer_cooldown_live ... ok
+test tests::p31_meaningful_action_resets_counter ... ok
+test tests::p31_natural_deadline_is_deterministic ... ok
+test tests::p31_liveness_stages_reachable_and_pulls_back ... ok
+test tests::p31_open_play_carrier_decision_is_geometric ... ok
+test tests::p31_no_fixed_evaluation_beat ... ok
+test tests::p31_out_of_play_emerges_from_pass_risk_channel has been running for over 60 seconds
+test tests::p31_out_rate_is_sane has been running for over 60 seconds
+test tests::p31_out_of_play_emerges_from_pass_risk_channel ... ok
+test tests::p31_out_restart_mapping ... ok
+test tests::p31_out_side_direction_is_geometric ... ok
+test tests::p31_pass_risk_bonus_reads_pre_reset_ticks ... ok
+test tests::p31_slot_layer_is_gone ... ok
+test tests::p32_interception_branch_matches_bookkeeping ... ok
+test tests::p32_interception_roll_contract_constructed ... ok
+test tests::p32_interception_roll_width_quantizes_by_ceil ... ok
+test tests::p32_interception_self_consistency ... ignored, S5a RNG 尾事件：309 vs 期望 270.78、CI 上界 301.7（z≈2.4）；S8b 重采样/重锚
+test tests::p53_constructed_endpoint_contract ... ok
+test tests::p53_constructed_sweep_contract ... ok
+test tests::p53_constructed_sweep_start_unresolvable ... ok
+test tests::p53_cross_team_not_constrained ... ok
+test tests::p53_same_team_frozen_participant_separates_mover ... ok
+test tests::p31_out_rate_is_sane ... ok
+test tests::p53_same_team_spacing_ge_2m has been running for over 60 seconds
+test tests::p53_same_team_spacing_holds_between_anchors has been running for over 60 seconds
+test tests::p53_same_team_spacing_holds_between_anchors ... ok
+test tests::p53_sent_off_not_separated ... ok
+test tests::p53_separate_pair_clamps_to_pitch ... ok
+test tests::p53_separate_pair_coincident_degenerates_along_x ... ok
+test tests::p53_separate_pair_uses_metric_direction_not_normalized ... ok
+test tests::p53_separate_pair_x_axis_2m1_not_separated ... ok
+test tests::p53_separate_pair_y_axis_1m36_separated_to_min ... ok
+test tests::p53_same_team_spacing_ge_2m ... ok
+test tests::p5_ball_side_shift ... ok
+test tests::p5_approach_cap ... ok
+test tests::p5_press_up_and_gk_exempt ... ok
+test tests::p5_repulsion_separates_overlap ... ok
+test tests::p5_formation_and_transition ... ok
+test tests::p6_battle_attack_win_branches ... ok
+test tests::p6_clearance_structure ... ok
+test tests::p6_corner_award_saved_rebound_path ... ok
+test tests::p6_corner_battle_double_chase ... ok
+test tests::p6_corner_kick_structure ... ok
+test tests::p6_clearance_restart_team_attribution ... ok
+test tests::p6_goal_kick_produced_on_off_target ... ok
+test tests::p6_goal_direct_center_spot ... ok
+test tests::p6_h_field_serialization ... ok
+test tests::p6_goal_kick_then_loose_ball ... ok
+test tests::p6_header_shot_h_zero ... ok
+test tests::p6_pass_h_classification ... ok
+test tests::p6_pass_out_sideline_throw_in ... ok
+test tests::p6_restart_prep_ball_anchor ... ok
+test tests::p6_shot_off_target_no_detail ... ok
+test tests::p6_throw_in_h_zero_non_gk ... ok
+test tests::p6_pass_out_goal_line_goal_kick has been running for over 60 seconds
+test tests::p29_cooldown_is_local_not_match_wide ... ok
+test tests::projection_budget_enforced_hard ... ok
+test tests::projection_trigger_zero_over_20_seeds_harness ... ignored, S5a 2Hz 预演门（用 legacy tick 的 production 目标）；S3b 起由实际 10Hz scheduler 的 s3b_actual_10hz_projection_zero_over_20_seeds 复跑
+test tests::reachable_actual_T_0475 ... ok
+test tests::repair_denominator_nonzero_guard - should panic ... ok
+test tests::repair_order_extend_then_move_then_infeasible ... ok
+test tests::production_emit_segment_never_none_in_segment_mode ... ok
+test tests::rng_unchanged_by_extra_beats ... ok
+test tests::s2c_pick_close_down_uses_anisotropic_metric_rule ... ok
+test tests::repair_rate_and_reject_rate_within_budget has been running for over 60 seconds
+test tests::s3b_actual_10hz_projection_zero_over_20_seeds has been running for over 60 seconds
+test tests::s3b_actual_10hz_projection_zero_over_20_seeds ... ok
+test tests::p6_pass_out_goal_line_goal_kick ... ok
+test tests::s3b_actual_10hz_projection_zero_over_official_1001_1200 has been running for over 60 seconds
+test tests::s3b_actual_10hz_projection_zero_over_official_401_600 has been running for over 60 seconds
+test tests::p29_window_commit_rate_falls_with_pressure ... ok
+test tests::s3b_actual_10hz_projection_zero_over_official_601_800 has been running for over 60 seconds
+test tests::repair_rate_and_reject_rate_within_budget ... ok
+test tests::s3b_actual_10hz_projection_zero_over_official_801_1000 has been running for over 60 seconds
+test tests::s3b_actual_10hz_projection_zero_over_official_1001_1200 ... ok
+test tests::s3b_projection_blindspot_seed29 ... ok
+test tests::s3b_projection_blindspot_seed484 ... ok
+test tests::s3b_projection_blindspot_seed670 ... ok
+test tests::s3b_seed6_boundary_separation_no_projection ... ok
+test tests::s3c_beat_order_events_before_beat_same_t ... ok
+test tests::s3c_dead_ball_adjacent_beat_gap_le_2s ... ok
+test tests::s3c_entry_projection_is_handoff_only_sim_dt ... ok
+test tests::s3c_finalize_first_grid_ge_t_end ... ok
+test tests::s3c_highlight_participants_not_frozen ... ok
+test tests::s3c_inter_decision_rng_zero_over_full_match ... ok
+test tests::s3c_loose_pickup_has_no_unrepresented_teleport ... ok
+test tests::s3c_loose_state_transition_on_grid ... ok
+test tests::s3c_restart_prep_decision_segment_has_no_beat ... ok
+test tests::s3c_shot_expiry_flushes_legacy_beat_not_overwritten ... ok
+test tests::s3c_terminal_no_beats_after_dur_and_last_short_dt ... ok
+test tests::s41_feasibility_preview_sees_seed684_risk_at_decision_boundary ... ok
+test tests::s41r_model_fidelity_sample_scan ... ignored, 样本重锚扫描（按需运行；不进入默认套件）
+test tests::s41r_next_decision_model_matches_production_bit_for_bit ... ok
+test tests::s3b_actual_10hz_projection_zero_over_official_401_600 ... ok
+test tests::s4_1_green_window_deferred_next_window_seeds ... ok
+test tests::s4_1_restart_prep_predictive_separation_seed684 ... ok
+test tests::s4_1_seed1780_new_window_offender ... ok
+test tests::s4_1_seed493_stays_green ... ok
+test tests::s4_1g_constructed_adversarial_states_1_3_and_spill ... ok
+test tests::s4_1g_constructed_restart_prep_predictive_acceptance ... ok
+test tests::s4_1g_phase1_seeds_684_1780_2047_2236 ... ok
+test tests::s4_1g_stage2_general_holdout_2601_3200 ... ignored, S4.1G Stage 2 一次性确认窗：需 S41G_BASE_RED=<Stage 1 base 红列表>，--ignored 运行
+test tests::s4_1g_stage2_general_holdout_3201_4000 ... ignored, S4.1G Stage 2 A+ 一次性确认窗 3201-4000：S41G_BASE_RED=<Stage 1 红列表，可空>，--ignored 运行
+test tests::s4_1_actual_10hz_projection_zero_over_official_1601_1800 has been running for over 60 seconds
+test tests::s4_1r_actual_10hz_projection_zero_over_official_1801_2000 has been running for over 60 seconds
+test tests::s3b_actual_10hz_projection_zero_over_official_601_800 ... ok
+test tests::s4_1r_stage2_base_red_holdout_2001_2600 has been running for over 60 seconds
+test tests::s3b_actual_10hz_projection_zero_over_official_801_1000 ... ok
+test tests::s4_finalize_full_steps_only_no_partial_pos ... ok
+test tests::s4_finalize_grid_continuous_no_projection ... ok
+test tests::s4_frozen_display_line_retired ... ok
+test tests::s4_highlight_endpoint_equals_lookahead_anchor ... ok
+test tests::s4_highlight_refresh_is_zero_rng_and_decisionless ... ok
+test tests::s4_impact_end_speed_cap_and_anchor_bound ... ok
+test tests::s4_long_highlight_lookahead_matches_runtime ... ok
+test tests::s4_no_main_ball_during_highlight ... ok
+test tests::s4_participants_in_movers_action_highlight ... ok
+test tests::s4_pass_x2_equals_planner_endpoint_and_speed_band ... ok
+test tests::s4_refresh_input_closure_is_pure ... ok
+test tests::s4_settle_finalize_within_005_and_reach_tol ... ok
+test tests::s4_tackle_subject_end_carrier_end_continuous ... ok
+test tests::s5b_shot_keeper_reachable_point_returns_point_then_u ... ok
+test tests::s5b_tackle_scheme_targets_match_documented_table ... ok
+test tests::s7a_legacy_d_beats_baseline_8seeds ... ok
+test tests::s7a_nonbeat_event_digest_matches_head ... ok
+test tests::s7b0a_enabled_path_contract_and_mutations ... ok
+test tests::s7b0a_gate2_short_fixture ... ok
+test tests::s7b0a_identity_all_active_steady_fixture ... ok
+test tests::s7b0a_identity_ball_restore_fixture ... ok
+test tests::s7b0a_identity_close_pair_fixture ... ok
+test tests::s7b0a_identity_default_build_event_stream_matches_a777521 ... ok
+test tests::s7b0a_identity_entry_zeroing_fixture ... ok
+test tests::s7b0a_identity_integration_report_accessors ... ok
+test tests::s7b0a_identity_no_shot_setup_seed ... ok
+test tests::s7b0a_identity_non_shot_setup_kinds ... ok
+test tests::s7b0a_identity_p5b_zero_movement_fixture ... ok
+test tests::s7b0a_identity_shot_setup_off_and_probe_differentiation ... ok
+test tests::s7b0a_probe_entry_distance_first ... ok
+test tests::s7b0a_probe_shared_segment_wiring ... ok
+test tests::s7b0a_sep_dx_internal_null_is_stop ... ok
+test tests::s7b0a_source_identity_default_build ... ok
+test tests::s7b0a_stripped_source_hash_recorded ... ok
+test tests::s7b0a_swept_endpoint_separation_stage ... ok
+test tests::s7b0a_swept_interval_0_5_vs_0_1_mutation ... ok
+test tests::s7b0a_swept_light_0_5_control_stop ... ok
+test tests::s7b0a_swept_light_positive_control_and_mutations ... ok
+test tests::s7b0a_swept_light_wall_carrier_share_zero ... ok
+test tests::scheduler_beat_emitted_exactly_once_per_boundary ... ok
+test tests::scheduler_boundary_table_0_1s ... ok
+test tests::scheduler_calls_tick_once_per_decision ... ok
+test tests::scheduler_no_internal_beat_event_calls ... ok
+test tests::scheduler_pending_beat_merge_finalize_decision ... ok
+test tests::scheduler_preserves_event_beat_multiset ... ignored, S2c 行为窗口后失效；S3a 证据见 notes/c1a-slice-streams.json
+test tests::scheduler_same_t_order_events_before_beat ... ok
+test tests::scheduler_snapshot_still_after_tick ... ok
+test tests::seed1820_61_loose_liveness_guard_absent_and_stream_identical ... ignored, BUG-0001 verification @6.1 test-only override; run --release --ignored explicitly
+test tests::seed7_61_loose_liveness_guard_triggers_and_preserves_prefix ... ignored, BUG-0001 verification @6.1 test-only override; run --release --ignored explicitly
+test tests::separation_budget_all_paths ... ok
+test tests::separation_commit_beat_positions_tally_wired ... ok
+test tests::separation_instrumentation_counts ... ok
+test tests::separation_instrumentation_does_not_change_stream ... ignored, S2c 行为窗口后失效；S3a 证据见 notes/c1a-slice-streams.json
+test tests::separation_instrumentation_hard_budget_substep ... ok
+test tests::separation_over_budget_reported_not_enforced ... ok
+test tests::separation_push_candidate_b_scope ... ok
+test tests::separation_target_point_tally_wired ... ok
+test tests::sha256_known_vectors ... ok
+test tests::shot_setup_invariant_is_enforced_at_emit_scan ... ok
+test tests::simulate_config_duration_respected ... ok
+test tests::simulate_different_seed_differs ... ok
+test tests::simulate_produces_minimal_match ... ok
+test tests::simulate_same_seed_deterministic ... ok
+test tests::sparse_stable_segment_omits_main_ball ... ok
+test tests::stream_fingerprint_equals_s3a ... ignored, S2c 行为窗口后失效；S3a 证据见 notes/c1a-slice-streams.json
+test tests::substep_budget_never_exceeds_amax ... ok
+test tests::tackle_anchor_gap_helper_none_and_value ... ok
+test tests::tackle_contact_intersection_prefers_nearest_and_larger_u_on_tie ... ok
+test tests::tackle_contact_uses_actual_heading_not_bestcase ... ok
+test tests::tackle_deterministic_with_new_fields ... ok
+test tests::tackle_event_writes_duration_and_intersection ... ok
+test tests::tackle_events_carry_loose_and_carrier_from ... ok
+test tests::tackle_infeasible_retry_loop_seed439 ... ok
+test tests::tackle_infeasible_success_rolls_back_possession_and_transition ... ok
+test tests::tackle_new_fields_coordinates_in_range has been running for over 60 seconds
+test tests::tackle_new_fields_coordinates_in_range ... ok
+test tests::tackle_no_intersection_infeasible_rolls_back ... ok
+test tests::tackle_plan_constants_match_prereg ... ok
+test tests::tackle_r0_targets_match_result_semantics ... ok
+test tests::tackle_settle_endpoints_separated ... ok
+test tests::tackle_settle_teammate_push_respects_budget ... ok
+test tests::tackle_stream_participants_not_overlapping has been running for over 60 seconds
+test tests::tackle_stream_participants_not_overlapping ... ok
+test tests::tackle_success_and_fail_both_reachable ... ok
+test tests::terminal_drain_emit_segment_is_noop_in_segment_mode ... ok
+test tests::v2_ball_ownership_exclusive ... ok
+test tests::v2_beat_has_no_top_level_subject ... ok
+test tests::v2_beat_stream_structure ... ok
+test tests::v2_carrier_not_in_movers ... ok
+test tests::v2_highlight_gate_frequency has been running for over 60 seconds
+test tests::v2_highlight_gate_frequency ... ok
+test tests::v2_highlight_participants_in_movers ... ok
+test tests::v2_loose_ball_produced ... ok
+test tests::v2_tackle_fail_resumes_main_from_contact ... ok
+test tests::v2_tackle_frequency_in_target_range has been running for over 60 seconds
+test tests::s4_1_actual_10hz_projection_zero_over_official_1601_1800 ... ok
+test tests::v2_tick_monotonic ... ok
+test tests::s4_1r_actual_10hz_projection_zero_over_official_1801_2000 ... ok
+test tests::v2_tackle_frequency_in_target_range ... ok
+test tests::s4_1r_stage2_base_red_holdout_2001_2600 ... ok
+
+test result: ok. 447 passed; 0 failed; 24 ignored; 0 measured; 0 filtered out; finished in 6685.86s
+
+CARGO_EXIT=0
+END 2026-12-14T17:40:21+08:00
