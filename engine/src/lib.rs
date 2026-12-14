@@ -5375,6 +5375,9 @@ fn scheduler_advance(
                             st.motion[id].vel_mps = (0.0, 0.0);
                         }
                     }
+                    // Addendum 4 §1：Continuous-only 入口/drive→window heading anchor
+                    // （镜像 OpenPlay handoff；LegacyReference/Probe 不经过本臂）。
+                    anchor_continuous_shot_setup_headings(st);
                     #[cfg(all(test))]
                     {
                         if shot_entering {
@@ -7842,6 +7845,28 @@ fn commit_amax_policy_for(st: &MatchState) -> motion::CommitAmaxPolicy {
         motion::CommitAmaxPolicy::LegacyReferenceOptOut
     } else {
         motion::CommitAmaxPolicy::Enforce
+    }
+}
+
+/// S7b-protocol addendum 4 §1：Continuous ShotSetup 入口 / drive→window 的朝向重锚。
+///
+/// 与 OpenPlay 交接规则（`integrate_open_play_segment` 的 `open_play_main_anchor_pending`
+/// 分支）同口径：对每个 `!sent_off` 且 `targets[id] == Some(tg)`、且目标位移
+/// `|dx|+|dy| > 1e-12` 的球员，置 `heading = atan2(dy, dx)`。只由 Continuous 分支调用；
+/// LegacyReference / Probe 不经过此函数。窗口入口 carrier target == 当前位置（零位移），
+/// 自动跳过，carrier heading 不变。零 RNG、不改位置/速度/目标。
+fn anchor_continuous_shot_setup_headings(st: &mut MatchState) {
+    for id in 0..22usize {
+        if st.sent_off[id] {
+            continue;
+        }
+        if let Some(tg) = st.targets[id] {
+            let dx = tg.pos_m.0 - st.motion[id].pos_m.0;
+            let dy = tg.pos_m.1 - st.motion[id].pos_m.1;
+            if dx.abs() + dy.abs() > 1e-12 {
+                st.motion[id].heading = dy.atan2(dx);
+            }
+        }
     }
 }
 
@@ -28557,6 +28582,193 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         assert!(hb.main.is_none() && hb.ball.is_none(), "Highlight beat 禁 main/ball");
     }
 
+    /// **Addendum 4 §1：Continuous ShotSetup entry heading-anchor fixture**。
+    ///
+    /// 直接验证 `anchor_continuous_shot_setup_headings`：carrier/off-ball 的 stale heading
+    /// 按 target 方向重锚；sent-off / `targets == None` / 零位移 target（窗口入口 carrier）
+    /// 不写；不触碰位置/速度/目标；零 RNG（函数无 RNG 入参）。scheduler 入口的 zeroing
+    /// 一次/anchor main/不反向锁定由 `s7b_continuous_entry_anchor_scheduler_fixture` 覆盖。
+    #[test]
+    fn s7b_continuous_entry_heading_anchor_fixture() {
+        let pi = std::f64::consts::PI;
+        let mut st = s3c_match_state();
+        st.segment_mode = true;
+        st.sent_off = [false; 22];
+        st.sent_off[5] = true;
+        for id in 0..22usize {
+            st.motion[id] = MotionState {
+                pos_m: (10.0 + id as f64 * 3.0, 20.0 + (id as f64 % 3.0)),
+                vel_mps: (0.3, -0.4),
+                heading: 2.5,
+                mode: MotionMode::Run,
+            };
+            st.pos_m[id] = st.motion[id].pos_m;
+            st.pos[id] = motion::metric::m_to_norm(st.motion[id].pos_m);
+        }
+        st.targets = [None; 22];
+        st.targets[1] = Some(Target {
+            pos_m: (st.motion[1].pos_m.0 + 3.0, st.motion[1].pos_m.1),
+        });
+        st.targets[2] = Some(Target {
+            pos_m: (st.motion[2].pos_m.0, st.motion[2].pos_m.1 + 4.0),
+        });
+        st.targets[3] = Some(Target {
+            pos_m: st.motion[3].pos_m,
+        }); // zero-displacement control (e.g. window-entry carrier)
+        st.targets[4] = Some(Target {
+            pos_m: (st.motion[4].pos_m.0 - 2.0, st.motion[4].pos_m.1),
+        });
+        st.targets[5] = Some(Target {
+            pos_m: (50.0, 50.0),
+        }); // sent-off control
+        st.targets[6] = None; // None control
+        let before_motion = st.motion;
+        let before_targets = st.targets;
+        anchor_continuous_shot_setup_headings(&mut st);
+        assert!((st.motion[1].heading - 0.0).abs() <= 1e-12, "dx+ target → heading 0");
+        assert!(
+            (st.motion[2].heading - pi / 2.0).abs() <= 1e-12,
+            "dy+ target → heading pi/2"
+        );
+        assert!((st.motion[4].heading - pi).abs() <= 1e-12, "dx- target → heading pi");
+        assert_eq!(st.motion[3].heading, 2.5, "零位移 target 必须跳过（carrier 窗口入口不变）");
+        assert_eq!(st.motion[5].heading, 2.5, "sent-off 必须跳过");
+        assert_eq!(st.motion[6].heading, 2.5, "targets==None 必须跳过");
+        for id in 0..22usize {
+            if id != 1 && id != 2 && id != 4 {
+                assert_eq!(st.motion[id].heading, 2.5, "id{id} 不应被写 heading");
+            }
+            assert_eq!(st.motion[id].pos_m, before_motion[id].pos_m, "heading anchor 不得改位置 id{id}");
+            assert_eq!(st.motion[id].vel_mps, before_motion[id].vel_mps, "heading anchor 不得改速度 id{id}");
+            assert_eq!(st.motion[id].mode, before_motion[id].mode, "heading anchor 不得改 mode id{id}");
+        }
+        assert_eq!(st.targets, before_targets, "heading anchor 不得改 targets");
+    }
+
+    /// **Addendum 4 §1：scheduler Continuous entry（无静态 Entry phase）的 heading anchor、
+    /// 单次清零、anchor main 与 no-reverse-lock 回归 fixture**。
+    #[test]
+    fn s7b_continuous_entry_anchor_scheduler_fixture() {
+        let mut st = s3c_match_state();
+        st.segment_mode = true;
+        st.carrier = 9;
+        st.possession = 0;
+        st.pos[9] = (0.25, 0.5);
+        crate::sync_pos_m_from_pos(&mut st);
+        let ball = st.pos[9];
+        set_ball_pos_norm(&mut st, ball);
+        st.shot_setup = None;
+        st.highlight = None;
+        st.shot_pending_after_pass = true;
+        for id in 0..22usize {
+            st.motion[id].vel_mps = if st.sent_off[id] { (0.0, 0.0) } else { (1.0, -1.0) };
+            st.motion[id].heading = -2.739; // stale highlight approach heading
+        }
+        let start_norm = st.pos[9];
+        let start_x = st.motion[9].pos_m.0;
+        let mut rng = SeededRng::new(17);
+        let mut events = Vec::new();
+        let mut obs = observation::BehaviorObservationRecorder::disabled();
+        let mut last_rng = None;
+        let _ = scheduler_advance(
+            &mut st,
+            &mut rng,
+            &mut events,
+            0.5,
+            60.0,
+            &mut obs,
+            &mut last_rng,
+        );
+        assert!(st.shot_setup.is_some(), "entry 后 shot_setup 应存活");
+        assert_eq!(st.motion_probe.s7b_shot_setup_entry_zeroings, 1, "entry 清零必须恰好一次");
+        assert_eq!(st.motion_probe.s7b_proto_entry_decisions, 1);
+        assert_eq!(st.motion_probe.s7b_proto_non_d_entries, 0);
+        assert_eq!(st.motion_probe.s7b_proto_drive_segments, 1);
+        assert_eq!(st.motion_probe.s7b_proto_window_segments, 0);
+        assert!(st.motion_valid, "ShotSetup entry 段后 motion_valid=true");
+        assert!(!st.anchor_pending, "entry 锚点 main 必须消费 anchor_pending");
+        let beat = events
+            .iter()
+            .find(|e| e.type_ == EventType::Beat && (e.t - 0.5).abs() <= 1e-9)
+            .expect("entry 段必须发 beat");
+        let m = beat.main.as_ref().expect("entry 段必须发锚点 main");
+        assert_eq!(m.speed, CARRIER_SPEED_MS);
+        assert_eq!((m.x, m.y), start_norm, "entry main.from 必须为段首状态");
+        assert_eq!(st.motion_probe.s7b_proto_drive_segments, 1);
+        // heading anchor：目标在 +x（home 攻右），carrier 不得反向锁定漂移。
+        assert!(
+            st.motion[9].pos_m.0 > start_x + 0.01,
+            "heading anchor 后 carrier 必须向 +x 目标推进（start_x={start_x}, after={}）",
+            st.motion[9].pos_m.0
+        );
+        assert!(
+            st.motion[9].heading.abs() < 0.5,
+            "carrier heading 必须对齐 +x 目标（实得 {:.3} rad）",
+            st.motion[9].heading
+        );
+        // 至少一个 off-ball active target 的 stale heading 也被重锚（不同于 -2.739）。
+        let offball_aligned = (0..22usize).any(|id| {
+            id != 9
+                && !st.sent_off[id]
+                && st.targets[id].is_some()
+                && (st.motion[id].heading + 2.739).abs() > 1e-6
+        });
+        assert!(offball_aligned, "off-ball target-bearing stale heading 必须被重锚");
+        // 目标不变式：carrier target 为 +x 方向。
+        assert!(
+            st.targets[9].map_or(false, |t| t.pos_m.0 > st.motion[9].pos_m.0),
+            "carrier target 应在 +x 前方"
+        );
+    }
+
+    /// **Addendum 4 §1：seed-298 快速前缀回归**（原 bug：t=2321.5 远射 + 门将 x 0.8395）。
+    #[test]
+    fn s7b_continuous_seed298_prefix_regression() {
+        let (events, probe) = probe_run(298, 2322.0, false);
+        let shots: Vec<_> = events.iter().filter(|e| e.type_ == EventType::Shot).collect();
+        assert!(probe.substeps > 100, "prefix 样本不足");
+        assert!(
+            !shots.iter().any(|e| (e.t - 2321.5).abs() <= 1e-6),
+            "seed298 前缀不得在 t=2321.5 产生远射（heading anchor 前的 red）"
+        );
+        for e in &shots {
+            let kx = e.keeper_x.unwrap_or(-1.0);
+            assert!(
+                !(0.15..=0.85).contains(&kx),
+                "seed298 prefix shot t={} keeper_x={:.4} 违例",
+                e.t, kx
+            );
+        }
+        println!(
+            "[s7b seed298 prefix] t=2322 shots={} first_setup_t={:?}",
+            shots.len(), probe.s7b_proto_first_setup_t
+        );
+    }
+
+    /// **Addendum 4 §1：seed-298 全窗 L2 Keeper 回归**（full 5400s；防 far-shot 回归）。
+    #[test]
+    fn s7b_continuous_seed298_full_gk_regression() {
+        let (events, probe) = probe_run(298, 5400.0, false);
+        let shots: Vec<_> = events.iter().filter(|e| e.type_ == EventType::Shot).collect();
+        assert!(probe.substeps > 1000, "full seed298 样本不足");
+        assert!(!shots.is_empty(), "seed298 应有射门样本（防空转）");
+        let mut max_keeper_dist = 0.0f64;
+        for e in &shots {
+            let kx = e.keeper_x.unwrap_or(-1.0);
+            let dist = if kx <= 0.15 { kx } else if kx >= 0.85 { 1.0 - kx } else { 0.0 };
+            max_keeper_dist = max_keeper_dist.max(dist * PITCH_LENGTH_M);
+            assert!(
+                !(0.15..=0.85).contains(&kx),
+                "seed298 full shot t={} keeper_x={:.4} 违例",
+                e.t, kx
+            );
+        }
+        println!(
+            "[s7b seed298 full] t=5400 shots={} max_keeper_goal_dist_m={:.4}",
+            shots.len(), max_keeper_dist
+        );
+    }
+
     /// **S7b report-only（非门）**：401–600 普通射门分布 before/after 逐 seed 计数 +
     /// `sum(num)/sum(den)` 聚合（LegacyReference = a777521 参考 vs 默认 Continuous）。
     ///
@@ -30809,6 +31021,77 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
                 && proto.contains("ShotSetupSegmentPhase::Entry")
                 && proto.contains("不得使用静态 Entry phase"),
             "protocol wrapper 必须 debug_assert 拒绝 Entry phase"
+        );
+        // Addendum 4 §1：Continuous-only entry/drive→window heading anchor。
+        // 文本扫描限制同 NB3；helper 只允许在 Continuous 协议臂被调用一次。
+        let anchor_i = prod
+            .find("fn anchor_continuous_shot_setup_headings(")
+            .expect("Continuous heading anchor helper 缺失");
+        let anchor_rest = &prod[anchor_i..];
+        let anchor_end = anchor_rest.find("\n}\n").map(|k| k + 3).unwrap_or(anchor_rest.len());
+        let anchor_body = &anchor_rest[..anchor_end];
+        assert!(
+            anchor_body.contains("if st.sent_off[id]")
+                && anchor_body.contains("if let Some(tg) = st.targets[id]")
+                && anchor_body.contains("dx.abs() + dy.abs() > 1e-12")
+                && anchor_body.contains("st.motion[id].heading = dy.atan2(dx);"),
+            "heading anchor helper 必须按 OpenPlay handoff 规则写 heading（跳过 sent_off/None/零位移）"
+        );
+        assert!(
+            !anchor_body.contains("next_u64")
+                && !anchor_body.contains("next_f64")
+                && !anchor_body.contains(".pos_m =")
+                && !anchor_body.contains(".vel_mps =")
+                && !anchor_body.contains(".target_mode")
+                && !anchor_body.contains(".mode =")
+                && !anchor_body.contains("st.targets[id] ="),
+            "heading anchor helper 必须零 RNG 且只写 heading（不改位置/速度/mode/targets）"
+        );
+        assert_eq!(
+            prod.matches("anchor_continuous_shot_setup_headings(st)").count(),
+            1,
+            "heading anchor 只允许在 Continuous 协议臂调用一次"
+        );
+        assert!(
+            arm.contains("anchor_continuous_shot_setup_headings(st);"),
+            "Continuous 协议臂必须在 entry/drive→window 零速块调用 heading anchor"
+        );
+        // LegacyReference 臂 / Probe 分支 / 共享 impl 均不得调用或写入 heading anchor。
+        let legacy_i = prod
+            .find("} else if st.shot_setup_protocol == ShotSetupProtocol::LegacyReference {")
+            .expect("LegacyReference arm 缺失");
+        let legacy_rest = &prod[legacy_i..];
+        let legacy_end = legacy_rest.find("} else {").expect("Continuous arm 边界缺失");
+        let legacy_arm = &legacy_rest[..legacy_end];
+        assert!(
+            !legacy_arm.contains("anchor_continuous_shot_setup_headings"),
+            "LegacyReference arm 不得执行 Continuous heading anchor"
+        );
+        let probe_i = prod
+            .find("if st.shot_setup_mode == ShotSetupMode::Probe {")
+            .expect("Probe branch 缺失");
+        let probe_rest = &prod[probe_i..];
+        let probe_end = probe_rest
+            .find("} else if st.shot_setup_protocol == ShotSetupProtocol::LegacyReference {")
+            .expect("Probe branch 边界缺失");
+        let probe_branch = &probe_rest[..probe_end];
+        assert!(
+            !probe_branch.contains("anchor_continuous_shot_setup_headings"),
+            "Probe branch 不得执行 Continuous heading anchor"
+        );
+        let shared_i = prod
+            .find("fn integrate_shot_setup_segment_impl(")
+            .expect("shared impl 缺失");
+        let shared_rest = &prod[shared_i..];
+        let shared_end = shared_rest
+            .find("\n}\n")
+            .map(|k| k + 2)
+            .unwrap_or(shared_rest.len());
+        let shared_body = &shared_rest[..shared_end];
+        assert!(
+            !shared_body.contains("anchor_continuous_shot_setup_headings")
+                && !shared_body.contains("heading ="),
+            "heading anchor 不得放入共享/Probe 段 impl"
         );
     }
 
