@@ -2794,7 +2794,7 @@ fn stage_for(seeds: &RangeInclusive<u64>) -> &'static str {
     let lo = *seeds.start();
     let hi = *seeds.end();
     match (lo, hi) {
-        (6841, 6843) => "pilot",
+        (6841, 6843) | (6841, 6841) | (6842, 6842) | (6843, 6843) => "pilot",
         (6801, 6840) | (6801, 6880) | (6880, 6880) => "calibration",
         (6901, 6940) => "selection",
         (6941, 6980) | (6901, 6980) => "extension",
@@ -4981,5 +4981,35 @@ mod selftests {
         std::env::remove_var("S7B0C_V16_PROBE_COMMIT");
         std::env::remove_var("S7B0C_V16_PROBE_TREE");
         std::env::remove_var("S7B0C_V16_MANIFEST");
+    }
+
+    #[test]
+    fn s7b0c_v16_stage_mapping_covers_pilot_singletons() {
+        // v16.1a harness regression: the frozen pilot runner calls
+        // run_window(arm, seed..=seed, dur) per seed, so stage_for must map the
+        // three singleton pilot ranges as well as the contiguous window. It must
+        // not broaden to arbitrary single seeds, so the negative controls below
+        // stay "unknown".
+        let cases: [(RangeInclusive<u64>, &str); 16] = [
+            (6841..=6841, "pilot"),
+            (6842..=6842, "pilot"),
+            (6843..=6843, "pilot"),
+            (6841..=6843, "pilot"),
+            (6801..=6840, "calibration"),
+            (6880..=6880, "calibration"),
+            (6901..=6940, "selection"),
+            (6941..=6980, "extension"),
+            (6901..=6980, "extension"),
+            (7001..=7200, "terminal"),
+            (6844..=6844, "unknown"),
+            (6879..=6879, "unknown"),
+            (6881..=6881, "unknown"),
+            (6884..=6884, "unknown"),
+            (6981..=6981, "unknown"),
+            (7000..=7000, "unknown"),
+        ];
+        for (range, want) in cases {
+            assert_eq!(stage_for(&range), want, "stage_for({range:?})");
+        }
     }
 }
