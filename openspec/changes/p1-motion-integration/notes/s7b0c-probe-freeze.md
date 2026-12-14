@@ -5,20 +5,20 @@
 - **Design freeze**: `V13_FREEZE_COMMIT=d16b867`; v15.1 bytes unchanged
   (`a6f93662…`); sign-off `f8a3545d…`; process errata
   `notes/s7b-prereg-v15.1-freeze-errata.md` (`e2874dd8…`).
-- **Probe freeze**: clean `V13_PROBE_COMMIT` = **`6e0bd6f`**
-  (`6e0bd6fbb9e426bb3df651c1142c70570aad61bf`).
+- **Probe freeze**: clean `V13_PROBE_COMMIT` = **`7c8c7ce`**
+  (`7c8c7ce72ccbc3a11bb8baf27c1be226c3b97acf`).
 - **PROBE_TREE_SHA256** =
-  `05569c2bfc464fad5abc220112f9aecdc40ad33bf5dabcfc07322418a8002c67`
+  `391ac6ae174028e00f608755c1163ff17e966be652cca56f4852d32ac1e7a14b`
   (167 files at `PROBE_COMMIT`; detached manifest; excludes MANIFEST.md /
   FREEZE.json / PROBE_TREE_SHA256.txt).
 - **MANIFEST**: `notes/probes/s7b0-v15/MANIFEST.md`, `MANIFEST_SHA256` =
-  **`84e0cb9d914a1452cfd220b16803109432231c05d5da2529af64b2a0e4c69449`**
+  **`07cc89a5c8cfbb3f11c1bdafe5eedc59a7ea9dda694d71cd22b859c543306c38`**
   (detached; not inside `PROBE_TREE_SHA256`).
-- **FREEZE_JSON_SHA256** = **`1baaa5d9716c88da60940a560fa7997a48cfcdcffbfb5ae090a3da6feb56916b`**
+- **FREEZE_JSON_SHA256** = **`2635ca8f4670829126ee80ff35cfc1409f3f5c8565a19ed561658b9becf20673`**
   (`run/FREEZE.json`; its `manifest` field equals `MANIFEST_SHA256`).
-- **FREEZE_COMMIT** = the commit containing this record, the manifest,
-  `run/FREEZE.json`, and the v15.1 freeze errata, immediately after
-  `PROBE_COMMIT`; no seed ran between them.
+- **FREEZE_COMMIT** = the commit containing this record, the manifest, and
+  `run/FREEZE.json` only, immediately after `PROBE_COMMIT`; no seed ran
+  between them.
 
 ## Frozen hashes
 
@@ -31,7 +31,7 @@
 | `CANDIDATES_SHA256` | `a6ae3a6c32ae8b0ebdde78a754a9f6ac40e077c7fcbbabfd418e1bfc771d133f` |
 | `FRESHNESS_V15_SHA256` | `c9047abe928e380137410d3c14c46562ba02a4b8db1e8a2683f94eef59d6b2cf` |
 | `SCAN_SCRIPT_SHA256` | `860800035119dda47c371a6b23598a2c65284ec3b675d4973bc694c360d8898b` |
-| `DEFINITION_PATHS_SHA256` | `967bc6e8313fef4ba0081c48c640ca893c2bcd67a1d3fe2f50e39ea17a1eef3f` |
+| `DEFINITION_PATHS_SHA256` | `50ccecc9924958eaa1152a67254a98917b67e4c2e9a7033e0cd0a834a12c2761` |
 | `NEGATIVE_CONTROLS_SHA256` | `650f4bb197c71823e5ad50a6ee175670cbd17a5d87ff082a3037075c2b9d0198` |
 | `INDEPENDENT_SCAN_SHA256` | `eece4d285c0f3bfc0cb2c86de3a0d68676dd870c9edab4696b31794cdf839620` |
 | `PATH_IDENTITY_SHA256` | `1ceffe92453eb44b510d6432f29aed5ff2cb9d2cc5c4003adcd25b349437c2c1` |
@@ -135,9 +135,9 @@
   `notes/probes/s7b0/logs/baseline_l1_401_600.log`; timebox/6 h and no-600
   fallback are [P3] v15.1 §8. No unlabeled baseline is used.
 - **DEFINITION_PATHS scan status.** `run/DEFINITION_PATHS.json` was regenerated
-  at `PROBE_COMMIT` (32 files), includes the v15.1 freeze errata (which is in
-  `PROBE_COMMIT`), and excludes the detached manifest/FREEZE/freeze record that
-  can only exist at `FREEZE_COMMIT`.
+  after the final `FRESHNESS_SCAN.txt` at `PROBE_COMMIT` (32 files), includes
+  the v15.1 freeze errata (which is in `PROBE_COMMIT`), and excludes the
+  detached manifest/FREEZE/freeze record that can only exist at `FREEZE_COMMIT`.
 - **Runner MANIFEST recomputation.** `run_stage.sh` recomputes
   `sha256(MANIFEST.md)` and compares it to `FREEZE.json.manifest`, computes
   `sha256(FREEZE.json)` and compares it to this record's `FREEZE_JSON_SHA256`,
@@ -159,3 +159,22 @@
 **STOP/deviation: none.** Any post-freeze change to mechanism/gate/population/
 threshold/window/candidate/analyzer/probe path/hash ⇒ new version + new IDs +
 full rerun (v15.1 §10 stop-line 1).
+
+## Fifth freeze correction (round 5: DEFINITION_PATHS scan hash)
+
+- `run/DEFINITION_PATHS.json` was regenerated after the final
+  `run/FRESHNESS_SCAN.txt`. The only changed entry is
+  `run/FRESHNESS_SCAN.txt`: `a1751830…` (stale) -> `c9047abe…` (final bytes);
+  the other 31 entries are unchanged. All 32 entries match the bytes at
+  `PROBE_COMMIT`; `DEFINITION_PATHS_SHA256 = 50ccecc9…`.
+- This is a hash-chain correction only: no code, mechanism, gate, threshold,
+  population, window, or candidate changed. No stage seed ran before or after
+  this re-freeze; no push.
+
+## Residual risk (recorded; not a gate change)
+
+- The short self-test fixtures at seeds 1/3 contain a real predicted hard
+  carrier-pair infeasibility (`pair_post_m < 2.2 m`); the analyzer correctly
+  returns an S1 STOP for those fixtures. They are self-test inputs, not stage
+  seeds. If the same hard infeasibility recurs in pilot, it is a mechanism STOP
+  for A″/C″ (do not weaken or reclassify).

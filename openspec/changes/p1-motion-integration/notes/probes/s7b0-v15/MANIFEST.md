@@ -17,18 +17,18 @@
 ## PROBE_COMMIT / tree hashes
 
 - `PROBE_COMMIT` = `V13_PROBE_COMMIT` =
-  `6e0bd6fbb9e426bb3df651c1142c70570aad61bf` (`6e0bd6f`; clean tree).
+  `7c8c7ce72ccbc3a11bb8baf27c1be226c3b97acf` (`7c8c7ce`; clean tree).
 - `PROBE_TREE_SHA256` =
-  `05569c2bfc464fad5abc220112f9aecdc40ad33bf5dabcfc07322418a8002c67`
+  `391ac6ae174028e00f608755c1163ff17e966be652cca56f4852d32ac1e7a14b`
   over 167 files: sorted `relative_path \0 sha256(file) \n` at `PROBE_COMMIT`
   under `engine/` and `openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/`,
   excluding `MANIFEST.md`, `FREEZE.json`, and `PROBE_TREE_SHA256.txt`;
-  reproducible with `run/probe_tree_hash.py --root . --commit 6e0bd6f…`.
+  reproducible with `run/probe_tree_hash.py --root . --commit 7c8c7ce…`.
 - `MANIFEST_SHA256` = **separate**, recorded in
   `notes/s7b0c-probe-freeze.md` (detached manifest).
-- `FREEZE_COMMIT` = the commit containing this manifest, `FREEZE.json`, the
-  freeze record, and the v15.1 freeze errata (immediately after `PROBE_COMMIT`;
-  no seed ran between them).
+- `FREEZE_COMMIT` = the commit containing this manifest, `FREEZE.json`, and the
+  freeze record only (immediately after `PROBE_COMMIT`; no seed ran between
+  them).
 
 ## Design / prereg hashes
 
@@ -54,7 +54,7 @@
 | `run/build_raw.py` (`BUILD_RAW_SHA256`) | `6931195b7117f3c53bce1766e9e2ae422d070ddcdddfa981790e985d2306527f` |
 | `run/run_stage.sh` (`RUN_STAGE_SHA256`) | `9903295d680d7056415681b501b43a9e8803baef091b3d4864c17e22cf60e99a` |
 | `run/seed_context_scan.py` (`SCAN_SCRIPT_SHA256`) | `860800035119dda47c371a6b23598a2c65284ec3b675d4973bc694c360d8898b` |
-| `run/DEFINITION_PATHS.json` (`DEFINITION_PATHS_SHA256`) | `967bc6e8313fef4ba0081c48c640ca893c2bcd67a1d3fe2f50e39ea17a1eef3f` |
+| `run/DEFINITION_PATHS.json` (`DEFINITION_PATHS_SHA256`) | `50ccecc9924958eaa1152a67254a98917b67e4c2e9a7033e0cd0a834a12c2761` |
 | `run/NEGATIVE_CONTROLS.json` (`NEGATIVE_CONTROLS_SHA256`) | `650f4bb197c71823e5ad50a6ee175670cbd17a5d87ff082a3037075c2b9d0198` |
 | `run/FRESHNESS_SCAN.txt` (`FRESHNESS_V15_SHA256`) | `c9047abe928e380137410d3c14c46562ba02a4b8db1e8a2683f94eef59d6b2cf` |
 | `run/INDEPENDENT_SCAN.txt` (`INDEPENDENT_SCAN_SHA256`) | `eece4d285c0f3bfc0cb2c86de3a0d68676dd870c9edab4696b31794cdf839620` |
@@ -215,3 +215,21 @@ unchanged.
   coordinator signs this probe freeze; selection/terminal remain forbidden
   until pilot, calibration, separation sign-off, terminal baseline, and
   threshold sign-off complete. No probe-only rerun.
+
+## Fifth freeze correction (round 5: DEFINITION_PATHS scan hash)
+
+- `run/DEFINITION_PATHS.json` had a stale self-referential entry for
+  `run/FRESHNESS_SCAN.txt` (`a1751830…`) from the pre-final scan. It was
+  regenerated after the final `FRESHNESS_SCAN.txt` (`c9047abe…`); all 32
+  entries now match the bytes at `PROBE_COMMIT`. The other 31 entries are
+  unchanged (`DEFINITION_PATHS_SHA256 = 50ccecc9…`).
+- No code, mechanism, gate, threshold, population, window, or candidate
+  changed; no stage seed ran.
+
+## Residual risk (recorded; not a gate change)
+
+- The short self-test fixtures at seeds 1/3 contain a real predicted hard
+  carrier-pair infeasibility (`pair_post_m < 2.2 m`); the analyzer correctly
+  returns an S1 STOP for those fixtures. They are self-test inputs, not stage
+  seeds. If the same hard infeasibility recurs in pilot, it is a mechanism STOP
+  for A″/C″ (do not weaken or reclassify).
