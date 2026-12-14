@@ -27,7 +27,7 @@
   ],
   "stage_runner_guards": [
     "clean tree",
-    "FREEZE_V16.json required; HEAD==PROBE_COMMIT (no unfrozen stage path)",
+    "FREEZE_V16.json required; HEAD is the single freeze-record commit after PROBE_COMMIT with only the six freeze-packet paths; probe tree at HEAD == PROBE_TREE; manifest/FREEZE signature boundary checked",
     "frozen seed window/count/candidate check fails closed",
     "S7B0C_TEST_INJECT_* refused (refused_env)",
     "set -o pipefail (cargo failure not masked)",

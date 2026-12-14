@@ -78,10 +78,45 @@ PY
 [ -n "$PROBE_COMMIT" ] && [ -n "$PROBE_TREE" ] && [ -n "$MANIFEST" ] \
   || { echo "FREEZE_V16.json incomplete" >&2; exit 2; }
 HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD)"
-[ "$HEAD_SHA" = "$PROBE_COMMIT" ] \
-  || { echo "HEAD $HEAD_SHA != PROBE_COMMIT $PROBE_COMMIT (no probe-only rerun)" >&2; exit 3; }
+# Stage runs happen at the signed freeze-record commit: exactly one commit after
+# PROBE_COMMIT containing only the detached manifest, FREEZE_V16.json, the
+# freeze signoff, and the probe-freeze freshness packet. Any later commit or any
+# other changed path is a new version.
+[ "$(git -C "$ROOT" rev-list --count "$PROBE_COMMIT..$HEAD_SHA")" = "1" ] \
+  || { echo "HEAD $HEAD_SHA is not the single freeze-record commit after PROBE_COMMIT $PROBE_COMMIT" >&2; exit 3; }
+CHANGED="$(git -C "$ROOT" diff --name-only "$PROBE_COMMIT..$HEAD_SHA" | sort)"
+ALLOWED="$(printf '%s\n' \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16/MANIFEST_V16.md" \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16/run/FREEZE_V16.json" \
+  "openspec/changes/p1-motion-integration/notes/s7b-probe-v16-freeze-signoff.md" \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16-freeze/DEFINITION_PATHS_V16.json" \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16-freeze/FRESHNESS_SCAN.txt" \
+  "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16-freeze/INDEPENDENT_SCAN.txt" | sort)"
+[ "$CHANGED" = "$ALLOWED" ] \
+  || { echo "freeze-record commit changed unexpected paths: $CHANGED" >&2; exit 3; }
 
-[ -z "$(git -C "$ROOT" status --porcelain)" ] \
+# No-unfrozen-probe-code guard: the probe tree recomputed at HEAD must equal the
+# frozen PROBE_TREE; the freeze commit may only add the detached records above.
+TREE_NOW="$(python3 -I "$RUN_DIR/probe_tree_hash_v16.py" --root "$ROOT" --commit "$HEAD_SHA" | sed -n 's/^PROBE_TREE_SHA256=//p')"
+[ "$TREE_NOW" = "$PROBE_TREE" ] \
+  || { echo "PROBE_TREE mismatch now=$TREE_NOW freeze=$PROBE_TREE" >&2; exit 3; }
+
+# Detached-manifest signature boundary: MANIFEST_V16.md hash ==
+# FREEZE_V16.json.manifest; FREEZE_V16.json hash == FREEZE_JSON_V16_SHA256 in
+# the freeze signoff.
+MANIFEST_PATH="$ROOT/openspec/changes/p1-motion-integration/notes/probes/s7b0-v16/MANIFEST_V16.md"
+RECORD_PATH="$ROOT/openspec/changes/p1-motion-integration/notes/s7b-probe-v16-freeze-signoff.md"
+MANIFEST_SHA_NOW="$(sha256sum "$MANIFEST_PATH" | cut -d' ' -f1)"
+[ "$MANIFEST_SHA_NOW" = "$MANIFEST" ] \
+  || { echo "MANIFEST_V16.md hash $MANIFEST_SHA_NOW != FREEZE_V16.json manifest $MANIFEST" >&2; exit 3; }
+FREEZE_SHA_NOW="$(sha256sum "$FREEZE" | cut -d' ' -f1)"
+FREEZE_SHA_RECORD="$(sed -n 's/.*FREEZE_JSON_V16_SHA256.*\([0-9a-f]\{64\}\).*/\1/p' "$RECORD_PATH" | head -1)"
+[ -n "$FREEZE_SHA_RECORD" ] && [ "$FREEZE_SHA_NOW" = "$FREEZE_SHA_RECORD" ] \
+  || { echo "FREEZE_V16.json hash $FREEZE_SHA_NOW != freeze record $FREEZE_SHA_RECORD" >&2; exit 3; }
+
+# Stage results are by design outside PROBE_TREE_V16 and are the stage output;
+# only that results root is ignorable, anything else still refuses.
+[ -z "$(git -C "$ROOT" status --porcelain -- . ':(exclude)openspec/changes/p1-motion-integration/notes/probes/s7b0-v16-results')" ] \
   || { echo "working tree is dirty; stage refuses" >&2; exit 3; }
 
 # Frozen seed window/count/collection checks.
@@ -175,7 +210,9 @@ PY
 fi
 
 # Status precedence: ok requires cargo/build/analyze success AND complete raw.
-STATUS_LINE=$(python3 -I - "$RUN_DIR/analyze_s7b0c_v16.py" "$CARGO_EXIT" "$BUILD_EXIT" "$ANALYZE_EXIT" "$RAW_COUNT" "$GATE_STOPS" "$STAGE" "$RAW_EXPECT" "$FORCED_EXPECT" "$FORCED_COUNT" "$ARM_COUNT" "$RUNTIME_SECONDS" "$T_FORCED_S" <<'PY'
+# -B: importing the analyzer here must not write run/__pycache__; otherwise a
+# retry in the same worktree would see a dirty tree.
+STATUS_LINE=$(python3 -I -B - "$RUN_DIR/analyze_s7b0c_v16.py" "$CARGO_EXIT" "$BUILD_EXIT" "$ANALYZE_EXIT" "$RAW_COUNT" "$GATE_STOPS" "$STAGE" "$RAW_EXPECT" "$FORCED_EXPECT" "$FORCED_COUNT" "$ARM_COUNT" "$RUNTIME_SECONDS" "$T_FORCED_S" <<'PY'
 import importlib.util, json, os, sys
 path, cargo, build, analyze, raw_count, gate_stops, stage, raw_expect, forced_expect, forced_count, arm_count, runtime_seconds, t_forced = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("analyze_s7b0c_v16", path)
