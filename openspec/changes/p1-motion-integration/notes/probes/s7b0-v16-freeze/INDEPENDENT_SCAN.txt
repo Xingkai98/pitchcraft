@@ -1,0 +1,17 @@
+# S7b v16.1 independent freshness scan (design freeze)
+SCAN_ROOT=/root/code/pitchcraft-s7b0c-v16b
+SCAN_RANGE=6801-7599
+STOP_RANGE=6801-7500
+WINDOW pilot 6841-6843; calibration 6801-6840; sentinel 6880
+WINDOW selection 6901-6940; extension 6941-6980; terminal 7001-7200
+WINDOW reserved 7221-7500; consumed 6881-6883,7201-7220
+WINDOW report_only 401-600 (v5 401-420/401-440 consumed; not blind)
+FILES_SCANNED=2465
+RAW_SEED_CONTEXT_HITS=521
+DEFINITION_HITS=505
+NON_DEFINITION_HITS=16
+INDEPENDENT_USE=0
+INDEPENDENT_USE_6801_7200=0
+INDEPENDENT_USE_6801_7500=0
+INDEPENDENT_OK=true
+# remaining non-definition, non-source-range, non-decimal hits (must be empty):

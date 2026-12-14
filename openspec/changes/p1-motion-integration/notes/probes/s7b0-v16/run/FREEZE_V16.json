@@ -1,0 +1,15 @@
+{
+  "schema": "s7b-v16.1-probe-freeze-2",
+  "design_freeze_commit": "371ea989c0b01445b086bfbdb08348685daf3a04",
+  "probe_commit": "bad345dc6103b7743e45dd9769ad04bbbefed05b",
+  "probe_commit_parent": "d6326306f7955ddbdce554fd99cb1d2a6bd99539",
+  "probe_tree": "42db5b707bb53bb7dcc17b51c32daaf27d574b3ce8f6c2b9ec0819eee95159dd",
+  "probe_tree_files": 181,
+  "manifest": "8037e7307bccb5f26f67a245b7fdd8af9a9a6532ccd624ac7d5292dc1e9847ff",
+  "definition_paths": "1a89dce91803d00d7b2b4dfc96d5748f09e2ae2e31c027e6420fefe40289af28",
+  "freshness_scan": "36c6b49bf70bea90edd1348d63c144e07c0b64dc242f5c4045a940fb70cfe218",
+  "independent_scan": "1c49a7e1157137ebf0ec3103333e8e3478290472b5282245a55243f8f546c094",
+  "supersedes_freeze_commit": "b67161ca9f04dba546eb17dd18882ea364b35d14",
+  "superseded_review_sha256": "3084980a6e658eac187fada815844ea7732e70ca33e915911d6c2dd3340f6b5a",
+  "note": "Reissued detached v16.1 probe-freeze data at PROBE_COMMIT2=bad345d, superseding the rejected b67161c packet. Excluded from PROBE_TREE_V16_SHA256; its hash (FREEZE_JSON_V16_SHA256) is recorded in notes/s7b-probe-v16-freeze-signoff.md. No stage seed ran."
+}
