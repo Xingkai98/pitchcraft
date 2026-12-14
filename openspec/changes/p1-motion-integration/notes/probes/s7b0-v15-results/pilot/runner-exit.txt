@@ -1,0 +1,5 @@
+command: run_stage.sh pilot (fresh worktree at c27f3c9)
+runner_exit: 101
+cargo_test: s7b0c_pilot_6881_6883 FAILED 0 passed; 1 failed; finished in 8.56s
+panic: src/s7b0c_probe.rs:2330 A"/C" pair infeasible => STOP
+analyzer: not invoked by runner (cargo failure is not masked); rerun offline on extracted A_prime raw => ANALYSIS_STOP=49, exit 1

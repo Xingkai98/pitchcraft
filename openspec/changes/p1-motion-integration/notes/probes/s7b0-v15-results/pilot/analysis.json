@@ -1,0 +1,326 @@
+{
+  "gates": {
+    "pilot": {
+      "A_prime": {
+        "anti_vacuity": {
+          "fails": [
+            "seed 6881: pair infeasible",
+            "seed 6882: pair infeasible",
+            "seed 6883: pair infeasible"
+          ],
+          "pass": false
+        },
+        "floors": {
+          "checks": {
+            "cap": true,
+            "first_transient": true,
+            "long_rem": true,
+            "natural_contacts": true,
+            "open_play": true,
+            "p5a": true,
+            "p5b": false,
+            "pass_caught": false,
+            "reachable": true,
+            "steady": true,
+            "transient": true
+          },
+          "n_docs": 3,
+          "pass": false
+        },
+        "g1": {
+          "fails": [],
+          "first_decision_transient": 21,
+          "heading_fails": 0,
+          "high_lateral": 0,
+          "last_u_post_fails": 0,
+          "null_sep": 0,
+          "pass": true,
+          "run_sum_fails": 0,
+          "steady": 257,
+          "stop": false,
+          "transient": 31,
+          "zero_crossing": 0
+        },
+        "g2": {
+          "checked": 288,
+          "fails": [],
+          "max_abs_internal": 0.37888508081854866,
+          "max_consistency": 0.0,
+          "null_sep": 0,
+          "pass": true,
+          "stop": false
+        },
+        "g3": {
+          "align_excluded_n": 0,
+          "align_excluded_p10": null,
+          "band": 4.203125,
+          "exclude_align": false,
+          "median": 0.9999596728521439,
+          "n": 112,
+          "p10": 0.9995872832877687,
+          "p99": 1.0,
+          "pass": true
+        },
+        "g3_align_excluded_report_only": {
+          "align_excluded_n": 2,
+          "align_excluded_p10": 0.012396856085009064,
+          "band": 4.203125,
+          "exclude_align": true,
+          "median": 0.9999598868150912,
+          "n": 110,
+          "p10": 0.9996245912172697,
+          "p99": 1.0,
+          "pass": true
+        },
+        "g4": {
+          "checked": 56,
+          "fails": [
+            "G4 exhausted",
+            "G4 distance",
+            "G4 exhausted",
+            "G4 index",
+            "G4 exhausted",
+            "G4 distance",
+            "G4 distance",
+            "G4 exhausted",
+            "G4 exhausted",
+            "G4 exhausted",
+            "G4 distance"
+          ],
+          "pass": false,
+          "unreachable": 0
+        },
+        "g5": {
+          "fails": [],
+          "p5a_checked": 31,
+          "p5b_checked": 19,
+          "pass": true
+        },
+        "g8": {
+          "fails": [
+            "G8 decision 1: kin,joint",
+            "G8 decision 1: kin,joint",
+            "G8.5 max_abs_y=0.6793434015972366 >0.60",
+            "G8 decision 1: kin,joint",
+            "G8 decision 1: kin",
+            "G8 decision 1: kin",
+            "G8 decision 1: kin,joint",
+            "G8.5 max_abs_y=0.7529927846233946 >0.60",
+            "G8 decision 1: kin,joint",
+            "G8 decision 1: kin,joint",
+            "G8 decision 1: kin",
+            "G8 decision 1: kin",
+            "G8 decision 1: kin,joint",
+            "G8 decision 1: kin",
+            "G8.5 max_abs_y=0.6884268462484613 >0.60",
+            "G8 decision 1: kin"
+          ],
+          "pass": false
+        },
+        "s1": {
+          "carrier_pairs": 602,
+          "fails": [
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible",
+            "S1 pair_infeasible"
+          ],
+          "natural_contacts": 141,
+          "pass": false,
+          "real_share": 602,
+          "stage": "pilot"
+        }
+      }
+    }
+  },
+  "pilot_floors": {
+    "aggregates": {
+      "carrier_pairs": 602,
+      "fails": [
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible",
+        "S1 pair_infeasible"
+      ],
+      "natural_contacts": 141,
+      "pass": false,
+      "real_share": 602,
+      "stage": "pilot"
+    },
+    "fails": [
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible",
+      "S1 pair_infeasible"
+    ],
+    "pass": false
+  },
+  "pilot_scope": {
+    "c_non_selectable": false,
+    "pass": false,
+    "report_only": [],
+    "stops": [
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8.5 max_abs_y=0.6793434015972366 >0.60",
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8 decision 1: kin",
+      "A_prime: G8 decision 1: kin",
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8.5 max_abs_y=0.7529927846233946 >0.60",
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8 decision 1: kin",
+      "A_prime: G8 decision 1: kin",
+      "A_prime: G3 p10=0.1614430839440013 p99=0.999991022889418",
+      "A_prime: G8 decision 1: kin,joint",
+      "A_prime: G8 decision 1: kin",
+      "A_prime: G8.5 max_abs_y=0.6884268462484613 >0.60",
+      "A_prime: G8 decision 1: kin"
+    ]
+  },
+  "report_only": [
+    {
+      "candidate": "A_prime",
+      "g1": {
+        "fails": [],
+        "first_decision_transient": 21,
+        "heading_fails": 0,
+        "high_lateral": 0,
+        "last_u_post_fails": 0,
+        "null_sep": 0,
+        "pass": true,
+        "run_sum_fails": 0,
+        "steady": 257,
+        "stop": false,
+        "transient": 31,
+        "zero_crossing": 0
+      },
+      "g2": {
+        "checked": 288,
+        "fails": [],
+        "max_abs_internal": 0.37888508081854866,
+        "max_consistency": 0.0,
+        "null_sep": 0,
+        "pass": true,
+        "stop": false
+      },
+      "g4": {
+        "checked": 56,
+        "fails": [
+          "G4 exhausted",
+          "G4 distance",
+          "G4 exhausted",
+          "G4 index",
+          "G4 exhausted",
+          "G4 distance",
+          "G4 distance",
+          "G4 exhausted",
+          "G4 exhausted",
+          "G4 exhausted",
+          "G4 distance"
+        ],
+        "pass": false,
+        "unreachable": 0
+      },
+      "g5": {
+        "fails": [],
+        "p5a_checked": 31,
+        "p5b_checked": 19,
+        "pass": true
+      },
+      "stage": "pilot"
+    }
+  ],
+  "root": "/tmp/s7b0c-pilot-results/evidence-a-prime",
+  "stop": [
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "pilot:A_prime:S1:S1 pair_infeasible",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8.5 max_abs_y=0.6793434015972366 >0.60",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8 decision 1: kin",
+    "A_prime: G8 decision 1: kin",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8.5 max_abs_y=0.7529927846233946 >0.60",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8 decision 1: kin",
+    "A_prime: G8 decision 1: kin",
+    "A_prime: G3 p10=0.1614430839440013 p99=0.999991022889418",
+    "A_prime: G8 decision 1: kin,joint",
+    "A_prime: G8 decision 1: kin",
+    "A_prime: G8.5 max_abs_y=0.6884268462484613 >0.60",
+    "A_prime: G8 decision 1: kin",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible",
+    "pilot:S1 pair_infeasible"
+  ],
+  "strata": {
+    "pilot": 3
+  }
+}
