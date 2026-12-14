@@ -498,6 +498,11 @@ pub(crate) struct S1DecisionState {
     pub cap_violation: bool,
     pub fallback_0_5_observed: bool,
     pub align_threshold: Option<f64>,
+    /// Number of Gauss-Seidel pair merges in the decision (multi-iteration evidence).
+    pub merge_count: u64,
+    /// Final planned state per substep used by `s7b0c_s1_finalize_pairs`
+    /// (test recomputation of the predicted fields).
+    pub final_planned_by_substep: Vec<([Vec2; 22], [Vec2; 22])>,
 }
 
 #[cfg(all(test))]
@@ -530,6 +535,8 @@ struct S1Runtime {
     drive_net_m: f64,
     drive_cap_clipped: bool,
     drive_reroute_count: u64,
+    merge_count: u64,
+    final_planned_by_substep: Vec<([Vec2; 22], [Vec2; 22])>,
 }
 
 #[cfg(all(test))]
@@ -562,6 +569,8 @@ impl Default for S1Runtime {
             drive_net_m: 0.0,
             drive_cap_clipped: false,
             drive_reroute_count: 0,
+            merge_count: 0,
+            final_planned_by_substep: Vec::new(),
         }
     }
 }
@@ -635,6 +644,8 @@ pub(crate) fn s7b0c_s1_configure(
         rt.fallback_0_5_observed = false;
         rt.carrier_substep_y_m.clear();
         rt.substep_net_m.clear();
+        rt.merge_count = 0;
+        rt.final_planned_by_substep.clear();
         rt.align_threshold = align_threshold;
         rt.align_carrier = if align_threshold.is_some() { carrier } else { -1 };
     });
@@ -681,6 +692,8 @@ pub(crate) fn s7b0c_s1_take_decision_state() -> S1DecisionState {
             cap_violation: rt.cap_violation,
             fallback_0_5_observed: rt.fallback_0_5_observed,
             align_threshold: s7b0c_align_get().1,
+            merge_count: rt.merge_count,
+            final_planned_by_substep: rt.final_planned_by_substep.clone(),
         }
     })
 }
@@ -788,6 +801,7 @@ fn s7b0c_s1_finalize_pairs(planned_pos: &[Vec2; 22], planned_vel: &[Vec2; 22]) {
         if !rt.active {
             return;
         }
+        rt.final_planned_by_substep.push((*planned_pos, *planned_vel));
         let substep = rt.substep;
         let mut substep_infeasible = false;
         for p in rt.records.iter_mut().filter(|p| p.substep == substep) {
@@ -799,21 +813,37 @@ fn s7b0c_s1_finalize_pairs(planned_pos: &[Vec2; 22], planned_vel: &[Vec2; 22]) {
             );
             let d_min = d_min_sq.max(0.0).sqrt();
             p.pair_post_m = d_min;
-            // §4.6 post-correction predicted distance is evaluated at the
-            // horizon-clamped raw t*, not at an out-of-horizon absolute closest
-            // approach. The absolute closest remains report-only in pair_post_m.
-            let rel_p = sub(planned_pos[p.a], planned_pos[p.b]);
-            let rel_v = sub(planned_vel[p.a], planned_vel[p.b]);
-            let t_post = p.pair_t_close_raw_s.clamp(0.0, p.pair_horizon_s);
+            // §4.6 predicted fields are recomputed from the substep's FINAL
+            // planned state after all Gauss-Seidel iterations. The per-iteration
+            // values written by `s7b0c_s1_apply_pair` are provisional; using
+            // them with the final state can miss a final predicted-hard pair.
+            let rel_p = sub(planned_pos[p.b], planned_pos[p.a]);
+            let rel_v = sub(planned_vel[p.b], planned_vel[p.a]);
+            let vv = dot(rel_v, rel_v);
+            let t_raw = if vv <= 1e-18 {
+                0.0
+            } else {
+                -dot(rel_p, rel_v) / vv
+            };
+            let d_close = norm(add(rel_p, scale(rel_v, t_raw)));
+            let h_pair = p.pair_horizon_s;
+            let within = t_raw >= 0.0 && t_raw <= h_pair;
+            let t_post = t_raw.clamp(0.0, h_pair);
             let d_post = norm(add(rel_p, scale(rel_v, t_post)));
+            p.pair_t_close_raw_s = t_raw;
+            p.pair_d_close_pred_m = d_close;
+            p.pair_d_pred_in_horizon_m = d_post;
+            p.pair_within_horizon = within;
+            p.pair_future_predicted =
+                t_raw > h_pair && d_close < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
             p.pair_post_pred_m = d_post;
             p.post_min_m = d_min;
             p.swept_min_m = p.swept_min_m.min(d_min);
             p.pair_below_trigger = d_min + 1e-9 < p.pair_trigger_m;
             let hard_fail = d_min < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
             p.pair_unresolved = d_post < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
-            p.pair_predicted_hard = p.pair_within_horizon
-                && p.pair_d_pred_in_horizon_m < crate::SAME_TEAM_MIN_DIST_M - 1e-9
+            p.pair_predicted_hard = within
+                && d_post < crate::SAME_TEAM_MIN_DIST_M - 1e-9
                 && p.pair_unresolved;
             let material_residual = p.clip_remainder_residual_m
                 > 0.5 * p.required_correction_m.max(1e-6);
@@ -1175,6 +1205,13 @@ fn s7b0c_merge_pair_record(existing: &mut S1PairRecord, record: S1PairRecord) {
     existing.pair_below_trigger |= record.pair_below_trigger;
     existing.post_min_m = existing.post_min_m.min(record.post_min_m);
     existing.swept_min_m = existing.swept_min_m.min(record.swept_min_m);
+    // Keep the latest predicted values; `s7b0c_s1_finalize_pairs` recomputes
+    // them from the final planned state after the last Gauss-Seidel iteration.
+    existing.pair_t_close_raw_s = record.pair_t_close_raw_s;
+    existing.pair_d_close_pred_m = record.pair_d_close_pred_m;
+    existing.pair_d_pred_in_horizon_m = record.pair_d_pred_in_horizon_m;
+    existing.pair_within_horizon = record.pair_within_horizon;
+    existing.pair_future_predicted = record.pair_future_predicted;
 }
 
 #[cfg(all(test))]
@@ -1472,6 +1509,7 @@ fn s7b0c_s1_apply_pair(
         {
             let existing = &mut rt.records[idx];
             s7b0c_merge_pair_record(existing, record);
+            rt.merge_count += 1;
         } else {
             rt.records.push(record);
         }

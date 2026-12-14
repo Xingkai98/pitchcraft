@@ -316,6 +316,63 @@ def main() -> int:
     expect("PROJECTION_EPS 1e-12", A.PROJECTION_EPS_M == 1e-12)
     expect("MATERIAL_PAIR_RESIDUAL 1e-6 report-only", A.MATERIAL_PAIR_RESIDUAL_M == 1e-6)
 
+    # ---- Incomplete drives still carry the 0.60/0.25 path checks ----
+    d_inc = good_drive(
+        complete=False,
+        no_sep_end=0.40,
+        decisions=[good_decision(raw_actual_end_y=34.90, ref_beat_y=34.90)],
+    )
+    g_inc = A.gate8_drive(d_inc)
+    expect("incomplete drive max_abs 0.90 red", not g_inc["pass"])
+    expect("incomplete drive no_sep 0.40 red",
+           any("no_sep" in f for f in g_inc["fails"]))
+    expect("incomplete drive ref path 0.90 red",
+           any("ref_path" in f for f in g_inc["fails"]))
+
+    # ---- Window S1 pairs are gated (pass and red fixtures) ----
+    win_good = {
+        "t": 35.0, "class": "hold", "cleared": False, "segment_ran": True,
+        "zero_rng_ok": True, "min_margin": 0.01, "min_swept": 2.20,
+        "projection_triggers": 0, "constraint_infeasible_count": 0,
+        "endpoint_min_margin": 0.0, "carrier_end_y": 34.05,
+        "carrier_y_aggregate_m": 0.09, "carrier_y_net_m": 0.0,
+        "carrier_share_0_12_count": 1, "carrier_share_0_absorbed_count": 0,
+        "carrier_prediction_pairs": 1, "pair_infeasible": False,
+        "cap_violation": False, "fallback_0_5_count": 0,
+        "pairs": [good_pair(pair_decision_key="0:window0:0-1",
+                            pair_unique_key="0:0-1")],
+    }
+    d_win = good_drive(decisions=[], window_docs=[win_good])
+    expect("window good pair passes G8", A.gate8_drive(d_win)["pass"])
+    expect("window good pair passes S1", A.s1_gate([d_win])["pass"])
+    win_bad = dict(win_good)
+    win_bad["pairs"] = [good_pair(pair_actual_hard=True,
+                                  pair_d_actual_min_m=2.1,
+                                  pair_predicted_hard=True,
+                                  pair_within_horizon=True,
+                                  pair_t_close_raw_s=0.2,
+                                  pair_horizon_s=0.5,
+                                  pair_d_pred_in_horizon_m=2.0,
+                                  pair_post_pred_m=2.0,
+                                  pair_unresolved=True,
+                                  pair_decision_key="0:window0:0-1",
+                                  pair_unique_key="0:0-1")]
+    d_win_bad = good_drive(decisions=[], window_docs=[win_bad])
+    expect("window actual-hard pair red", not A.gate8_drive(d_win_bad)["pass"])
+    expect("window predicted-hard pair red", not A.s1_gate([d_win_bad])["pass"])
+    # Window pairs count into pair_rows/decision rows/unique pairs and merge with
+    # decision pairs by the drive-scoped unique key.
+    win_bad2 = dict(win_good)
+    win_bad2["pairs"] = [good_pair(a=0, b=1, pair_decision_key="0:window0:0-1",
+                                   pair_unique_key="0:0-1")]
+    dec_pair = good_decision(decision_idx=2, pairs=[
+        good_pair(a=0, b=1, pair_decision_key="0:2:0-1", pair_unique_key="0:0-1")])
+    d_mix = good_drive(decisions=[dec_pair], window_docs=[win_bad2])
+    s_mix = A.s1_gate([d_mix])
+    expect("window+decision pair rows count", s_mix["pair_rows"] == 2)
+    expect("window+decision unique merge", s_mix["unique_pairs"] == 1)
+    expect("window+decision decision rows count", s_mix["pair_decision_rows"] == 2)
+
     # ---- Non-accumulation: >=3 consecutive 0.10 m per-decision carrier pushes ----
     accum = []
     for i in range(3):
@@ -444,6 +501,17 @@ def main() -> int:
     for banned in ("ref_no_s1_beat_y", "max_abs_y_no_s1", "max_beatwise_diff_m",
                    "ref_no_s1_replay_ok", "max_abs_y_no_sep + 0.165"):
         expect(f"banned no-S1/relative token absent: {banned}", banned not in src)
+
+    schema = json.load(open(os.path.join(HERE, "schema_v16.json"), encoding="utf-8"))
+    per_seed = set(schema["raw"]["per_seed"])
+    for key in ("stage", "pair_rows", "pair_decision_rows", "trigger_only",
+                "pair_post_pred_m", "window_pair_rows"):
+        expect(f"schema per_seed has {key}", key in per_seed)
+    expect("schema per_pair has window keys",
+           "pair_decision_key" in schema["raw"]["per_pair"]
+           and "pair_unique_key" in schema["raw"]["per_pair"])
+    src = open(os.path.join(HERE, "analyze_s7b0c_v16.py"), encoding="utf-8").read()
+    expect("window pairs gated in analyzer", "for wp in w.get(\"pairs\"" in src)
 
     result = {"assertions": ASSERTIONS, "errors": ERRORS, "ok": not ERRORS}
     out = os.path.join(HERE, "SELFTEST_RESULT.json")

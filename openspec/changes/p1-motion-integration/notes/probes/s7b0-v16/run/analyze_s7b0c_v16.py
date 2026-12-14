@@ -307,6 +307,32 @@ def pair_stop(p):
     return fails
 
 
+def pair_evidence_fails(p):
+    """§4.6 pair STOPs plus remainder sign evidence (decisions and windows)."""
+    fails = list(pair_stop(p))
+    psv = p.get("pre_share_vec_m")
+    raw_req_y = psv[1] if isinstance(psv, list) and len(psv) == 2 else None
+    if finite(raw_req_y) and abs(raw_req_y) > 1e-9:
+        want = -1.0 if raw_req_y > 0 else 1.0
+        if p.get("cap_clipped"):
+            sign = p.get("teammate_y_remainder_sign")
+            if not finite(sign) or sign != want:
+                fails.append("S1 teammate remainder sign not opposite raw carrier request")
+        if p.get("clip_remainder_present"):
+            sign = p.get("clip_remainder_sign")
+            if not finite(sign) or sign != want:
+                fails.append("S1 clip remainder sign not opposite raw carrier request")
+    return fails
+
+
+def pair_counts(p):
+    """Unordered (a,b) and the raw decision/unique keys for counting."""
+    lo, hi = sorted((p.get("a"), p.get("b")))
+    uk = p.get("pair_unique_key") or f"{lo}-{hi}"
+    dk = p.get("pair_decision_key") or uk
+    return lo, hi, dk, uk
+
+
 def layer_closure(dec):
     """Signed report-only closure: carrier layer is carrier_y_net_m, not the unsigned agg."""
     carrier = dec.get("carrier_y_layer_m")
@@ -437,6 +463,8 @@ def gate8_drive(dr):
         agg = w.get("carrier_y_aggregate_m")
         if not finite(agg) or abs(agg) > CARRIER_Y_CAP_M + KIN_EPS:
             win_fails.append("Window G8.4 carrier aggregate")
+        for wp in w.get("pairs", []) or []:
+            win_fails.extend(pair_evidence_fails(wp))
         if finite(w.get("carrier_end_y")) and finite(y_entry):
             win_max_abs = max(win_max_abs, abs(w["carrier_end_y"] - y_entry))
             win_end_y = w["carrier_end_y"]
@@ -446,10 +474,15 @@ def gate8_drive(dr):
         max_abs_y = max(max_abs_y, win_max_abs)
     rel = max_abs_y - max_abs_y_no_sep
     checks = {
-        "end_ok": (not complete) or (finite(end_shot_y) and abs(end_shot_y) <= END_SHOT_Y_MAX + KIN_EPS),
-        "no_sep_ok": (not complete) or (finite(no_sep_end) and abs(no_sep_end) <= NO_SEP_END_MAX + KIN_EPS),
-        "actual_path_ok": (not complete) or (max_abs_y <= MAX_ABS_Y_MAX + KIN_EPS),
-        "ref_path_ok": (not complete) or (max_abs_y_no_sep <= MAX_ABS_Y_MAX + KIN_EPS),
+        # G8.1 end shot-y is a completed-drive check. G8.2 no-sep and the
+        # G8.4/G8.5 path-quality checks apply to every drive's recorded beats,
+        # including incomplete drives (§4.4/§7.2 have no completion exemption).
+        "end_ok": (not complete)
+        or (finite(end_shot_y) and abs(end_shot_y) <= END_SHOT_Y_MAX + KIN_EPS),
+        "no_sep_ok": finite(no_sep_end)
+        and abs(no_sep_end) <= NO_SEP_END_MAX + KIN_EPS,
+        "actual_path_ok": max_abs_y <= MAX_ABS_Y_MAX + KIN_EPS,
+        "ref_path_ok": max_abs_y_no_sep <= MAX_ABS_Y_MAX + KIN_EPS,
     }
     for name, ok in checks.items():
         if not ok:
@@ -505,10 +538,37 @@ def s1_gate(drives):
             for p in dec.get("pairs", []) or []:
                 pair_rows += 1
                 carrier_pairs += 1
-                lo, hi = sorted((p.get("a"), p.get("b")))
-                dk = (drive_idx, dec.get("decision_idx"), lo, hi)
-                uk = (drive_idx, lo, hi)
-                decision_keys.add(dk)
+                lo, hi, dk, uk = pair_counts(p)
+                decision_keys.add(p.get("pair_decision_key")
+                                  or (drive_idx, dec.get("decision_idx"), lo, hi))
+                unique_keys.add(p.get("pair_unique_key") or (drive_idx, lo, hi))
+                if p.get("pair_actual_hard"):
+                    actual_hard.add(p.get("pair_unique_key") or (drive_idx, lo, hi))
+                if p.get("pair_predicted_hard"):
+                    predicted_hard.add(p.get("pair_unique_key") or (drive_idx, lo, hi))
+                if p.get("pair_future_predicted"):
+                    future.add(p.get("pair_unique_key") or (drive_idx, lo, hi))
+                if finite(p.get("carrier_share")) and abs(p["carrier_share"] - CARRIER_SHARE) < 1e-12:
+                    if abs(p.get("carrier_delta_m", [0, 0])[1]) > 1e-12:
+                        real_share += 1
+                elif finite(p.get("carrier_share")) and abs(p["carrier_share"] - 0.5) < 1e-12:
+                    fails.append("S1 0.5 share observed")
+                fails.extend(pair_evidence_fails(p))
+        for w in dr.get("window_docs", []) or []:
+            if not w.get("segment_ran", False):
+                continue
+            fallback += int(w.get("fallback_0_5_count", 0))
+            agg = w.get("carrier_y_aggregate_m")
+            if not finite(agg) or abs(agg) > CARRIER_Y_CAP_M + KIN_EPS:
+                fails.append("S1 Window carrier aggregate cap violation")
+            wpairs = w.get("pairs", []) or []
+            for p in wpairs:
+                pair_rows += 1
+                carrier_pairs += 1
+                lo, hi, _, uk = pair_counts(p)
+                uk = p.get("pair_unique_key") or (drive_idx, "window", lo, hi)
+                decision_keys.add(p.get("pair_decision_key")
+                                  or (drive_idx, "window", w.get("t"), lo, hi))
                 unique_keys.add(uk)
                 if p.get("pair_actual_hard"):
                     actual_hard.add(uk)
@@ -520,29 +580,11 @@ def s1_gate(drives):
                     if abs(p.get("carrier_delta_m", [0, 0])[1]) > 1e-12:
                         real_share += 1
                 elif finite(p.get("carrier_share")) and abs(p["carrier_share"] - 0.5) < 1e-12:
-                    fails.append("S1 0.5 share observed")
-                psv = p.get("pre_share_vec_m")
-                raw_req_y = psv[1] if isinstance(psv, list) and len(psv) == 2 else None
-                if finite(raw_req_y) and abs(raw_req_y) > 1e-9:
-                    want = -1.0 if raw_req_y > 0 else 1.0
-                    if p.get("cap_clipped"):
-                        sign = p.get("teammate_y_remainder_sign")
-                        if not finite(sign) or sign != want:
-                            fails.append("S1 teammate remainder sign not opposite raw carrier request")
-                    if p.get("clip_remainder_present"):
-                        sign = p.get("clip_remainder_sign")
-                        if not finite(sign) or sign != want:
-                            fails.append("S1 clip remainder sign not opposite raw carrier request")
-                fails.extend(pair_stop(p))
-        for w in dr.get("window_docs", []) or []:
-            if not w.get("segment_ran", False):
-                continue
-            fallback += int(w.get("fallback_0_5_count", 0))
-            agg = w.get("carrier_y_aggregate_m")
-            if not finite(agg) or abs(agg) > CARRIER_Y_CAP_M + KIN_EPS:
-                fails.append("S1 Window carrier aggregate cap violation")
-            real_share += int(w.get("carrier_share_0_12_count", 0))
-            carrier_pairs += int(w.get("carrier_prediction_pairs", 0))
+                    fails.append("S1 Window 0.5 share observed")
+                fails.extend(pair_evidence_fails(p))
+            if not wpairs:
+                real_share += int(w.get("carrier_share_0_12_count", 0))
+                carrier_pairs += int(w.get("carrier_prediction_pairs", 0))
     if fallback > 0:
         fails.append("S1 0.5 fallback observed")
     return {
@@ -1126,11 +1168,21 @@ def analyze_docs(docs, forced_docs, other_doc=None):
                 if not sel:
                     stage_stop(f"extension:{cand}:missing selection stratum (pooled x2)")
                 else:
-                    pooled = stage_floors(sel + cand_docs, 2)
+                    pooled_docs = sel + cand_docs
+                    pooled = stage_floors(pooled_docs, 2)
                     report["gates"][stage][cand]["pooled_floors_x2"] = pooled
                     if not pooled["pass"]:
                         for x in pooled["fails"]:
                             stage_stop(f"extension:{cand}:pooled_floor:{x}")
+                    # §4.5: extension G3 is pooled over 6901-6980, not gated
+                    # per stratum.
+                    pooled_ratios = gate3_ratios(
+                        [dr for d in pooled_docs for dr in d.get("drive_docs", [])]
+                    )
+                    pooled_g3 = gate3(pooled_ratios)
+                    report["gates"][stage][cand]["g3_pooled_x2"] = pooled_g3
+                    if not pooled_g3["pass"]:
+                        stage_stop(f"extension:{cand}:G3_pooled_x2")
             if cand == "B16":
                 # G3 direction gate at pilot and selection (extension included).
                 if stage in ("selection", "extension"):

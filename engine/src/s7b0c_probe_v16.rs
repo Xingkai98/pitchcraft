@@ -755,6 +755,32 @@ fn speed_of(m: &MotionState) -> f64 {
     (m.vel_mps.0 * m.vel_mps.0 + m.vel_mps.1 * m.vel_mps.1).sqrt()
 }
 
+fn sign_f64(v: f64) -> f64 {
+    if v > 1e-12 {
+        1.0
+    } else if v < -1e-12 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// Probe-side §4.6 remainder-sign evidence for decision and window pair records.
+fn pair_sign_failure(p: &motion::S1PairRecord) -> bool {
+    let raw_req_y = p.pre_share_vec_m.1;
+    if raw_req_y.abs() <= 1e-9 {
+        return false;
+    }
+    let want = -sign_f64(raw_req_y);
+    if p.cap_clipped && sign_f64(p.teammate_y_remainder_sign) != want {
+        return true;
+    }
+    if p.clip_remainder_present && sign_f64(p.clip_remainder_sign) != want {
+        return true;
+    }
+    false
+}
+
 pub(crate) fn wrap_angle(mut a: f64) -> f64 {
     while a > std::f64::consts::PI {
         a -= 2.0 * std::f64::consts::PI;
@@ -1771,6 +1797,15 @@ pub(crate) struct SeedSummary {
     pub pair_predicted_hard: u64,
     pub pair_future_predicted: u64,
     pub unique_pairs: u64,
+    pub pair_rows: u64,
+    pub pair_decision_rows: u64,
+    pub trigger_only: u64,
+    pub pair_post_pred_m: f64,
+    pub window_pair_rows: u64,
+    pub window_actual_hard: u64,
+    pub window_predicted_hard: u64,
+    pub window_future_predicted: u64,
+    pub pair_sign_failures: u64,
     pub cap_violation: bool,
     pub missing_nominal: bool,
     pub reported_y_mismatch: bool,
@@ -1868,6 +1903,7 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
         g3_p10: f64::NAN,
         g3_p99: f64::NAN,
         per_seed_median: f64::NAN,
+        pair_post_pred_m: f64::NAN,
         ..SeedSummary::default()
     };
     let mut g3_ratios = Vec::new();
@@ -1929,14 +1965,40 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             s.carrier_share_0_absorbed_count += w.carrier_share_0_absorbed_count;
             s.carrier_prediction_pairs += w.carrier_prediction_pairs;
             s.fallback_0_5_count += w.fallback_0_5_count;
-            // Window pair_infeasible is pairing evidence, not a STOP by itself.
+            // Window S1 pair records are part of the §4.6 STOP surface too; they
+            // are counted into the seed pair/unique fields, not only aggregated.
+            let mut window_pairs_seen = std::collections::BTreeSet::new();
+            for p in &w.pairs {
+                s.window_pair_rows += 1;
+                s.pair_rows += 1;
+                let (lo, hi) = if p.a < p.b { (p.a, p.b) } else { (p.b, p.a) };
+                window_pairs_seen.insert((lo, hi));
+                unique_pair_keys.insert((drive_idx, lo, hi));
+                s.window_actual_hard += u64::from(p.pair_actual_hard);
+                s.window_predicted_hard += u64::from(p.pair_predicted_hard);
+                s.window_future_predicted += u64::from(p.pair_future_predicted);
+                s.pair_sign_failures += u64::from(pair_sign_failure(p));
+                s.pair_actual_hard += u64::from(p.pair_actual_hard);
+                s.pair_predicted_hard += u64::from(p.pair_predicted_hard);
+                s.pair_future_predicted += u64::from(p.pair_future_predicted);
+                s.trigger_only += u64::from(
+                    p.pair_infeasible && !p.pair_actual_hard && !p.pair_predicted_hard,
+                );
+                if p.pair_post_pred_m.is_finite()
+                    && (!s.pair_post_pred_m.is_finite()
+                        || p.pair_post_pred_m < s.pair_post_pred_m)
+                {
+                    s.pair_post_pred_m = p.pair_post_pred_m;
+                }
+            }
+            s.pair_decision_rows += window_pairs_seen.len() as u64;
             s.cap_violation |= w.cap_violation;
             if w.carrier_end_y.is_finite() {
                 window_max_abs = window_max_abs.max((w.carrier_end_y - d.y_entry).abs());
             }
         }
         s.max_abs_y = s.max_abs_y.max(window_max_abs);
-        if d.complete && window_max_abs > MAX_ABS_Y_MAX + KIN_EPS {
+        if window_max_abs > MAX_ABS_Y_MAX + KIN_EPS {
             s.g8_max_abs_y_failures += 1;
         }
         // G8.1 uses the last raw_actual_end_y (r2 §4.1); the Window endpoint
@@ -1949,7 +2011,9 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             }
         }
         let no_sep = d.reference.end_y - d.y_entry;
-        if d.complete && no_sep.is_finite() {
+        if no_sep.is_finite() {
+            // G8.2 applies to every drive's recorded beats, not only completed
+            // drives (§4.4/§7.2).
             s.max_no_sep_end = s.max_no_sep_end.max(no_sep.abs());
             if no_sep.abs() > NO_SEP_END_MAX + KIN_EPS {
                 s.g8_nosep_failures += 1;
@@ -1997,6 +2061,20 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             s.pair_predicted_hard += dec.predicted_hard;
             s.pair_future_predicted += dec.future_predicted;
             s.unique_pairs += dec.unique_pairs;
+            s.pair_rows += dec.pair_rows;
+            s.pair_decision_rows += dec.pair_decision_rows;
+            for p in &dec.pairs {
+                s.pair_sign_failures += u64::from(pair_sign_failure(p));
+                s.trigger_only += u64::from(
+                    p.pair_infeasible && !p.pair_actual_hard && !p.pair_predicted_hard,
+                );
+                if p.pair_post_pred_m.is_finite()
+                    && (!s.pair_post_pred_m.is_finite()
+                        || p.pair_post_pred_m < s.pair_post_pred_m)
+                {
+                    s.pair_post_pred_m = p.pair_post_pred_m;
+                }
+            }
             s.cap_violation |= dec.cap_violation;
             s.missing_nominal |= dec.missing_nominal;
             s.reported_y_mismatch |= dec.reported_y_mismatch;
@@ -2006,7 +2084,7 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             s.drive_decisions += 1;
             s.align_transition_failures += u64::from(dec.align_transitions > 4);
             s.turn_phase_failures += u64::from(dec.turn_phase_speed_max > motion::V_EPS + KIN_EPS);
-            if d.complete && (dec.raw_actual_end_y - d.y_entry).abs() > MAX_ABS_Y_MAX + KIN_EPS {
+            if (dec.raw_actual_end_y - d.y_entry).abs() > MAX_ABS_Y_MAX + KIN_EPS {
                 s.g8_max_abs_y_failures += 1;
             }
             for p in &dec.pairs {
@@ -2253,16 +2331,33 @@ fn drive_unique_pairs(d: &DriveRec) -> u64 {
     set.len() as u64
 }
 
+fn stage_of_seed(seed: u64) -> &'static str {
+    match seed {
+        6841..=6843 => "pilot",
+        6801..=6840 => "calibration",
+        6880 => "sentinel",
+        6901..=6940 => "selection",
+        6941..=6980 => "extension",
+        7001..=7200 => "terminal",
+        _ => "unknown",
+    }
+}
+
 fn summary_json(s: &SeedSummary, drives: &[DriveRec]) -> String {
     let mut out = String::new();
     let (probe_commit, probe_tree, manifest) = header_from_env();
+    let stage = std::env::var("S7B0C_V16_STAGE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| stage_of_seed(s.seed).to_string());
     out.push_str(&format!(
-        "{{\"header\":{{\"probe_commit\":{},\"probe_tree\":{},\"manifest\":{},\"schema\":\"v16.1\"}},\"seed\":{},\"candidate\":{},\"drives\":{},\"movement_decisions\":{},\"entries\":{},\"p5a_entries\":{},\"p5b_entries\":{},\"exhausted_entries\":{},\"transient_decisions\":{},\"steady_decisions\":{},\"first_transient_drives\":{},\"cap_drives\":{},\"reachable_entries\":{},\"long_rem_drives\":{},\"zero_crossing_decisions\":{},\"high_lateral_decisions\":{},\"align_only_decisions\":{},\"drive_ticks_used\":{},\"drive_decisions\":{},\"entries_per_drive\":{},\"missing_decision_end\":{},\"missing_ref_beat\":{},\"window_g8_failures\":{},\"open_play_drives\":{},\"pass_caught_drives\":{},\"natural_contacts\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"max_end_shot_y\":{},\"max_no_sep_end\":{},\"max_abs_y\":{},\"max_abs_y_no_sep\":{},\"max_abs_y_minus_no_sep\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"max_carrier_y_aggregate_m\":{},\"pair_infeasible\":{},\"pair_actual_hard\":{},\"pair_predicted_hard\":{},\"pair_future_predicted\":{},\"unique_pairs\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"coordinate_restore_detected\":{},\"kin_failures\":{},\"joint_failures\":{},\"carrier_aggregate_failures\":{},\"sep_guard_failures\":{},\"g8_end_failures\":{},\"g8_nosep_failures\":{},\"g8_max_abs_y_failures\":{},\"g8_max_abs_y_no_sep_failures\":{},\"g8_max_abs_y_no_sep_diag_failures\":{},\"align_transition_failures\":{},\"turn_phase_failures\":{},\"g3_n\":{},\"g3_median\":{},\"g3_p10\":{},\"g3_p99\":{},\"per_seed_median\":{},\"zero_rng_checks\":{},\"zero_rng_violations\":{},\"call_site_violations\":{},\"orphan_decisions\":{},\"boundary_crossings\":{},\"arms_collected\":{},\"raw_files\":{},\"forced_levels_collected\":{},\"drive_docs\":[",
+        "{{\"header\":{{\"probe_commit\":{},\"probe_tree\":{},\"manifest\":{},\"schema\":\"v16.1\"}},\"seed\":{},\"candidate\":{},\"stage\":{},\"drives\":{},\"movement_decisions\":{},\"entries\":{},\"p5a_entries\":{},\"p5b_entries\":{},\"exhausted_entries\":{},\"transient_decisions\":{},\"steady_decisions\":{},\"first_transient_drives\":{},\"cap_drives\":{},\"reachable_entries\":{},\"long_rem_drives\":{},\"zero_crossing_decisions\":{},\"high_lateral_decisions\":{},\"align_only_decisions\":{},\"drive_ticks_used\":{},\"drive_decisions\":{},\"entries_per_drive\":{},\"missing_decision_end\":{},\"missing_ref_beat\":{},\"window_g8_failures\":{},\"open_play_drives\":{},\"pass_caught_drives\":{},\"natural_contacts\":{},\"carrier_prediction_pairs\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"fallback_0_5_count\":{},\"max_end_shot_y\":{},\"max_no_sep_end\":{},\"max_abs_y\":{},\"max_abs_y_no_sep\":{},\"max_abs_y_minus_no_sep\":{},\"max_abs_y_substep\":{},\"max_kin_dy\":{},\"max_sep_push_y\":{},\"max_carrier_y_aggregate_m\":{},\"pair_infeasible\":{},\"pair_actual_hard\":{},\"pair_predicted_hard\":{},\"pair_future_predicted\":{},\"unique_pairs\":{},\"pair_rows\":{},\"pair_decision_rows\":{},\"trigger_only\":{},\"pair_post_pred_m\":{},\"window_pair_rows\":{},\"window_actual_hard\":{},\"window_predicted_hard\":{},\"window_future_predicted\":{},\"pair_sign_failures\":{},\"cap_violation\":{},\"missing_nominal\":{},\"reported_y_mismatch\":{},\"coordinate_restore_detected\":{},\"kin_failures\":{},\"joint_failures\":{},\"carrier_aggregate_failures\":{},\"sep_guard_failures\":{},\"g8_end_failures\":{},\"g8_nosep_failures\":{},\"g8_max_abs_y_failures\":{},\"g8_max_abs_y_no_sep_failures\":{},\"g8_max_abs_y_no_sep_diag_failures\":{},\"align_transition_failures\":{},\"turn_phase_failures\":{},\"g3_n\":{},\"g3_median\":{},\"g3_p10\":{},\"g3_p99\":{},\"per_seed_median\":{},\"zero_rng_checks\":{},\"zero_rng_violations\":{},\"call_site_violations\":{},\"orphan_decisions\":{},\"boundary_crossings\":{},\"arms_collected\":{},\"raw_files\":{},\"forced_levels_collected\":{},\"drive_docs\":[",
         js(&probe_commit),
         js(&probe_tree),
         js(&manifest),
         s.seed,
         js(&s.candidate),
+        js(&stage),
         s.drives,
         s.movement_decisions,
         s.entries,
@@ -2305,6 +2400,15 @@ fn summary_json(s: &SeedSummary, drives: &[DriveRec]) -> String {
         s.pair_predicted_hard,
         s.pair_future_predicted,
         s.unique_pairs,
+        s.pair_rows,
+        s.pair_decision_rows,
+        s.trigger_only,
+        jf(s.pair_post_pred_m),
+        s.window_pair_rows,
+        s.window_actual_hard,
+        s.window_predicted_hard,
+        s.window_future_predicted,
+        s.pair_sign_failures,
         jb(s.cap_violation),
         jb(s.missing_nominal),
         jb(s.reported_y_mismatch),
@@ -2449,7 +2553,7 @@ fn drive_json(drive_idx: usize, d: &DriveRec) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&window_json(w));
+        out.push_str(&window_json(drive_idx, i, w));
     }
     out.push_str("]}");
     out
@@ -2648,7 +2752,7 @@ fn pair_json(p: &motion::S1PairRecord, decision_key: &str, unique_key: &str) -> 
     )
 }
 
-fn window_json(w: &WindowRec) -> String {
+fn window_json(drive_idx: usize, window_idx: usize, w: &WindowRec) -> String {
     let mut out = format!(
         "{{\"t\":{},\"class\":{},\"cleared\":{},\"zero_rng_ok\":{},\"min_margin\":{},\"min_swept\":{},\"projection_triggers\":{},\"constraint_infeasible_count\":{},\"endpoint_min_margin\":{},\"carrier_end_y\":{},\"segment_ran\":{},\"carrier_y_aggregate_m\":{},\"carrier_y_net_m\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"carrier_prediction_pairs\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"fallback_0_5_count\":{},\"pairs\":[",
         jf(w.t),
@@ -2675,7 +2779,10 @@ fn window_json(w: &WindowRec) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&pair_json(p, "window", "window"));
+        let (lo, hi) = if p.a < p.b { (p.a, p.b) } else { (p.b, p.a) };
+        let decision_key = format!("{drive_idx}:window{window_idx}:{lo}-{hi}");
+        let unique_key = format!("{drive_idx}:{lo}-{hi}");
+        out.push_str(&pair_json(p, &decision_key, &unique_key));
     }
     out.push_str("]}");
     out
@@ -2845,6 +2952,7 @@ fn arm_failure_flags(s: &SeedSummary) -> Vec<String> {
     push(s.pair_infeasible, "S1_pair_infeasible");
     push(s.cap_violation, "S1_carrier_cap");
     push(s.fallback_0_5_count > 0, "S1_0.5_fallback");
+    push(s.pair_sign_failures > 0, "S1_remainder_sign");
     push(s.missing_nominal, "missing_nominal");
     push(s.missing_decision_end, "movement_decision_missing_endpoint");
     push(s.window_g8_failures > 0, "Window_G8.4/G8.6");
@@ -4012,6 +4120,270 @@ mod selftests {
                 assert!(p.pair_future_predicted);
             }
         }
+    }
+
+    #[test]
+    fn s7b0c_v16_s1_multiteration_finalize_recomputes_predicted() {
+        // Three close same-team players around the carrier force multiple
+        // Gauss-Seidel pair merges. The predicted t*/d_pred fields must be the
+        // FINAL planned-state values, not the first iteration's.
+        let mut states = [MotionState {
+            pos_m: (50.0, 34.0),
+            vel_mps: (5.0, 0.0),
+            heading: 0.0,
+            mode: MotionMode::Hold,
+        }; 22];
+        states[1].pos_m = (50.0, 36.55);
+        states[2].pos_m = (52.55, 34.0);
+        states[3].pos_m = (48.0, 34.6);
+        for i in 1..4 {
+            states[i].vel_mps = (5.0, 0.0);
+        }
+        let mut targets: [Option<Target>; 22] = [None; 22];
+        for i in 0..4 {
+            targets[i] = Some(Target {
+                pos_m: (states[i].pos_m.0 + 2.5, states[i].pos_m.1),
+            });
+        }
+        let mut active = [false; 22];
+        for i in 0..4 {
+            active[i] = true;
+        }
+        let prec = [true; 22];
+        motion::s7b0c_s1_configure(
+            true,
+            0,
+            CARRIER_SHARE,
+            CARRIER_Y_CAP_STEP_M,
+            CARRIER_Y_CAP_M,
+            None,
+        );
+        let _ = motion::integrate_substeps_masked_ex_flags(
+            &mut states,
+            DECISION_DT,
+            &targets,
+            &active,
+            &prec,
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            true,
+            motion::SolverSegmentFlags {
+                probe_carrier: 0,
+                carrier_precision: true,
+            },
+        );
+        let s1 = motion::s7b0c_s1_take_decision_state();
+        motion::s7b0c_s1_clear();
+        assert!(s1.records.len() >= 3, "three carrier pairs expected");
+        assert!(
+            s1.merge_count > 0,
+            "multi-iteration fixture must merge pair records"
+        );
+        for p in &s1.records {
+            let (fin_pos, fin_vel) = s1
+                .final_planned_by_substep
+                .get(p.substep)
+                .expect("final planned state for substep");
+            let rel_p = (
+                fin_pos[p.b].0 - fin_pos[p.a].0,
+                fin_pos[p.b].1 - fin_pos[p.a].1,
+            );
+            let rel_v = (
+                fin_vel[p.b].0 - fin_vel[p.a].0,
+                fin_vel[p.b].1 - fin_vel[p.a].1,
+            );
+            let vv = rel_v.0 * rel_v.0 + rel_v.1 * rel_v.1;
+            let t_raw = if vv <= 1e-18 {
+                0.0
+            } else {
+                -(rel_p.0 * rel_v.0 + rel_p.1 * rel_v.1) / vv
+            };
+            let d_close = {
+                let x = rel_p.0 + rel_v.0 * t_raw;
+                let y = rel_p.1 + rel_v.1 * t_raw;
+                (x * x + y * y).sqrt()
+            };
+            let t_post = t_raw.clamp(0.0, p.pair_horizon_s);
+            let d_post = {
+                let x = rel_p.0 + rel_v.0 * t_post;
+                let y = rel_p.1 + rel_v.1 * t_post;
+                (x * x + y * y).sqrt()
+            };
+            assert!((p.pair_t_close_raw_s - t_raw).abs() < 1e-12);
+            assert!((p.pair_d_close_pred_m - d_close).abs() < 1e-12);
+            assert!((p.pair_d_pred_in_horizon_m - d_post).abs() < 1e-12);
+            assert_eq!(
+                p.pair_within_horizon,
+                t_raw >= 0.0 && t_raw <= p.pair_horizon_s
+            );
+        }
+    }
+
+    #[test]
+    fn s7b0c_v16_window_rec_pair_gate_and_unique_keys() {
+        fn window_with(pairs: Vec<motion::S1PairRecord>) -> WindowRec {
+            WindowRec {
+                t: 35.0,
+                class: "hold".to_string(),
+                cleared: false,
+                rng_before_segment: 0,
+                rng_after_segment: 0,
+                zero_rng_ok: true,
+                shared_calls_delta: 1,
+                beats_delta: 1,
+                legacy_emits_delta: 0,
+                min_margin: 0.01,
+                min_swept: 2.20,
+                projection_triggers: 0,
+                constraint_infeasible_count: 0,
+                endpoint_min_margin: 0.0,
+                carrier_end_y: 34.05,
+                segment_ran: true,
+                carrier_y_aggregate_m: 0.09,
+                carrier_y_net_m: 0.0,
+                carrier_share_0_12_count: 1,
+                carrier_share_0_absorbed_count: 0,
+                carrier_prediction_pairs: pairs.len() as u64,
+                pair_infeasible: false,
+                cap_violation: false,
+                fallback_0_5_count: 0,
+                pairs,
+                ..WindowRec::default()
+            }
+        }
+        let good = motion::S1PairRecord {
+            a: 0,
+            b: 1,
+            pair_t_close_raw_s: 0.2,
+            pair_horizon_s: 0.4,
+            pair_d_close_pred_m: 2.6,
+            pair_d_pred_in_horizon_m: 2.6,
+            pair_d_actual_min_m: 2.6,
+            pair_post_pred_m: 2.6,
+            pair_within_horizon: true,
+            pre_share_vec_m: (0.0, -0.02),
+            carrier_share: CARRIER_SHARE,
+            carrier_delta_m: (0.0, 0.001),
+            ..Default::default()
+        };
+        let mut d_ok = DriveRec::default();
+        d_ok.y_entry = 34.0;
+        d_ok.entry = true;
+        d_ok.complete = true;
+        d_ok.window_recs.push(window_with(vec![good.clone()]));
+        let s_ok = build_summary(
+            1,
+            Candidate::A16,
+            &Collector {
+                seed: 1,
+                drives: vec![d_ok.clone()],
+                ..Collector::default()
+            },
+        );
+        assert_eq!(s_ok.window_pair_rows, 1);
+        assert_eq!(s_ok.window_actual_hard, 0);
+        assert_eq!(s_ok.window_predicted_hard, 0);
+        assert_eq!(s_ok.pair_rows, 1);
+        assert_eq!(s_ok.pair_decision_rows, 1);
+        // Red window pair: actual/predicted hard must reach the seed counters.
+        let mut bad = good.clone();
+        bad.pair_actual_hard = true;
+        bad.pair_predicted_hard = true;
+        bad.pair_unresolved = true;
+        bad.pair_infeasible = true;
+        let mut d_bad = DriveRec::default();
+        d_bad.y_entry = 34.0;
+        d_bad.entry = true;
+        d_bad.complete = true;
+        d_bad.window_recs.push(window_with(vec![bad]));
+        let s_bad = build_summary(
+            2,
+            Candidate::A16,
+            &Collector {
+                seed: 2,
+                drives: vec![d_bad],
+                ..Collector::default()
+            },
+        );
+        assert_eq!(s_bad.window_pair_rows, 1);
+        assert_eq!(s_bad.window_actual_hard, 1);
+        assert_eq!(s_bad.window_predicted_hard, 1);
+        assert!(s_bad.pair_actual_hard >= 1);
+        assert!(s_bad.pair_predicted_hard >= 1);
+        // Window remainder-sign red fixture (raw carrier request is -y).
+        let mut signbad = good.clone();
+        signbad.cap_clipped = true;
+        signbad.teammate_y_remainder_sign = -1.0; // want +1
+        let mut d_sign = DriveRec::default();
+        d_sign.y_entry = 34.0;
+        d_sign.entry = true;
+        d_sign.complete = true;
+        d_sign.window_recs.push(window_with(vec![signbad]));
+        let s_sign = build_summary(
+            3,
+            Candidate::A16,
+            &Collector {
+                seed: 3,
+                drives: vec![d_sign],
+                ..Collector::default()
+            },
+        );
+        assert_eq!(s_sign.pair_sign_failures, 1);
+        // Window unique keys are drive-scoped, not the literal "window".
+        std::env::set_var("S7B0C_V16_PROBE_COMMIT", "c");
+        std::env::set_var("S7B0C_V16_PROBE_TREE", "t");
+        std::env::set_var("S7B0C_V16_MANIFEST", "m");
+        let json = summary_json(&s_ok, &[d_ok]);
+        assert!(
+            json.contains("\"pair_decision_key\":\"0:window0:0-1\""),
+            "window pair decision key must be unique: {json}"
+        );
+        assert!(
+            json.contains("\"pair_unique_key\":\"0:0-1\""),
+            "window pair unique key must be drive-scoped"
+        );
+        assert!(!json.contains("\"pair_decision_key\":\"window\""));
+        std::env::remove_var("S7B0C_V16_PROBE_COMMIT");
+        std::env::remove_var("S7B0C_V16_PROBE_TREE");
+        std::env::remove_var("S7B0C_V16_MANIFEST");
+    }
+
+    #[test]
+    fn s7b0c_v16_incomplete_drive_path_checks() {
+        let mut d = DriveRec::default();
+        d.y_entry = 34.0;
+        d.entry = true;
+        d.complete = false;
+        d.reference.end_y = 34.40; // no_sep_end 0.40
+        d.reference.beat_y = vec![34.90];
+        let mut dec = DecisionRec::default();
+        dec.movement = true;
+        dec.has_end = true;
+        dec.decision_idx = 2;
+        dec.raw_actual_end_y = 34.90;
+        dec.ref_beat_y = 34.90;
+        dec.sep_push_y_pre_exemption = 0.0;
+        dec.pair_rows = 0;
+        dec.unique_pairs = 0;
+        d.decisions.push(dec);
+        let s = build_summary(
+            1,
+            Candidate::A16,
+            &Collector {
+                seed: 1,
+                drives: vec![d],
+                ..Collector::default()
+            },
+        );
+        assert_eq!(s.g8_nosep_failures, 1, "no_sep applies to incomplete drives");
+        assert!(
+            s.g8_max_abs_y_failures >= 1,
+            "actual path applies to incomplete drives"
+        );
+        assert!(
+            s.g8_max_abs_y_no_sep_failures >= 1,
+            "reference path applies to incomplete drives"
+        );
+        assert_eq!(s.g8_end_failures, 0, "G8.1 remains completed-drive only");
     }
 
     #[test]

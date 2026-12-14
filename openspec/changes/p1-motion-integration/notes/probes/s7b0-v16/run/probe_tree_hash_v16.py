@@ -29,6 +29,7 @@ EXCLUDE_PREFIXES = (
     "engine/target/",
     "node_modules/",
     ".git/",
+    "__pycache__/",
     "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16/run/results/",
     "openspec/changes/p1-motion-integration/notes/probes/s7b0-v16-results/",
 )
@@ -73,7 +74,10 @@ def main() -> int:
         for rel_root in ROOTS:
             base = os.path.join(root, rel_root)
             for dirpath, dirnames, filenames in os.walk(base):
-                dirnames[:] = [d for d in dirnames if d not in (".git", "target", "node_modules")]
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d not in (".git", "target", "node_modules", "__pycache__")
+                ]
                 for fn in filenames:
                     rel = os.path.relpath(os.path.join(dirpath, fn), root)
                     if wanted(rel):

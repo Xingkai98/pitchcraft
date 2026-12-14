@@ -9,7 +9,7 @@
       "schema": "v16.1"
     },
     "per_seed": [
-      "header", "seed", "candidate", "drives", "movement_decisions", "entries",
+      "header", "seed", "candidate", "stage", "drives", "movement_decisions", "entries",
       "p5a_entries", "p5b_entries", "exhausted_entries", "transient_decisions",
       "steady_decisions", "first_transient_drives", "cap_drives",
       "reachable_entries", "long_rem_drives", "zero_crossing_decisions",
@@ -22,7 +22,10 @@
       "max_abs_y_minus_no_sep", "max_abs_y_substep", "max_kin_dy",
       "max_sep_push_y", "max_carrier_y_aggregate_m", "pair_infeasible",
       "pair_actual_hard", "pair_predicted_hard", "pair_future_predicted",
-      "unique_pairs", "cap_violation", "missing_nominal", "reported_y_mismatch",
+      "unique_pairs", "pair_rows", "pair_decision_rows", "trigger_only",
+      "pair_post_pred_m", "window_pair_rows", "window_actual_hard",
+      "window_predicted_hard", "window_future_predicted", "pair_sign_failures",
+      "cap_violation", "missing_nominal", "reported_y_mismatch",
       "coordinate_restore_detected",
       "kin_failures", "joint_failures", "carrier_aggregate_failures",
       "sep_guard_failures", "g8_end_failures", "g8_nosep_failures",
