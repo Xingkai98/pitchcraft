@@ -1,0 +1,23 @@
+{
+  "absorb_ok": true,
+  "actual_hard": false,
+  "align_active": true,
+  "carrier_pairs": 1,
+  "decisions": 6,
+  "end_shot_y": 0.04617983510915025,
+  "level": 0.7,
+  "max_abs_y": 0.04617983510915025,
+  "max_abs_y_minus_no_sep": 0.012881425148400183,
+  "max_abs_y_no_sep": 0.033298409960750064,
+  "max_carrier_y_aggregate_m": 0.005118574851596475,
+  "max_k_i": 0.43859533218399804,
+  "max_kin_dy": 0.033298409960750064,
+  "max_sep_push_y": 0.005118574851600499,
+  "no_sep_end": 0.033298409960750064,
+  "other_player_y_m": -0.03753621557837814,
+  "pass": true,
+  "predicted_hard": false,
+  "prediction_clipped": false,
+  "turn_phase_speed_max": 0,
+  "v_des_zero_while_misaligned": true
+}

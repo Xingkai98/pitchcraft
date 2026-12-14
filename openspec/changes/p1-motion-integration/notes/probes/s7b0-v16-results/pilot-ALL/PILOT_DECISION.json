@@ -1,0 +1,71 @@
+{
+  "analysis_status": "cargo_failed",
+  "analysis_stop": [
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.no_sep_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.no_sep_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.no_sep_ok",
+    "pilot:A16:G8.no_sep_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.no_sep_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G8.actual_path_ok",
+    "pilot:A16:G8.end_ok",
+    "pilot:A16:G3 pooled n=331 p10=0.0",
+    "pilot:A16:seed 6841: coordinate_restore_detected",
+    "pilot:A16:seed 6842: coordinate_restore_detected",
+    "pilot:A16:seed 6843: coordinate_restore_detected"
+  ],
+  "collection": {
+    "pilot": {
+      "arms": [
+        "A16",
+        "B16",
+        "C16",
+        "M1_C",
+        "M1_cap",
+        "M1_damp",
+        "M1_s0"
+      ],
+      "arms_collected": 7,
+      "forced_levels_collected": 6,
+      "ok": true,
+      "raw_files": 21
+    }
+  },
+  "no_mechanism_pass_claimed": true,
+  "pilot_floors": {
+    "carrier_pairs": 1588,
+    "fails": [],
+    "natural_contacts": 636,
+    "pass": true,
+    "real_share": 1587,
+    "stop_candidate": "A16"
+  },
+  "schema": "v16.1",
+  "stage": "pilot",
+  "status": {
+    "T_forced_s": 0.001675,
+    "analysis_status": "cargo_failed",
+    "analyze_exit": 0,
+    "arm_count": 7,
+    "build_raw_exit": 0,
+    "cargo_exit": 101,
+    "collection_ok": true,
+    "exit": 4,
+    "failure_preserved": true,
+    "forced_count": 6,
+    "forced_levels_collected": 6,
+    "gate_allowed": false,
+    "gate_stop_count": 19,
+    "raw_count": 21,
+    "raw_status": "complete",
+    "runtime_seconds": 104,
+    "stage": "pilot"
+  }
+}
