@@ -200,6 +200,8 @@
 
 - [ ] 6.37 **S7b v15.1 probe freeze 签收 + pilot 6881–6883（2026-12-14）**：`notes/s7b0c-probe-freeze-signoff.md`；`PROBE_COMMIT=7c8c7ce`、`FREEZE_COMMIT=c27f3c9`、`MANIFEST=07cc89a5…`、`PROBE_TREE=391ac6ae…`；code APPROVE / evidence PASS；26 Rust/133 Python/22 identity；freshness 6801–7200 USE=0。Pilot 只在 fresh worktree at c27f3c9、结果移出 PROBE_TREE；STOP 只对 A″/C″ mechanism/G3/G8，A1/A2/A3-alone/ablations report-only，B″ 仅 G3 负对照方向。Residual：self-test seeds1/3 predicted hard pair infeasibility；pilot 复发即 mechanism STOP，不 waiver。**6.37 不勾选；calibration/selection/terminal 未开始。**
 
+- [ ] 6.38 **S7b v15.1 pilot STOP（6881–6883，2026-12-14）**：`notes/s7b0c-pilot-stopped.md`；`notes/probes/s7b0-v15-results/pilot/`（`PILOT_DECISION_SHA256=de3c525c…`）。只跑 6881–6883/A″；冻结测试在 A″ assert 内 panic，C″/B″/ablations 未跑（pilot-test 缺陷）。A″ fail：G8.3 kin 13（worst 0.158）、G8.4 joint 7、G8.5 max_abs_y 0.753>0.60、S1 16 pair_infeasible、G3 per-seed 6882 p10=0.161（pooled 0.9996）；G8.1/G8.2/G8.4 agg/G8.6 pass。按 §7.3 run-level STOP；无 calibration/selection/terminal、无调参/waiver。6881–6883 consumed；下一步 2–3 意见→v16 机制/门/pilot-test 修订或 scope 决策。**6.38 不勾选。**
+
 ## 7. 收尾
 
 - [ ] 7.1 更新 #170 与本 change 的 design 批准记录
