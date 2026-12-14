@@ -5,16 +5,16 @@
 - **Design freeze**: `V13_FREEZE_COMMIT=d16b867`; v15.1 bytes unchanged
   (`a6f93662…`); sign-off `f8a3545d…`; process errata
   `notes/s7b-prereg-v15.1-freeze-errata.md` (`e2874dd8…`).
-- **Probe freeze**: clean `V13_PROBE_COMMIT` = **`ad96dc5`**
-  (`ad96dc5cf97028c8a65b8a9e199d92bd2a90413f`).
+- **Probe freeze**: clean `V13_PROBE_COMMIT` = **`288c7d0`**
+  (`288c7d0ad00a85d167b2557a376f949921e66d0b`).
 - **PROBE_TREE_SHA256** =
-  `f7705faa76915dc29c2f1decf6aca60612b022462adaa73acb24d459394356ed`
+  `4eb89ce2298b0bb75d120369fd8abb18f37b1551e07ae12e8a28038ac9d057e2`
   (167 files at `PROBE_COMMIT`; detached manifest; excludes MANIFEST.md /
   FREEZE.json / PROBE_TREE_SHA256.txt).
 - **MANIFEST**: `notes/probes/s7b0-v15/MANIFEST.md`, `MANIFEST_SHA256` =
-  **`599de579c2e22822a6e1bf29bf7efde7002e985b1e1d015a9b2340ad2cfd659e`**
+  **`384123f038e4adb1c7c75775efdd9f7e07e9dffbf7f5a0831340b607d6622da1`**
   (detached; not inside `PROBE_TREE_SHA256`).
-- **FREEZE_JSON_SHA256** = **`c416319b4cf0e6b411c02553837ef9fd75eba463ed1be43b54f9f16a9a587e4e`**
+- **FREEZE_JSON_SHA256** = **`5955dc77e6ff45198475af680973121b5224c21fdc8781f9c407e71ba58e2f7f`**
   (`run/FREEZE.json`; its `manifest` field equals `MANIFEST_SHA256`).
 - **FREEZE_COMMIT** = the commit containing this record, the manifest,
   `run/FREEZE.json`, and the v15.1 freeze errata, immediately after
@@ -24,25 +24,25 @@
 
 | hash | value |
 |---|---|
-| `ANALYZER_SHA256` = `GATES_SHA256` | `2915aa83ad7e1abbe114233da2ec58facacabee3c0b7c8866ec39508b6e23ce5` |
-| `GATE_SELFTEST_SHA256` | `46706332c7c565a58bda0c7650203d7de8ef0ddc391204bb14ecdc8672aa2ded` |
-| `SELFTEST_RESULT_SHA256` | `625d804e4bf56b9fa4a6a4edbd92d1bb1a9c96fcb842abb6c2835c968d86410b` |
+| `ANALYZER_SHA256` = `GATES_SHA256` | `caf430872052a907af71b5618c4e630831f3c944ec316d63d2565d5ad7b9d6ef` |
+| `GATE_SELFTEST_SHA256` | `a4a19b05cb17af011db092646318f1314ed69915b520709f76b789311c3aed40` |
+| `SELFTEST_RESULT_SHA256` | `011ba59052e60c02dc8c362b82e1abf19902c9a9f270520faa05b598a60877f4` |
 | `SEEDS_SHA256` | `4689de7b71e58c59701efebc74cd4e26984043f5b785b02ac24e2677c261b531` |
 | `CANDIDATES_SHA256` | `a6ae3a6c32ae8b0ebdde78a754a9f6ac40e077c7fcbbabfd418e1bfc771d133f` |
-| `FRESHNESS_V15_SHA256` | `5b281b1b5c47422058441c0aac5c321c63593a3b761a2553ff604ea539b44d0b` |
+| `FRESHNESS_V15_SHA256` | `a1751830e4f3a29cc0921cb79a52f962152f2429f03a43630c17082c6d4571aa` |
 | `SCAN_SCRIPT_SHA256` | `860800035119dda47c371a6b23598a2c65284ec3b675d4973bc694c360d8898b` |
-| `DEFINITION_PATHS_SHA256` | `9f9a1636df30a8a2e938a676784d14a006d8a2a3a4b7d78b919b8e702332df03` |
+| `DEFINITION_PATHS_SHA256` | `d8ee694f07daf9d8a2f914d03bc9a384321ee22e20f58a777c73a4f5d3a5c62a` |
 | `NEGATIVE_CONTROLS_SHA256` | `650f4bb197c71823e5ad50a6ee175670cbd17a5d87ff082a3037075c2b9d0198` |
-| `INDEPENDENT_SCAN_SHA256` | `dfc0a26a6c9176a6025b1826bfe1559f7413774b5f13c664d50a8f1630c5ff91` |
+| `INDEPENDENT_SCAN_SHA256` | `eece4d285c0f3bfc0cb2c86de3a0d68676dd870c9edab4696b31794cdf839620` |
 | `PATH_IDENTITY_SHA256` | `1ceffe92453eb44b510d6432f29aed5ff2cb9d2cc5c4003adcd25b349437c2c1` |
 | `RUNTIME_BUDGET_SHA256` | `25e43b1abb6d3e5073c910322e201bcedfcc64e92296523714864e6fae815a9d` |
 | `DEFAULT_BUILD_STREAM_SHA256` | `ca4d886ceca7998b8a0f1b149e0c3580e30c5f79bf1a81b916f4148e83512837` |
-| `IDENTITY_EVIDENCE_SHA256` | `04f24f9fc2ea16233715a49545afd00856846f053f5753428921ba5dd307fc2d` |
-| `SCHEMA_SHA256` | `a2098c1c9f78804ab5700e8108eed2f34d28ddc20c28f863b9ba037ebc485f8c` |
+| `IDENTITY_EVIDENCE_SHA256` | `34f491c647f729b8ba7660ff66d9fb763c4b6e475d4898bc0dd4949e19e7521b` |
+| `SCHEMA_SHA256` | `282cb5257110eb8800d3421463aaf7ee3987edb69acfe2e488d8f4ca958d7527` |
 | `BUILD_RAW_SHA256` | `6931195b7117f3c53bce1766e9e2ae422d070ddcdddfa981790e985d2306527f` |
 | `RUN_STAGE_SHA256` | `9903295d680d7056415681b501b43a9e8803baef091b3d4864c17e22cf60e99a` |
-| `PROBE_HOOK_SHA256` | `980b19753cda6e07a4dd2cc303ff9555f13c11b41895b6d30011c2afd6d7bbdb` |
-| `MOTION_PROBE_SHA256` | `33d6be216c1c6334825b32452e68532bf303f9c32b1dffe8c4a9e2aae8b80f27` |
+| `PROBE_HOOK_SHA256` | `81e0b92d6acb82f41396e3c44b964c7896fc249bd532a29951192d995960a635` |
+| `MOTION_PROBE_SHA256` | `38b56ae439eee0cd42eaa6bea2f8998803df4f00799dc2a1eefe73083a452a34` |
 | `LIB_PROBE_SHA256` | `8a7fd78926a2b8d646aa46d7ecd2ef95f153ec2a48c6fe0c6785edf1aef27bc2` |
 
 ## Review-BLOCK resolution
@@ -80,17 +80,31 @@
 
 - **Default Off identity**: 22/22 `s7b0a_*` tests pass; default event stream
   equals `a777521` on 8 S3C seeds (5400 s) + seed42/300 s + seed401/5400 s.
-- **Probe self-test/mutations**: 24/24 Rust tests pass; Python gate self-test
-  119 assertions / 0 errors. G3 proxy exact; P5b/S1/Window/G8.6/floors/stage
+- **Probe self-test/mutations**: 25/25 Rust tests pass; Python gate self-test
+  128 assertions / 0 errors. G3 proxy exact; P5b/S1/Window/G8.6/floors/stage
   tests green.
 - **Production**: `cargo check --lib` PASS; stripped-source hash unchanged
   (`9f7c0753…`); `ShotSetupMode::Off` default; no production default-on change.
 - **Freshness**: main `FILES_SCANNED=2400`, `HITS_USE=0`,
-  `HITS_DEFINITION=111`, `HITS_SOURCE_RANGE=12`; independent `FILES_SCANNED=2401`,
+  `HITS_DEFINITION=112`, `HITS_SOURCE_RANGE=12`; independent `FILES_SCANNED=2401`,
   `INDEPENDENT_USE=0`; positive controls 6/6, negatives absent.
 - **Zero seeds**: no pilot 6881–6883, calibration 6801–6840/6880, selection
   6901–6940, extension 6941–6980, or terminal 7001–7200 seed ran. No push; main
   tree `/root/code/pitchcraft` untouched.
+
+## Third review-block fixes
+
+- S1 sign gate uses `pre_share_vec_m[1]` (raw carrier-y request), not the
+  composite `carrier_y_requested_m`; seed3-pair83 (pre_share_y=-0.00352,
+  composite=+0.0001405, correct sign +1) is clean. Merge preserves coherent
+  cap/clip remainder signs when a later iteration has a zero remainder.
+- Window end shot-y uses the last `segment_ran` Window endpoint; a later
+  shot-clear record (segment_ran=false) cannot fall back to the movement
+  endpoint. Hold 34.5 -> shot clear is 0.5 > 0.30 red.
+- B″ is G3-only in pilot/selection/extension; its G8/S1/population/floors are
+  report-only. Synthetic B fixtures cover pilot and selection scopes.
+- Window records carry S1 carrier aggregate/pair_infeasible/0.12 counters and
+  pairs; G8.4/S1/window floors include Window evidence; Window hold S1 fixture.
 
 ## Evidence dispositions (F3/F4/results; no frozen hashes changed)
 
