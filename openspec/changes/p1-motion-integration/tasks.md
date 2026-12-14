@@ -198,6 +198,8 @@
 
 - [ ] 6.36 **S7b v15.1 design freeze（2026-12-14）**：`notes/s7b-prereg-v15.1.md`（sha `a6f93662…`；base code `a12daec`/`5ee42ee`、engine behavior `a777521`；changelog `notes/s7b-prereg-v15.1-changelog.md`；签收 `notes/s7b-prereg-v15.1-signoff.md`）。v15.1 supersedes v12/v13/v14 作为 S7b active contract；v12 bytes 不变（annotated `84c00380…` 仅 pre-v15.1 快照）。三 lens PASS：mechanism/gate v15.1、process v15。设计：A″/A3+S1、C″/C1+precision=true、B″ 负对照；gate-8 拆 end shot-y 0.30 / no-sep 0.25 / K_i max-form / sep 0.80 guard / carrier agg 0.10 / max_abs_y 0.60；G3 band 4.203125、no-exclusion 0.9737 gate of record、C″ 重测；fresh pilot 6881–6883、calibration 6801–6840+6880、selection 6901–6940、extension 6941–6980、terminal 7001–7200、7201–7500 reserved。**Design freeze 只含设计 artifacts；probe freeze（fresh probe/hook/decomposition/analyzer/self-test/manifest/hashes）与 pilot 下一步。6.36 不勾选；S7b-engine/viewer 未开始。**
 
+- [ ] 6.37 **S7b v15.1 probe freeze 签收 + pilot 6881–6883（2026-12-14）**：`notes/s7b0c-probe-freeze-signoff.md`；`PROBE_COMMIT=7c8c7ce`、`FREEZE_COMMIT=c27f3c9`、`MANIFEST=07cc89a5…`、`PROBE_TREE=391ac6ae…`；code APPROVE / evidence PASS；26 Rust/133 Python/22 identity；freshness 6801–7200 USE=0。Pilot 只在 fresh worktree at c27f3c9、结果移出 PROBE_TREE；STOP 只对 A″/C″ mechanism/G3/G8，A1/A2/A3-alone/ablations report-only，B″ 仅 G3 负对照方向。Residual：self-test seeds1/3 predicted hard pair infeasibility；pilot 复发即 mechanism STOP，不 waiver。**6.37 不勾选；calibration/selection/terminal 未开始。**
+
 ## 7. 收尾
 
 - [ ] 7.1 更新 #170 与本 change 的 design 批准记录
