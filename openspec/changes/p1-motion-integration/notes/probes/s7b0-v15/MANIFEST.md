@@ -17,13 +17,13 @@
 ## PROBE_COMMIT / tree hashes
 
 - `PROBE_COMMIT` = `V13_PROBE_COMMIT` =
-  `288c7d0ad00a85d167b2557a376f949921e66d0b` (`288c7d0`; clean tree).
+  `6e0bd6fbb9e426bb3df651c1142c70570aad61bf` (`6e0bd6f`; clean tree).
 - `PROBE_TREE_SHA256` =
-  `4eb89ce2298b0bb75d120369fd8abb18f37b1551e07ae12e8a28038ac9d057e2`
+  `05569c2bfc464fad5abc220112f9aecdc40ad33bf5dabcfc07322418a8002c67`
   over 167 files: sorted `relative_path \0 sha256(file) \n` at `PROBE_COMMIT`
   under `engine/` and `openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/`,
   excluding `MANIFEST.md`, `FREEZE.json`, and `PROBE_TREE_SHA256.txt`;
-  reproducible with `run/probe_tree_hash.py --root . --commit 288c7d0…`.
+  reproducible with `run/probe_tree_hash.py --root . --commit 6e0bd6f…`.
 - `MANIFEST_SHA256` = **separate**, recorded in
   `notes/s7b0c-probe-freeze.md` (detached manifest).
 - `FREEZE_COMMIT` = the commit containing this manifest, `FREEZE.json`, the
@@ -47,28 +47,28 @@
 |---|---|
 | `run/seed_lists.json` (`SEEDS_SHA256`) | `4689de7b71e58c59701efebc74cd4e26984043f5b785b02ac24e2677c261b531` |
 | `run/candidates.json` (`CANDIDATES_SHA256`) | `a6ae3a6c32ae8b0ebdde78a754a9f6ac40e077c7fcbbabfd418e1bfc771d133f` |
-| `run/schema.json` (`SCHEMA_SHA256`) | `282cb5257110eb8800d3421463aaf7ee3987edb69acfe2e488d8f4ca958d7527` |
-| `run/analyze_s7b0c.py` (`ANALYZER_SHA256` = `GATES_SHA256`) | `caf430872052a907af71b5618c4e630831f3c944ec316d63d2565d5ad7b9d6ef` |
-| `run/selftest_s7b0c.py` (`GATE_SELFTEST_SHA256`) | `a4a19b05cb17af011db092646318f1314ed69915b520709f76b789311c3aed40` |
-| `run/SELFTEST_RESULT.json` (`SELFTEST_RESULT_SHA256`) | `011ba59052e60c02dc8c362b82e1abf19902c9a9f270520faa05b598a60877f4` |
+| `run/schema.json` (`SCHEMA_SHA256`) | `40c766a581c56fe30761949598ad8d506302cb4c624866d278357f0f67257801` |
+| `run/analyze_s7b0c.py` (`ANALYZER_SHA256` = `GATES_SHA256`) | `752e78ffe7a3e313fdd96010930f6c46ebc04de4b2fa2e2955bcc02ae0941a1f` |
+| `run/selftest_s7b0c.py` (`GATE_SELFTEST_SHA256`) | `bd1c786443b3fdab1d8791d3bb174c7117384dbd3cdf2b40b9848d5fbe443f6e` |
+| `run/SELFTEST_RESULT.json` (`SELFTEST_RESULT_SHA256`) | `36d9a544edc7f20c0aafb04b91b0815a552e7490493aa271d778ab4b682ae426` |
 | `run/build_raw.py` (`BUILD_RAW_SHA256`) | `6931195b7117f3c53bce1766e9e2ae422d070ddcdddfa981790e985d2306527f` |
 | `run/run_stage.sh` (`RUN_STAGE_SHA256`) | `9903295d680d7056415681b501b43a9e8803baef091b3d4864c17e22cf60e99a` |
 | `run/seed_context_scan.py` (`SCAN_SCRIPT_SHA256`) | `860800035119dda47c371a6b23598a2c65284ec3b675d4973bc694c360d8898b` |
-| `run/DEFINITION_PATHS.json` (`DEFINITION_PATHS_SHA256`) | `d8ee694f07daf9d8a2f914d03bc9a384321ee22e20f58a777c73a4f5d3a5c62a` |
+| `run/DEFINITION_PATHS.json` (`DEFINITION_PATHS_SHA256`) | `967bc6e8313fef4ba0081c48c640ca893c2bcd67a1d3fe2f50e39ea17a1eef3f` |
 | `run/NEGATIVE_CONTROLS.json` (`NEGATIVE_CONTROLS_SHA256`) | `650f4bb197c71823e5ad50a6ee175670cbd17a5d87ff082a3037075c2b9d0198` |
-| `run/FRESHNESS_SCAN.txt` (`FRESHNESS_V15_SHA256`) | `a1751830e4f3a29cc0921cb79a52f962152f2429f03a43630c17082c6d4571aa` |
+| `run/FRESHNESS_SCAN.txt` (`FRESHNESS_V15_SHA256`) | `c9047abe928e380137410d3c14c46562ba02a4b8db1e8a2683f94eef59d6b2cf` |
 | `run/INDEPENDENT_SCAN.txt` (`INDEPENDENT_SCAN_SHA256`) | `eece4d285c0f3bfc0cb2c86de3a0d68676dd870c9edab4696b31794cdf839620` |
 | `run/PATH_IDENTITY.json` (`PATH_IDENTITY_SHA256`) | `1ceffe92453eb44b510d6432f29aed5ff2cb9d2cc5c4003adcd25b349437c2c1` |
 | `run/runtime_budget.json` (`RUNTIME_BUDGET_SHA256`) | `25e43b1abb6d3e5073c910322e201bcedfcc64e92296523714864e6fae815a9d` |
 | `run/default_build_stream.json` (`DEFAULT_BUILD_STREAM_SHA256`) | `ca4d886ceca7998b8a0f1b149e0c3580e30c5f79bf1a81b916f4148e83512837` |
-| `run/IDENTITY_EVIDENCE.txt` (`IDENTITY_EVIDENCE_SHA256`) | `34f491c647f729b8ba7660ff66d9fb763c4b6e475d4898bc0dd4949e19e7521b` |
+| `run/IDENTITY_EVIDENCE.txt` (`IDENTITY_EVIDENCE_SHA256`) | `08e1fcff353fc9d565db9fef06d587636c9c791e8a01f40a09f1720c86a7d8d8` |
 
 ## Engine / hook hashes (at `PROBE_COMMIT`)
 
 | item | sha256 |
 |---|---|
-| `engine/src/s7b0c_probe.rs` (`PROBE_HOOK_SHA256`) | `81e0b92d6acb82f41396e3c44b964c7896fc249bd532a29951192d995960a635` |
-| `engine/src/motion.rs` (`MOTION_PROBE_SHA256`) | `38b56ae439eee0cd42eaa6bea2f8998803df4f00799dc2a1eefe73083a452a34` |
+| `engine/src/s7b0c_probe.rs` (`PROBE_HOOK_SHA256`) | `6fa97f5525b4b8c37f333387f0399d72c63a27017a1272378e23423d25bca256` |
+| `engine/src/motion.rs` (`MOTION_PROBE_SHA256`) | `979ac7a803fdb38baa1a65a436d69767e768148a4cd36a5a799af27a582e9a90` |
 | `engine/src/lib.rs` (`LIB_PROBE_SHA256`) | `8a7fd78926a2b8d646aa46d7ecd2ef95f153ec2a48c6fe0c6785edf1aef27bc2` |
 
 All probe additions in `lib.rs`/`motion.rs` are inside `S7B0C_TEST_ONLY` marker
@@ -156,6 +156,21 @@ unchanged.
 - Window records carry S1 carrier aggregate, pair_infeasible, 0.12 counters and
   pairs; G8.4/S1/window floors include Window evidence; Window hold S1 fixture.
 
+## Fourth review-block fix (round 4)
+
+- Clip remainder is `present` only when the teammate applied its requested y
+  direction with smaller magnitude (true lost correction). Gauss-Seidel
+  over-application (applied beyond requested, including past zero) is not
+  projected and writes `clip_remainder_sign=0`, `clip_remainder_present=false`.
+- Merge accepts cap/clip remainder signs only from the iteration that produced
+  them; over-application cannot overwrite coherent signs.
+- Canonical sign baseline is the raw carrier request `pre_share_vec_m[1]`
+  (pair record, Rust tests, analyzer). `carrier_y_requested_m` is accounting
+  only, never a sign baseline.
+- Fixtures: seed3 pair82/89 and seed2 pair61 over-application clean pass;
+  projection without `clip_remainder_present` red; material wrong-sign lost
+  remainder red; cap-merge and over-application merge tests.
+
 ## Seed windows (frozen; v15.1 §6.1/§7.1)
 
 - Pilot: **6881–6883** (1–3 adaptive; A″/C″/B″ + A1/A2/A3-alone + forced controls).
@@ -180,9 +195,9 @@ unchanged.
 
 ## Pre-seed self-test / identity
 
-- Python gate self-test: **128 assertions, 0 errors** (`SELFTEST_RESULT.json`),
+- Python gate self-test: **133 assertions, 0 errors** (`SELFTEST_RESULT.json`),
   including exact v12 proxy recomputation and real gate calls.
-- Rust probe self-test/mutations: **25 passed, 0 failed**; 5 stage tests ignored.
+- Rust probe self-test/mutations: **26 passed, 0 failed**; 5 stage tests ignored.
 - S7b-0a identity: **22/22 passed**; default Off stream equals `a777521` on
   8 S3C seeds + seed42/300 s + seed401/5400 s (`IDENTITY_EVIDENCE.txt`,
   `run/default_build_stream.json`).
