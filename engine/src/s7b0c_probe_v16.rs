@@ -3709,6 +3709,19 @@ fn s7b0c_v16_terminal_7001_7200() {
 mod selftests {
     use super::*;
 
+    /// Serializes selftests that mutate process-global environment variables.
+    /// `cargo test` runs test functions on parallel threads and the probe header
+    /// and injection switches are read through `std::env`, so writers must not
+    /// interleave. Poisoning is recovered: a failing test still releases the
+    /// serial guard for the remaining tests.
+    static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+        ENV_MUTEX
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn s7b0c_v16_k_i_c_track_full_fixture_table() {
         // Full r1 §4.2 fixture states; displayed K omits +KIN_EPS, margins >0.01.
@@ -4329,6 +4342,7 @@ mod selftests {
         );
         assert_eq!(s_sign.pair_sign_failures, 1);
         // Window unique keys are drive-scoped, not the literal "window".
+        let _env = env_guard();
         std::env::set_var("S7B0C_V16_PROBE_COMMIT", "c");
         std::env::set_var("S7B0C_V16_PROBE_TREE", "t");
         std::env::set_var("S7B0C_V16_MANIFEST", "m");
@@ -4433,6 +4447,7 @@ mod selftests {
 
     #[test]
     fn s7b0c_v16_collection_first_test_the_test_and_env_refusal() {
+        let _env = env_guard();
         // Synthetic seven-arm (three seeds each) + six-level forced collection.
         let mut docs = Vec::new();
         for arm in Candidate::all() {
@@ -4833,6 +4848,7 @@ mod selftests {
 
     #[test]
     fn s7b0c_v16_candidate_roles_and_raw_schema() {
+        let _env = env_guard();
         assert!(Candidate::A16.selectable());
         assert!(Candidate::C16.selectable());
         assert!(!Candidate::B16.selectable() && Candidate::B16.negative_control());
