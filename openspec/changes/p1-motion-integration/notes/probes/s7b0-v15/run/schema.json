@@ -175,7 +175,8 @@
       "triggered",
       "v_req_mps",
       "wall_a",
-      "wall_b"
+      "wall_b",
+      "clip_remainder_present"
     ],
     "per_seed": [
       "header",

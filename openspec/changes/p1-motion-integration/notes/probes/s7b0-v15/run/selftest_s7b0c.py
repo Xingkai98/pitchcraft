@@ -126,6 +126,7 @@ def good_pairs():
         "teammate_y_remainder_sign": -1.0, "absorbed_m": 0.01,
         "prediction_clipped": False, "clip_remainder_projected_m": 0.0,
         "clip_remainder_residual_m": 0.0, "clip_remainder_sign": 0.0,
+        "clip_remainder_present": False,
         "cap_clipped": False, "budget_clipped": False,
         "projection_capped": False, "pair_infeasible": False,
         "wall_a": False, "wall_b": False, "pair_pre_m": 2.55,
@@ -487,7 +488,8 @@ def main() -> int:
     clip_bad[0].update({"carrier_y_requested_m": 0.02,
                         "pre_share_vec_m": [0.0, -0.02],
                         "clip_remainder_projected_m": 0.01,
-                        "clip_remainder_sign": -1.0})
+                        "clip_remainder_sign": -1.0,
+                        "clip_remainder_present": True})
     expect("S1 clip remainder sign wrong red",
            not A.s1_gate([drive([mkdec(pairs=clip_bad)])])["pass"])
     # Regression: seed 3 pair 83. Raw carrier request is negative; the composite
@@ -508,6 +510,49 @@ def main() -> int:
     pair83_bad[0]["teammate_y_remainder_sign"] = -1.0
     expect("S1 seed3-pair83 wrong sign red",
            not A.s1_gate([drive([mkdec(pairs=pair83_bad)])])["pass"])
+    # Over-application is not a clipped remainder: seed3 pair82/89, seed2 pair61.
+    for pre_y, post in ((-0.1145, 2.86), (-0.087, 2.70), (-0.032, 2.62)):
+        over = good_pairs()
+        over[0].update({
+            "pre_share_vec_m": [0.0, pre_y],
+            "carrier_y_requested_m": 0.0001,
+            "clip_remainder_sign": 0.0,
+            "clip_remainder_projected_m": 0.0,
+            "clip_remainder_residual_m": 0.0,
+            "clip_remainder_present": False,
+            "pair_post_m": post,
+            "pair_trigger_m": 2.6,
+            "pair_below_trigger": False,
+            "pair_infeasible": False,
+            "prediction_clipped": True,
+            "absorbed_m": 0.01,
+        })
+        expect(f"S1 over-application clean pass pre_y={pre_y}",
+               A.s1_gate([drive([mkdec(pairs=over)])])["pass"])
+    # Bug-like over-application record (old sign/projection) must be ignored when
+    # clip_remainder_present is false.
+    over_old = good_pairs()
+    over_old[0].update({
+        "pre_share_vec_m": [0.0, -0.1145],
+        "clip_remainder_sign": -1.0,
+        "clip_remainder_projected_m": -0.0236,
+        "clip_remainder_residual_m": 0.0,
+        "clip_remainder_present": False,
+        "pair_post_m": 2.86,
+    })
+    expect("S1 projection without clip_remainder_present red",
+           not A.s1_gate([drive([mkdec(pairs=over_old)])])["pass"])
+    # Material truly-lost remainder with wrong sign is red.
+    lost_bad = good_pairs()
+    lost_bad[0].update({
+        "pre_share_vec_m": [0.0, -0.1145],
+        "clip_remainder_sign": -1.0,
+        "clip_remainder_projected_m": -0.0236,
+        "clip_remainder_residual_m": 0.01,
+        "clip_remainder_present": True,
+    })
+    expect("S1 material lost remainder wrong sign red",
+           not A.s1_gate([drive([mkdec(pairs=lost_bad)])])["pass"])
     # Merge regression: cap_clipped with a zero sign from a later iteration and a
     # nonzero coherent sign from the iteration that produced the remainder.
     cap_zero = good_pairs()

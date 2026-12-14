@@ -437,6 +437,7 @@ pub(crate) struct S1PairRecord {
     pub clip_remainder_projected_m: f64,
     pub clip_remainder_residual_m: f64,
     pub clip_remainder_sign: f64,
+    pub clip_remainder_present: bool,
     pub cap_clipped: bool,
     pub budget_clipped: bool,
     pub projection_capped: bool,
@@ -976,6 +977,15 @@ fn unit_of(v: Vec2) -> Vec2 {
 /// overwritten by a later pair: the aggregate is the net applied correction after
 /// Gauss-Seidel, and every cap/remainder is recorded per pair.
 #[cfg(all(test))]
+pub(crate) fn s7b0c_lost_remainder_for_test(requested_y: f64, applied_y: f64) -> bool {
+    // True lost remainder: applied in the same direction, smaller magnitude
+    // (or zero). Over-application past zero in the opposite direction is not lost.
+    requested_y.abs() > 1e-9
+        && applied_y.abs() < requested_y.abs() - 1e-12
+        && applied_y * requested_y >= 0.0
+}
+
+#[cfg(all(test))]
 pub(crate) fn s7b0c_merge_pair_record_for_test(
     existing: &mut S1PairRecord,
     record: S1PairRecord,
@@ -1007,11 +1017,12 @@ fn s7b0c_merge_pair_record(existing: &mut S1PairRecord, record: S1PairRecord) {
     existing.absorbed_m += record.absorbed_m;
     // Preserve the coherent remainder sign from the iteration that produced the
     // cap/clip remainder; later iterations may see a zero remainder.
-    if record.teammate_y_remainder_sign.abs() > 0.0 {
+    if record.cap_clipped && record.teammate_y_remainder_sign.abs() > 0.0 {
         existing.teammate_y_remainder_sign = record.teammate_y_remainder_sign;
     }
-    if record.clip_remainder_sign.abs() > 0.0 {
+    if record.clip_remainder_present {
         existing.clip_remainder_sign = record.clip_remainder_sign;
+        existing.clip_remainder_present = true;
     }
     existing.prediction_clipped |= record.prediction_clipped;
     existing.cap_clipped |= record.cap_clipped;
@@ -1145,7 +1156,14 @@ fn s7b0c_s1_apply_pair(
     // hard pair state into this clean pair record.
     let pair_infeasible = false;
     let u_c = unit_of(dir_c);
-    if r_t_v.abs() > 1e-9 && u_c.1.abs() > 1e-9 {
+    // A clipped remainder exists only when the teammate received less correction
+    // in its requested direction than requested (same sign). Gauss-Seidel
+    // over-application (applied beyond requested) is not a clipped remainder and
+    // must not be projected or write a clip sign.
+    let clip_remainder_present = requested_t.1.abs() > 1e-9
+        && applied_t.1.abs() < requested_t.1.abs() - 1e-12
+        && applied_t.1 * requested_t.1 >= 0.0;
+    if clip_remainder_present && u_c.1.abs() > 1e-9 {
         // Signed vector projection of the lost teammate y correction onto u_c.
         // No division by u_c.y: if u_c.y == 0 the projection is legitimately 0.
         let shortfall_vec = (0.0, r_t_v);
@@ -1233,10 +1251,14 @@ fn s7b0c_s1_apply_pair(
         prediction_clipped,
         clip_remainder_projected_m: projected_m,
         clip_remainder_residual_m: residual_m,
-        // Sign of the teammate's lost y correction (the clipped remainder),
-        // which is opposite the carrier request; projected_m is the carrier
-        // u_c-projected reassignment.
-        clip_remainder_sign: sign_of(r_t_v),
+        // Sign of the teammate's truly lost y correction (clipped remainder),
+        // opposite the raw carrier request. Over-application writes 0.
+        clip_remainder_sign: if clip_remainder_present {
+            sign_of(r_t_v)
+        } else {
+            0.0
+        },
+        clip_remainder_present,
         cap_clipped,
         budget_clipped,
         projection_capped: proj_capped,

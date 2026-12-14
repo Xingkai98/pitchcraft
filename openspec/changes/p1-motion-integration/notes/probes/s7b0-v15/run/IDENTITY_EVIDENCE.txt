@@ -29,7 +29,7 @@
 - `cargo test --release --lib s7b0a_`: 22 passed / 0 failed / 50.69 s.
 
 ## S7b-0c probe self-test / mutation matrix (Rust)
-- `cargo test --release --lib s7b0c_`: 25 passed / 0 failed; 5 stage tests ignored.
+- `cargo test --release --lib s7b0c_`: 26 passed / 0 failed; 5 stage tests ignored.
 - Includes: K_i max-form fixtures + mutations; G8 0.30/0.25/0.80/0.10+eps/0.60/joint;
   G3 band 4.203125 population; decomposition and v12-bug red; A1/A2/A3 y-lock/align;
   S1 0.12 share, cap, remainder sign/u_c projection, net-applied aggregate; forced
@@ -38,7 +38,7 @@
   default-Off no-op; pass_caught origin; probe→shared-segment wiring.
 
 ## Gate self-test (Python)
-- `selftest_s7b0c.py`: 128 assertions, 0 errors (`SELFTEST_RESULT.json`).
+- `selftest_s7b0c.py`: 133 assertions, 0 errors (`SELFTEST_RESULT.json`).
 - G3 operator is `planned_dx/2.5`; v12 raw proxy recomputation is exact:
   A' n=147 median=1.000 p10=1.000 p99=1.000; C' n=210 median=1.000
   p10=0.973668 p99=1.000; synthetic B'' ratio 0.741 fails G3.
@@ -63,6 +63,13 @@
   Window records carry S1 carrier aggregate/pair_infeasible/0.12 counters and
   feed G8.4/S1/window floors. B" in pilot/selection/extension is G3-only; its
   G8/S1/population/floors are report-only.
+- Review round 4: clip remainder is only "present" when the teammate applied
+  the same direction with smaller magnitude (true lost); Gauss-Seidel
+  over-application is not projected and writes sign 0. Merge only accepts
+  coherent cap/clip signs from the iteration that produced them. Canonical sign
+  baseline is raw `pre_share_vec_m[1]` in Rust pair records, Rust tests, and the
+  analyzer. Over-application fixtures (seed3 pair82/89, seed2 pair61) are clean;
+  material wrong-sign lost remainder is red.
 
 ## Freshness
 - Main scan: FILES_SCANNED=2400, HITS_USE=0, HITS_DEFINITION=112,

@@ -2171,7 +2171,7 @@ fn window_json(w: &WindowRec) -> String {
 
 fn pair_json(p: &motion::S1PairRecord) -> String {
     format!(
-        "{{\"pair_id\":{},\"substep\":{},\"a\":{},\"b\":{},\"carrier_is_a\":{},\"required_correction_m\":{},\"v_req_mps\":{},\"pre_share_vec_m\":[{},{}],\"carrier_share\":{},\"teammate_share\":{},\"carrier_delta_m\":[{},{}],\"teammate_delta_m\":[{},{}],\"carrier_y_requested_m\":{},\"carrier_y_capped_m\":{},\"carrier_y_net_m\":{},\"carrier_y_residual_m\":{},\"teammate_y_remainder_sign\":{},\"absorbed_m\":{},\"prediction_clipped\":{},\"clip_remainder_projected_m\":{},\"clip_remainder_residual_m\":{},\"clip_remainder_sign\":{},\"cap_clipped\":{},\"budget_clipped\":{},\"pair_infeasible\":{},\"wall_a\":{},\"wall_b\":{},\"pair_pre_m\":{},\"pair_post_m\":{},\"pair_trigger_m\":{},\"pair_below_trigger\":{},\"projection_capped\":{},\"pre_min_m\":{},\"post_min_m\":{},\"swept_min_m\":{},\"triggered\":{}}}",
+        "{{\"pair_id\":{},\"substep\":{},\"a\":{},\"b\":{},\"carrier_is_a\":{},\"required_correction_m\":{},\"v_req_mps\":{},\"pre_share_vec_m\":[{},{}],\"carrier_share\":{},\"teammate_share\":{},\"carrier_delta_m\":[{},{}],\"teammate_delta_m\":[{},{}],\"carrier_y_requested_m\":{},\"carrier_y_capped_m\":{},\"carrier_y_net_m\":{},\"carrier_y_residual_m\":{},\"teammate_y_remainder_sign\":{},\"absorbed_m\":{},\"prediction_clipped\":{},\"clip_remainder_projected_m\":{},\"clip_remainder_residual_m\":{},\"clip_remainder_sign\":{},\"clip_remainder_present\":{},\"cap_clipped\":{},\"budget_clipped\":{},\"pair_infeasible\":{},\"wall_a\":{},\"wall_b\":{},\"pair_pre_m\":{},\"pair_post_m\":{},\"pair_trigger_m\":{},\"pair_below_trigger\":{},\"projection_capped\":{},\"pre_min_m\":{},\"post_min_m\":{},\"swept_min_m\":{},\"triggered\":{}}}",
         p.pair_id,
         p.substep,
         p.a,
@@ -2197,6 +2197,7 @@ fn pair_json(p: &motion::S1PairRecord) -> String {
         jf(p.clip_remainder_projected_m),
         jf(p.clip_remainder_residual_m),
         jf(p.clip_remainder_sign),
+        jb(p.clip_remainder_present),
         jb(p.cap_clipped),
         jb(p.budget_clipped),
         jb(p.pair_infeasible),
@@ -2858,21 +2859,20 @@ mod selftests {
         assert!(!s1.pair_infeasible);
         assert!(!s1.cap_violation);
         let sgn = |v: f64| if v > 1e-12 { 1.0 } else if v < -1e-12 { -1.0 } else { 0.0 };
-        if p.cap_clipped && p.carrier_y_requested_m.abs() > 1e-9 {
+        // Canonical sign baseline: raw carrier request pre-share vector y.
+        let raw_req_y = p.pre_share_vec_m.1;
+        if p.cap_clipped && raw_req_y.abs() > 1e-9 {
             assert_eq!(
                 p.teammate_y_remainder_sign,
-                -sgn(p.carrier_y_requested_m),
-                "teammate remainder sign must be opposite the carrier request"
+                -sgn(raw_req_y),
+                "teammate remainder sign must be opposite the raw carrier request"
             );
         }
-        if p.carrier_y_requested_m.abs() > 1e-9
-            && (p.clip_remainder_projected_m.abs() > 1e-9
-                || p.clip_remainder_residual_m > 1e-9)
-        {
+        if raw_req_y.abs() > 1e-9 && p.clip_remainder_present {
             assert_eq!(
                 p.clip_remainder_sign,
-                -sgn(p.carrier_y_requested_m),
-                "clip remainder sign must be opposite the carrier request"
+                -sgn(raw_req_y),
+                "clip remainder sign must be opposite the raw carrier request"
             );
         }
         assert!((p.carrier_y_requested_m - p.carrier_y_net_m - p.carrier_y_residual_m).abs() < 1e-9);
@@ -3104,6 +3104,36 @@ mod selftests {
             existing.clip_remainder_sign, -1.0,
             "merge must keep the coherent clip remainder sign"
         );
+        // Over-application/non-remainder iterations must not overwrite signs.
+        let mut e2 = motion::S1PairRecord {
+            cap_clipped: true,
+            teammate_y_remainder_sign: -1.0,
+            clip_remainder_sign: 1.0,
+            clip_remainder_present: true,
+            ..Default::default()
+        };
+        let overapp = motion::S1PairRecord {
+            cap_clipped: false,
+            teammate_y_remainder_sign: 1.0,
+            clip_remainder_sign: -1.0,
+            clip_remainder_present: false,
+            ..Default::default()
+        };
+        motion::s7b0c_merge_pair_record_for_test(&mut e2, overapp);
+        assert_eq!(e2.teammate_y_remainder_sign, -1.0, "over-app must not overwrite cap sign");
+        assert_eq!(e2.clip_remainder_sign, 1.0, "over-app must not overwrite clip sign");
+    }
+
+    #[test]
+    fn s7b0c_s1_over_application_not_a_clipped_remainder() {
+        // seed3 pair82/89, seed2 pair61 over-application cases.
+        assert!(!motion::s7b0c_lost_remainder_for_test(-0.1145, -0.1200));
+        assert!(!motion::s7b0c_lost_remainder_for_test(-0.1145, -0.1160));
+        assert!(!motion::s7b0c_lost_remainder_for_test(0.02, 0.0236));
+        // True lost remainder: same sign, smaller magnitude applied.
+        assert!(motion::s7b0c_lost_remainder_for_test(-0.1145, -0.1000));
+        assert!(motion::s7b0c_lost_remainder_for_test(0.02, 0.01));
+        assert!(motion::s7b0c_lost_remainder_for_test(0.02, -0.01) == false);
     }
 
     #[test]
@@ -3166,7 +3196,7 @@ mod selftests {
         assert!(p.cap_clipped, "tiny cap must clip the carrier request");
         assert!(p.carrier_y_requested_m.abs() > 1e-9);
         let sgn = |v: f64| if v > 1e-12 { 1.0 } else if v < -1e-12 { -1.0 } else { 0.0 };
-        assert_eq!(p.teammate_y_remainder_sign, -sgn(p.carrier_y_requested_m));
+        assert_eq!(p.teammate_y_remainder_sign, -sgn(p.pre_share_vec_m.1));
     }
 
     #[test]

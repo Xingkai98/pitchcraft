@@ -607,8 +607,9 @@ def _s1_pair_evidence(p):
                 fails.append("S1 teammate remainder sign not opposite raw carrier request")
         proj = p.get("clip_remainder_projected_m")
         resid = p.get("clip_remainder_residual_m")
-        if ((finite(proj) and abs(proj) > 1e-9)
-                or (finite(resid) and resid > 1e-9)):
+        clip_present = p.get("clip_remainder_present") is True
+        if clip_present or ((finite(proj) and abs(proj) > 1e-9)
+                            or (finite(resid) and resid > 1e-9)):
             sign = p.get("clip_remainder_sign")
             if not finite(sign) or sign != want:
                 fails.append("S1 clip remainder sign not opposite raw carrier request")
