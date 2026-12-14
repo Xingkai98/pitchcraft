@@ -1,0 +1,12 @@
+{
+  "schema": "s7b-v16.1-probe-freeze-1",
+  "design_freeze_commit": "371ea989c0b01445b086bfbdb08348685daf3a04",
+  "manifest": "90451508207cfc26347dbf063d5f8d88c5ed0fa32f77f4dd408804339287cc81",
+  "definition_paths": "0f0bd574d9936c2c3baa7ccabbdcac7c14b6039a8e80803104638828a1ac22a8",
+  "freshness_scan": "ceaf56b427568f717d38f8c3e3d439113627e6ec73cab96ca9d49a4d5eac822c",
+  "independent_scan": "c2cffc6fcb7b96c17d9e1644113846201232e1cd9c04f1de850ab0478e4c41b6",
+  "probe_commit": "d6326306f7955ddbdce554fd99cb1d2a6bd99539",
+  "probe_tree": "6a96b4de11262bab5ac50b8c5d6658ae9250f928d11cbca4c93fff5f9c948223",
+  "probe_tree_files": 181,
+  "note": "Detached v16.1 probe-freeze data; excluded from PROBE_TREE_V16_SHA256; its hash (FREEZE_JSON_V16_SHA256) is recorded in notes/s7b-probe-v16-freeze-signoff.md. No stage seed ran."
+}
