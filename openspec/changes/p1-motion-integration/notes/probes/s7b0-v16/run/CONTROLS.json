@@ -1,0 +1,11 @@
+[
+  {"name": "seed_assign", "line": "SEED_ASSIGN seed=6842", "expect": true},
+  {"name": "id_seed", "line": "ID_SEED 6882 seed", "expect": true},
+  {"name": "json_seeds", "line": "JSON_SEEDS {\"seeds\":[6901,6941]}", "expect": true},
+  {"name": "start", "line": "START start=7001", "expect": true},
+  {"name": "w", "line": "W w=6880", "expect": true},
+  {"name": "range_en", "line": "RANGE_EN 7001-7200", "expect": true},
+  {"name": "range_em", "line": "RANGE_EM 7001–7200", "expect": true},
+  {"name": "source_range_lib", "line": "engine/src/lib.rs:6841-6850", "expect": true, "class": "SOURCE_RANGE"},
+  {"name": "source_range_scratch", "line": ".scratch/notes/c1-ballpath-pass-2026-10-29/review-round2.md:110 (:6841-6843, :7142-7149)", "expect": true, "class": "SOURCE_RANGE"}
+]

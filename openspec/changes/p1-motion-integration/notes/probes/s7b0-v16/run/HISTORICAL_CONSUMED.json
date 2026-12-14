@@ -1,0 +1,79 @@
+{
+  "consumed_seed_windows": {
+    "v12_calibration": "7201-7220",
+    "v15_pilot": "6881-6883"
+  },
+  "evidence_counts": {
+    "v12_consumed_seeds": "7201-7220",
+    "v12_explicit_seed_720x_files_results": 82,
+    "v12_prefix_files": 270,
+    "v12_reserved_not_run": "7221-7500",
+    "v12_results_files": 249,
+    "v12_token_files_prefix": 256,
+    "v12_token_files_results": 248,
+    "v15_pilot_seeds": "6881-6883"
+  },
+  "files": {
+    "engine/src/s7b0c_probe.rs": "6fa97f5525b4b8c37f333387f0399d72c63a27017a1272378e23423d25bca256",
+    "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/CALIBRATION_STOP_ERRATA.md": "21c8b1819a5cbea55fdf4119efba8ac89b5ad5be5c2fcd32b247348cac00ae4c",
+    "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/MANIFEST.md": "c096356cd0aa5b8c2b462d9a63d8f94d6c8b7b2e22448ef01991fd8dd691126b",
+    "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/RESULTS_RECORD.md": "1e50d4700c2497f852213c67c1db4dec71401b80da0c100c9f97843ad0109c89",
+    "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/base-identity-reproduction.md": "e37727ffbcf70cd20bcf2929adb6f5137025112170e0b14f8d7c5249ce7782ab",
+    "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/harness/README.md": "91c80fc2986e89be0a1397414ed9772ea7b2dbae8c5e882efed7289dc2132cd4",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-changelog.md": "aa74689727fedc353a9bda910c6edc30c4f5452366f2ce5fd073dae483081f1b",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v12-signoff.md": "11ce6aecc776c8e170c0a4806a8597490edea0ba951ddb571a9052d423ebc6bc",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v12.md": "84c00380d63597f286d21e57cc819ebffc9f2849c4e4a6912561eb171f0c570f",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-changelog.md": "29e265e3c4ba967035706318e6436f271135c292c7302b67f7642df096912bf1",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-freeze-errata.md": "e2874dd8402a1d440729c6f92cbe1ff9594cd16f79b0da4ec8378f4b6a87aae6",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1-signoff.md": "f8a3545db542a2924cf4e23d42c34f5cab39ba6adebacc56c9ccd889691de12a",
+    "openspec/changes/p1-motion-integration/notes/s7b-prereg-v15.1.md": "a6f936623e0529c83fa11745d0dd81905ac0e3dfed2512d9012e24bcf504abcb",
+    "openspec/changes/p1-motion-integration/notes/s7b0a-verification.md": "9af13b157b1a86e6546a1bbf442601889f1c79c01e89ef82003434cd8013abc8",
+    "openspec/changes/p1-motion-integration/notes/s7b0b-freeze-record.md": "9caf6d788cb4710bb4edba2909aa4e610773983d99f6a54c418ad83d8aea887a",
+    "openspec/changes/p1-motion-integration/notes/s7b0b-stopped.md": "6ccbb3786f1f1463e5d7b9a13662755ac77602657a93080f677f434c0bf56f5f",
+    "openspec/changes/p1-motion-integration/notes/s7b0c-pilot-stopped-errata.md": "b02db4b898c7f8196a6f9a6ab8bc7a7ca8a5f8fe3fb331d3d10cbac59789a81f",
+    "openspec/changes/p1-motion-integration/notes/s7b0c-pilot-stopped.md": "9d19d5a846649df1863a2d24f8694dcb0b7160fe7bdb483b57acd64733836a88",
+    "openspec/changes/p1-motion-integration/notes/s7b0c-probe-freeze-signoff.md": "97e9dc412c324bd0770ebea7f1aa09e1363e5207426c2901b11cde0707bd1328",
+    "openspec/changes/p1-motion-integration/notes/s7b0c-probe-freeze.md": "decd49ebc39db24b03ba222e3cdec09b868d02eea0febcb9632cae58a59cb19c"
+  },
+  "git_tree": {
+    "commit": "eaa34742294101c54951604f5c5552eaf18f8e55",
+    "exclude_basenames": [
+      "MANIFEST.md"
+    ],
+    "files": 162,
+    "roots": [
+      "engine/",
+      "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/"
+    ],
+    "sha256": "bc2f1eadd8c9ef840147a0fa137e4b180a8b98627da4795677de4219876d2d20",
+    "what": "v12 PROBE_TREE_SHA256 at PROBE_COMMIT"
+  },
+  "note": "Path-and-hash-frozen HISTORICAL_CONSUMED class for the v16.1 freshness scan. The v12/v15 bytes are not modified; 6881-6883 and 7201-7220 in these files are consumed evidence, not fresh v16.1 uses.",
+  "schema": "s7b-v16.1-historical-consumed-1",
+  "trees": [
+    {
+      "files": 249,
+      "path": "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12/results",
+      "sha256": "da2fc37b59b8837f9293c50d26e685f1962272d49692f6da35bccef14a4ca491",
+      "what": "v12 RESULTS_TREE_SHA256"
+    },
+    {
+      "files": 270,
+      "path": "openspec/changes/p1-motion-integration/notes/probes/s7b0-v12",
+      "sha256": "9ebf11e72e150b0781fa74b7dbee60602362b4ac3873347d396abc69b88faee2",
+      "what": "v12 whole prefix (run/harness/results/prefix docs)"
+    },
+    {
+      "files": 21,
+      "path": "openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run",
+      "sha256": "5cf3fbaa697e4e7bf1d1712c4e9eb9814d52852304ad10be622b83a8590be58f",
+      "what": "v15.1 probe run scripts/seed lists"
+    },
+    {
+      "files": 17,
+      "path": "openspec/changes/p1-motion-integration/notes/probes/s7b0-v15-results/pilot",
+      "sha256": "362a421f08bada736b8c504027d6ce163a8a55dea3725d86b4813b3cafee0553",
+      "what": "v15.1 pilot results tree"
+    }
+  ]
+}

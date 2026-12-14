@@ -1,0 +1,7 @@
+[
+  {"name": "decimal_w", "line": "NEG_DECIMAL w=6842.5", "expect": true, "class": "DECIMAL_FALSE_POSITIVE"},
+  {"name": "decimal_start", "line": "NEG_DECIMAL_START start=6881.5", "expect": true, "class": "DECIMAL_FALSE_POSITIVE"},
+  {"name": "long_id", "line": "NEG_LONG id=16841", "expect": false},
+  {"name": "coordinate", "line": "NEG_COORD pos=0.6881", "expect": false},
+  {"name": "other_window", "line": "NEG_OTHER seed=7601", "expect": false}
+]
