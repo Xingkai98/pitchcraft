@@ -2202,6 +2202,14 @@ fn open_action_opportunity(st: &mut MatchState, trigger: OpportunityTrigger) {
             t.liveness_stage_hits[0] += 1;
         }
     }
+    #[cfg(all(test))]
+    {
+        let stall = st.motion_probe.open_play_opp_stall;
+        if stall > st.motion_probe.open_play_opp_max {
+            st.motion_probe.open_play_opp_max = stall;
+        }
+        st.motion_probe.open_play_opp_windows += 1;
+    }
     match trigger {
         OpportunityTrigger::NaturalDeadline => st.opportunity_tally.natural_deadline += 1,
         // 起脚窗口不开启 `ActionOpportunity`（D1）：它由 `shot_setup` 状态机驱动，
@@ -2221,6 +2229,10 @@ fn open_action_opportunity(st: &mut MatchState, trigger: OpportunityTrigger) {
 /// 球权变化 / 出界重开 / 松散球拾取。普通带球 beat、contain/jockey **不调用**。
 fn note_meaningful_action(st: &mut MatchState) {
     st.ticks_since_meaningful_action = 0;
+    #[cfg(all(test))]
+    {
+        st.motion_probe.open_play_opp_stall = 0;
+    }
 }
 
 /// P31 D3：一次行动结算是否构成 meaningful action（护栏计时的唯一判据）。
@@ -2706,6 +2718,14 @@ fn build_action_plan(
 /// 自然 deadline 生命周期（D1，零 RNG）：无机会则开一个；有则推进 age，到期评估并重置。
 /// 返回 `Some(plan)` 表示本 tick 自然 deadline 到期（2A 结算恒为「继续带球」类）。
 fn advance_action_opportunity(st: &mut MatchState, rng: &mut SeededRng) -> Option<ActionPlan> {
+    #[cfg(all(test))]
+    if st.action_opportunity.is_some() {
+        // NB1: count only ticks with an active opportunity in carrier-controlled open play.
+        // Non-open/transition ticks do not reach this function; ticks with
+        // `action_opportunity.is_none()` are excluded per addendum 4 §4.
+        st.motion_probe.open_play_opp_stall = st.motion_probe.open_play_opp_stall.saturating_add(1);
+        st.motion_probe.open_play_opp_ticks += 1;
+    }
     // 球权改变 → 旧机会失效（D1）。
     // 防御网：当前接线里球权改变都经由高亮 / 死球 / 松散球（各自已即时失效），故本分支
     // 正常不触发；保留是为了不让「持球者换人而机会仍活着」这种未来接线变化悄悄成立。
@@ -3432,6 +3452,20 @@ struct MotionProbe {
     terminal_drain_finalizes: u64,
     #[cfg(all(test))]
     terminal_drain_pending_dropped: u64,
+    /// NB1（addendum 4）：carrier-controlled open-play opportunity 专用 liveness 读数。
+    /// 在 production `advance_action_opportunity` 中仅当 `action_opportunity.is_some()`
+    /// 的 open-play/non-transition tick 递增；在 `open_action_opportunity` 入口采样
+    /// pre-reset 值；`note_meaningful_action` 归零；非开放/transition decision 边界归零。
+    /// 排除非开放/transition 及 `action_opportunity.is_none()` 的 tick。只写 probe，
+    /// 不参与行为/RNG。
+    #[cfg(all(test))]
+    open_play_opp_stall: u32,
+    #[cfg(all(test))]
+    open_play_opp_max: u32,
+    #[cfg(all(test))]
+    open_play_opp_windows: u64,
+    #[cfg(all(test))]
+    open_play_opp_ticks: u64,
     /// 被抑制的重开判定段边界（segment start, kind_before, kind_after）。
     #[cfg(all(test))]
     suppressed_boundaries: Vec<(f64, u8, u8)>,
@@ -5042,6 +5076,10 @@ fn scheduler_advance(
     // 会被 decision 阶段顶部的 +1 覆盖，产出 meaningful 事件的窗口结束于 1 而非 0。
     if decision_due(s) {
         st.ticks_since_meaningful_action = st.ticks_since_meaningful_action.saturating_add(1);
+        #[cfg(all(test))]
+        if !open_play_schedule_state(st) || st.transition.is_some() {
+            st.motion_probe.open_play_opp_stall = 0;
+        }
     }
     // A. 边界事件：高亮 finalize 在第一个 ≥ t_end 的 0.1s 网格边界（S3c）。
     // S7a：记录本边界起点，用于扫描 A/B 期间发射的失效事件（epoch）。
@@ -5535,9 +5573,9 @@ fn process_boundary_events(
 /// C1a S3b：是否走「开放比赛段边界 S=B∪D + 10Hz 子步」调度。
 ///
 /// 条件 = carrier 存在（controlled）且 highlight / loose / dead_ball / restart_prep 均无。
-/// **另排除 `shot_setup`**：射门推进/起脚窗口的 legacy 步进（`advance_shot_setup` /
-/// `emit_shot_window_beat`）在本切片仍自己移动并发射 beat；若把它们也纳入新调度会
-/// 双重积分。S3c 迁完全状态连续积分后删除该例外。
+/// **另排除 `shot_setup`**：S7b Continuous ShotSetup 是独立调度状态（`SegmentState::
+/// ShotSetup` 臂按 `continuous_segment_dt` 驱动）；若把其段也计入 OpenPlay 开放段会
+/// 双重积分/重复调度。该排除是状态机分类（不是 legacy 2Hz 例外）。
 fn open_play_schedule_state(st: &MatchState) -> bool {
     st.carrier >= 0
         && (st.carrier as usize) < 22
@@ -5581,7 +5619,7 @@ enum SegmentState {
     RestartPrep,
     /// 死球（庆祝/走位/开球飞行连续）
     DeadBall,
-    /// 射门推进/起脚窗口（S3c 仍 legacy 2Hz，S7 迁）
+    /// 射门推进/起脚窗口（S7b Continuous 协议；Probe legacy 共享段测试路径）
     ShotSetup,
 }
 
@@ -7848,6 +7886,18 @@ fn commit_amax_policy_for(st: &MatchState) -> motion::CommitAmaxPolicy {
     }
 }
 
+/// Probe 共享段（`integrate_shot_setup_segment`）在测试构建显式选择旧参考 opt-out；
+/// 非测试构建只有 Enforce（不编译 opt-out 变体）。这是显式调用点选择，不是包装默认。
+#[cfg(all(test))]
+fn probe_shot_setup_commit_policy() -> motion::CommitAmaxPolicy {
+    motion::CommitAmaxPolicy::LegacyReferenceOptOut
+}
+
+#[cfg(not(all(test)))]
+fn probe_shot_setup_commit_policy() -> motion::CommitAmaxPolicy {
+    motion::CommitAmaxPolicy::Enforce
+}
+
 /// S7b-protocol addendum 4 §1：Continuous ShotSetup 入口 / drive→window 的朝向重锚。
 ///
 /// 与 OpenPlay 交接规则（`integrate_open_play_segment` 的 `open_play_main_anchor_pending`
@@ -9468,7 +9518,7 @@ fn shot_setup_carrier_only_nominal_end(
     let mut remaining = dt.max(0.0);
     while remaining > 1e-12 {
         let step = remaining.min(motion::SIM_DT);
-        let _ = motion::integrate_substeps_masked_ex_flags(
+        let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
             &mut states,
             step,
             &only,
@@ -9518,7 +9568,7 @@ fn integrate_shot_setup_segment(
         swept_light,
         mutation,
         false,
-        motion::default_commit_amax_policy(),
+        probe_shot_setup_commit_policy(),
     )
 }
 
@@ -23609,10 +23659,13 @@ mod tests {
         );
         assert_eq!(st.ticks_since_meaningful_action, 0, "出球执行后停滞计时应归零（护栏完成拉回）");
 
-        // (3) 多 seed 有界性（M2 test-only open-play-only measurement window）：
-        // 只测 carrier-controlled open-play opportunity windows；ShotSetup/loose/dead/
-        // restart 等非开放时间不计入（进入非开放状态即重置 open-play-only 窗口计数）。
-        // 旧全局 liveness_max_ticks 仅作 diagnostic 打印；不作为门（曾含继承的非开放时间）。
+        // (3) 多 seed 有界性（M2 + addendum 4 NB1 test-only measurement）：
+        // 生产 `advance_action_opportunity` 仅在 `action_opportunity.is_some()` 的
+        // carrier-controlled open-play / non-transition tick 递增专用 stall；
+        // `open_action_opportunity` 入口采样 pre-reset 值；`note_meaningful_action` 归零；
+        // 非开放/transition decision 边界归零；`action_opportunity.is_none()` 的 tick
+        // 不计入。旧全局 liveness_max_ticks 仅作 diagnostic 打印；不作为门
+        //（曾含继承的非开放时间）。
         let margin_ticks = (8.0 / DECISION_DT) as u32;
         let mut observed_open_play_max = 0u32;
         let mut observed_old_max = 0u32;
@@ -23625,14 +23678,7 @@ mod tests {
             let mut events = Vec::new();
             let mut m = MatchState::new(&lineup);
             let mut t = DECISION_DT;
-            let mut open_play_stall = 0u32;
-            let mut seed_open_max = 0u32;
-            let mut seed_windows = 0u64;
-            let mut seed_ticks = 0u64;
             while t < 5400.0 {
-                let pre_open = open_play_schedule_state(&m);
-                let prev_opens = m.opportunity_tally.natural_deadline;
-                let start = events.len();
                 tick(
                     &mut m,
                     &mut rng,
@@ -23640,29 +23686,11 @@ mod tests {
                     t,
                     &mut observation::BehaviorObservationRecorder::disabled(),
                 );
-                let batch = &events[start..];
-                let post_open = open_play_schedule_state(&m);
-                let meaningful = batch.iter().any(meaningful_event_of);
-                if pre_open && post_open {
-                    if meaningful {
-                        open_play_stall = 0;
-                    } else {
-                        open_play_stall += 1;
-                    }
-                    if m.action_opportunity.is_some() {
-                        seed_ticks += 1;
-                        seed_open_max = seed_open_max.max(open_play_stall);
-                    }
-                    if m.opportunity_tally.natural_deadline > prev_opens {
-                        seed_windows += 1;
-                        seed_open_max = seed_open_max.max(open_play_stall);
-                    }
-                } else {
-                    // 排除继承的 ShotSetup/loose/dead/restart/其它非开放时间。
-                    open_play_stall = 0;
-                }
                 t += DECISION_DT;
             }
+            let seed_open_max = m.motion_probe.open_play_opp_max;
+            let seed_windows = m.motion_probe.open_play_opp_windows;
+            let seed_ticks = m.motion_probe.open_play_opp_ticks;
             observed_open_play_max = observed_open_play_max.max(seed_open_max);
             observed_old_max = observed_old_max.max(m.opportunity_tally.liveness_max_ticks);
             open_opportunity_windows += seed_windows;
@@ -23690,7 +23718,7 @@ mod tests {
             8
         );
         println!(
-            "[liveness constructed] 8-seed open-play-only max={observed_open_play_max} \
+            "[liveness constructed] 8-seed open-play-opportunity max={observed_open_play_max} \
              (old global diagnostic max={observed_old_max}; non-gate) \
              opp_windows={open_opportunity_windows} opp_ticks={open_opportunity_ticks} \
              hits={:?}",
@@ -30705,6 +30733,23 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
 
         let (enforced_states, enforced_rep) = run(CommitAmaxPolicy::Enforce);
         let (legacy_states, legacy_rep) = run(CommitAmaxPolicy::LegacyReferenceOptOut);
+        // NB2/NB3 behavioral coverage: the public wrapper must default to Enforce in
+        // test builds too (no silent opt-out).
+        let (default_states, default_rep) = {
+            let (mut states, targets, active) = build();
+            let precision = [false; 22];
+            let rep = motion::integrate_substeps_masked_ex_flags(
+                &mut states,
+                SIM_DT,
+                &targets,
+                &active,
+                &precision,
+                motion::SEPARATION_PREDICT_EXTRA_ITERS,
+                true,
+                motion::SolverSegmentFlags::default(),
+            );
+            (states, rep)
+        };
         let vb = (0.0, -1.2);
 
         for (label, rep) in [("Enforce", &enforced_rep), ("OptOut", &legacy_rep)] {
@@ -30743,6 +30788,18 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         assert!(
             legacy_dv > budget + 1e-6,
             "LegacyReferenceOptOut fixture 必须确实越过 A_MAX*SIM_DT（旧 bug 路径），             实际 |Δv|={legacy_dv}"
+        );
+        assert_eq!(
+            default_rep.boundary_infeasible_count, 1,
+            "公开包装默认 Enforce fixture 必须命中 commit-infeasible 恰好一次"
+        );
+        assert_eq!(
+            default_states[0].vel_mps, enforced_v,
+            "公开包装默认必须与 Enforce 逐位一致（NB2：测试构建不得静默 opt-out）"
+        );
+        assert_eq!(
+            default_states, enforced_states,
+            "公开包装默认必须与 Enforce 逐位一致（位置/速度）"
         );
 
         // 同一 fixture 通过 default Continuous 状态也走 Enforce 结果。
@@ -30794,13 +30851,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
 
         let lib_src = include_str!("lib.rs");
         let prod = lib_src.split("#[cfg(test)]").next().expect("生产段");
+        // 文本扫描限制（NB3 文档化）：`fn_body` 从 `fn <name>(` 开始到首个列 0 的
+        // `\n}\n` 结束；它不解析 Rust 语法/字符串/注释，若受检函数体内出现行首
+        // `}` 字面量或同名嵌套函数，可能提前截断。当前受检函数均不触发；需要更
+        // 强保证时应改 AST/编译期断言。其余 guard 只做文本包含/缺失检查，同样不是
+        // 语法解析器；已尽量以闭括号结构代替固定长度切片。
         let fn_body = |src: &'static str, name: &str| -> &'static str {
             let i = src
                 .find(&format!("fn {name}("))
                 .unwrap_or_else(|| panic!("找不到 {name}"));
             let body = &src[i..];
-            let end = body[1..].find("
-fn ").map(|k| k + 1).unwrap_or(body.len());
+            let end = body.find("\n}\n").map(|k| k + 2).unwrap_or(body.len());
             &body[..end]
         };
 
@@ -30878,17 +30939,46 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
             proto.contains("commit_amax_policy_for(st)"),
             "连续 ShotSetup protocol 必须显式传策略"
         );
-        // Probe/S1 direct-call 共享包装保持 opt-out；nominal end 仍走公开包装。
+        // 共享 ShotSetup 段包装只在 Probe/测试参考调用点显式 opt-out；非测试构建
+        // helper 返回 Enforce（不编译 opt-out 变体）。公开包装不再默认 opt-out。
         let shared = fn_body(prod, "integrate_shot_setup_segment");
         assert!(
-            shared.contains("motion::default_commit_amax_policy()"),
-            "测试 Probe 共享段包装必须保持 opt-out 默认"
+            shared.contains("probe_shot_setup_commit_policy()"),
+            "测试 Probe 共享段包装必须显式走 probe_shot_setup_commit_policy"
+        );
+        let probe_policy_test = prod
+            .find("#[cfg(all(test))]\nfn probe_shot_setup_commit_policy()")
+            .expect("缺 test probe policy helper");
+        let probe_policy_test_body = &prod[probe_policy_test..];
+        let probe_policy_test_end = probe_policy_test_body
+            .find("\n}\n")
+            .map(|k| k + 3)
+            .unwrap_or(probe_policy_test_body.len());
+        let probe_policy_test_body = &probe_policy_test_body[..probe_policy_test_end];
+        assert!(
+            probe_policy_test_body.contains("CommitAmaxPolicy::LegacyReferenceOptOut"),
+            "test probe policy helper 必须显式 LegacyReferenceOptOut"
+        );
+        let probe_policy_prod = prod
+            .find("#[cfg(not(all(test)))]\nfn probe_shot_setup_commit_policy()")
+            .expect("缺 non-test probe policy helper");
+        let probe_policy_prod_body = &prod[probe_policy_prod..];
+        let probe_policy_prod_end = probe_policy_prod_body
+            .find("\n}\n")
+            .map(|k| k + 3)
+            .unwrap_or(probe_policy_prod_body.len());
+        let probe_policy_prod_body = &probe_policy_prod_body[..probe_policy_prod_end];
+        assert!(
+            probe_policy_prod_body.contains("CommitAmaxPolicy::Enforce")
+                && !probe_policy_prod_body.contains("LegacyReferenceOptOut"),
+            "non-test probe policy helper 只能 Enforce"
         );
         let nominal = fn_body(prod, "shot_setup_carrier_only_nominal_end");
         assert!(
-            nominal.contains("integrate_substeps_masked_ex_flags(")
+            nominal.contains("integrate_substeps_masked_ex_flags_legacy_opt_out(")
+                && !nominal.contains("integrate_substeps_masked_ex_flags(")
                 && !nominal.contains("integrate_substeps_masked_ex_flags_with_policy("),
-            "shot_setup_carrier_only_nominal_end 必须留在 test-only opt-out 包装"
+            "shot_setup_carrier_only_nominal_end 必须显式走 test-only opt-out helper"
         );
 
         let motion_src = include_str!("motion.rs");
@@ -30904,10 +30994,13 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
         );
         let default_policy = fn_body(motion_src, "default_commit_amax_policy");
         assert!(
-            default_policy.contains("#[cfg(all(test))]")
-                && default_policy.contains("#[cfg(not(test))]")
-                && default_policy.contains("CommitAmaxPolicy::Enforce"),
-            "default_commit_amax_policy 必须测试/非测试分支明确"
+            default_policy.contains("CommitAmaxPolicy::Enforce")
+                && !default_policy.contains("LegacyReferenceOptOut"),
+            "default_commit_amax_policy 在测试/非测试都必须 Enforce（NB2）"
+        );
+        assert!(
+            motion_src.contains("#[cfg(all(test))]\npub(crate) fn test_legacy_reference_opt_out_policy()"),
+            "显式 test opt-out 策略 helper 必须 cfg(all(test))"
         );
         let policy_fn = fn_body(
             motion_src,
@@ -30935,23 +31028,70 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
         let wrapper = fn_body(motion_src, "integrate_substeps_masked_ex_flags");
         assert!(
             wrapper.contains("integrate_substeps_masked_ex_flags_with_policy(")
-                && wrapper.contains("default_commit_amax_policy()"),
-            "公开 solver 包装必须委托到 policy-aware entry"
+                && wrapper.contains("default_commit_amax_policy()")
+                && !wrapper.contains("LegacyReferenceOptOut"),
+            "公开 solver 包装必须委托到 policy-aware entry 且默认 Enforce"
+        );
+        let opt_helper = fn_body(
+            motion_src,
+            "integrate_substeps_masked_ex_flags_legacy_opt_out",
         );
         assert!(
-            !motion_src.contains("pub struct SolverSegmentFlags {\n    pub probe_carrier: i32,\n    pub carrier_precision: bool,\n    pub commit")
-                && !motion_src.contains("pub(crate) fn commit_amax_policy_for"),
-            "不得通过公共 flags 或 ambient helper 选择策略"
+            opt_helper.contains("integrate_substeps_masked_ex_flags_with_policy(")
+                && opt_helper.contains("test_legacy_reference_opt_out_policy()"),
+            "显式 opt-out helper 必须委托 policy-aware entry 并选 opt-out"
+        );
+        let impl_body = fn_body(motion_src, "integrate_substeps_masked_ex_flags_with_policy");
+        assert!(
+            impl_body.contains("policy: CommitAmaxPolicy")
+                && impl_body.contains("match policy {")
+                && impl_body.contains("CommitAmaxPolicy::Enforce =>")
+                && impl_body.contains("CommitAmaxPolicy::LegacyReferenceOptOut =>"),
+            "policy-aware entry 必须把 policy 参数转发到 Enforce/opt-out 分支"
+        );
+        let int_body = fn_body(prod, "integrate_shot_setup_segment_impl");
+        assert!(
+            int_body.contains("integrate_substeps_masked_ex_flags_with_policy(")
+                && int_body.contains("commit_policy,")
+                && !int_body.contains("CommitAmaxPolicy::Enforce")
+                && !int_body.contains("LegacyReferenceOptOut"),
+            "integrate_shot_setup_segment_impl 必须转发 commit_policy 参数而非硬编码策略"
+        );
+        let flags_i = motion_src
+            .find("pub struct SolverSegmentFlags {")
+            .expect("SolverSegmentFlags 缺失");
+        let flags_rest = &motion_src[flags_i..];
+        let flags_body_end = flags_rest.find('}').expect("flags struct 结束");
+        let flags_body = &flags_rest[..flags_body_end];
+        let flag_fields: Vec<&str> = flags_body
+            .lines()
+            .filter(|l| l.contains("pub ") && l.contains(':'))
+            .collect();
+        assert_eq!(
+            flag_fields.len(),
+            2,
+            "SolverSegmentFlags 必须恰有 2 个字段（probe_carrier/carrier_precision），不得添加策略字段"
+        );
+        assert!(
+            !flags_body.contains("policy") && !flags_body.contains("commit"),
+            "SolverSegmentFlags 不得携带 commit policy"
+        );
+        assert!(
+            !motion_src.contains("pub(crate) fn commit_amax_policy_for"),
+            "lib 的 commit_amax_policy_for 不得进入 motion.rs（无 ambient 选择）"
         );
         let probe_src = include_str!("s7b0c_probe.rs");
         assert_eq!(
-            probe_src.matches("integrate_substeps_masked_ex_flags(").count(),
+            probe_src
+                .matches("integrate_substeps_masked_ex_flags_legacy_opt_out(")
+                .count(),
             7,
-            "Probe 模块 7 处 direct call 必须保持 opt-out 包装"
+            "Probe 模块 7 处 direct call 必须显式调用 opt-out helper"
         );
         assert!(
-            !probe_src.contains("_with_policy("),
-            "Probe 模块不得改用 policy-aware entry（Probe 证据保持 bit-reproducible）"
+            !probe_src.contains("_with_policy(")
+                && !probe_src.contains("integrate_substeps_masked_ex_flags("),
+            "Probe 模块不得静默走默认包装或直接传 policy（Probe 证据保持 bit-reproducible）"
         );
     }
 
@@ -30995,7 +31135,11 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
             "协议段不得再按 pending Entry 分支"
         );
         let tail_i = prod.find("if st.shot_expiry_tail {").expect("tail arm 缺失");
-        let tail = &prod[tail_i..tail_i + 3000];
+        let tail_rest = &prod[tail_i..];
+        let tail_end_i = tail_rest
+            .find("} else if st.shot_expiry_flush {")
+            .expect("tail arm 边界缺失");
+        let tail = &tail_rest[..tail_end_i];
         assert!(
             tail.contains("let final_tail = (s + dt - tail_end).abs() <= 1e-9;")
                 && tail.contains("st.motion_valid = !final_tail;"),
@@ -31013,7 +31157,7 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
                 .find("fn integrate_shot_setup_segment_protocol(")
                 .expect("protocol wrapper 缺失");
             let body = &prod[i..];
-            let end = body[1..].find("\nfn ").map(|k| k + 1).unwrap_or(body.len());
+            let end = body.find("\n}\n").map(|k| k + 2).unwrap_or(body.len());
             &body[..end]
         };
         assert!(
@@ -31092,6 +31236,64 @@ fn ").map(|k| k + 1).unwrap_or(body.len());
             !shared_body.contains("anchor_continuous_shot_setup_headings")
                 && !shared_body.contains("heading ="),
             "heading anchor 不得放入共享/Probe 段 impl"
+        );
+        // Addendum 4 §3.3：OpenPlay 调度/dispatch 证据（补偿全流 OpenPlay accepted 覆盖）。
+        let open_arm_i = prod
+            .find("SegmentState::OpenPlay => {")
+            .expect("OpenPlay scheduler arm 缺失");
+        let open_arm_rest = &prod[open_arm_i..];
+        let open_arm_end = open_arm_rest
+            .find("\n        SegmentState::ShotSetup => {")
+            .expect("OpenPlay arm 边界缺失");
+        let open_arm = &open_arm_rest[..open_arm_end];
+        assert!(
+            open_arm
+                .matches("predictive_adjust_at_decision(st, s, dur, SegmentState::OpenPlay);")
+                .count()
+                == 1,
+            "scheduler OpenPlay arm 必须在 decision 边界调用 predictive_adjust_at_decision(OpenPlay)"
+        );
+        let dispatch_i = prod
+            .find("fn predictive_adjust_at_decision(")
+            .expect("predictive dispatcher 缺失");
+        let dispatch_rest = &prod[dispatch_i..];
+        let dispatch_end = dispatch_rest
+            .find("\n}\n")
+            .map(|k| k + 2)
+            .unwrap_or(dispatch_rest.len());
+        let dispatch_body = &dispatch_rest[..dispatch_end];
+        assert!(
+            dispatch_body.contains("if kind == SegmentState::RestartPrep {")
+                && dispatch_body.contains("generic_predictive_adjust(st, t, dur, kind);"),
+            "dispatcher 必须把 OpenPlay（非 RestartPrep）路由到 generic_predictive_adjust"
+        );
+        let generic_i = prod
+            .find("fn generic_predictive_adjust(")
+            .expect("generic_predictive_adjust 缺失");
+        let generic_rest = &prod[generic_i..];
+        let generic_end = generic_rest
+            .find("\n}\n")
+            .map(|k| k + 2)
+            .unwrap_or(generic_rest.len());
+        let generic_body = &generic_rest[..generic_end];
+        assert!(
+            generic_body.contains("predictive_triggers_by_state[code]")
+                && generic_body.contains("predictive_accepted_by_state[code]"),
+            "generic dispatcher 必须按 state code 写 trigger/accepted 计数（OpenPlay=0）"
+        );
+        // Probe-only 静态 Entry 符号文档化保留（test-only retained；Continuous guard 拒绝）。
+        let phase_i = prod
+            .find("enum ShotSetupSegmentPhase {")
+            .expect("ShotSetupSegmentPhase 缺失");
+        let phase_doc: String = prod[..phase_i]
+            .lines()
+            .rev()
+            .take(16)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            phase_doc.contains("Probe"),
+            "Probe-only 静态 Entry 相位必须文档化为 test-only 保留"
         );
     }
 

@@ -2521,17 +2521,19 @@ pub(crate) enum CommitAmaxPolicy {
     LegacyReferenceOptOut,
 }
 
-/// 现有公开 solver 包装的默认策略：测试构建保留 pre-M1 算术（Probe/S1 与旧参考
-/// direct-call 夹具），非测试构建只返回 `Enforce`（生产默认路径须显式传策略）。
+/// 公开 solver 包装的默认策略：**所有构建（含测试构建）一律 `Enforce`**。
+/// 旧 pre-M1 算术只能由显式测试/参考调用点通过 `test_legacy_reference_opt_out_policy()`
+/// 或 crate-private policy-aware 入口选择（addendum 4 NB2；生产构建不存在 opt-out 变体）。
 pub(crate) fn default_commit_amax_policy() -> CommitAmaxPolicy {
-    #[cfg(all(test))]
-    {
-        CommitAmaxPolicy::LegacyReferenceOptOut
-    }
-    #[cfg(not(test))]
-    {
-        CommitAmaxPolicy::Enforce
-    }
+    CommitAmaxPolicy::Enforce
+}
+
+/// 测试/参考调用点的显式 opt-out 策略选择器（仅测试构建可编译）。
+/// 只供 `LegacyReference` / Probe / 旧参考 direct-call 夹具显式传入；不是任何 public
+/// 包装的默认值。
+#[cfg(all(test))]
+pub(crate) fn test_legacy_reference_opt_out_policy() -> CommitAmaxPolicy {
+    CommitAmaxPolicy::LegacyReferenceOptOut
 }
 
 /// C1a S2a → S5a：单个决策窗口内的目标保持积分（**零 RNG**，S5a 起带三层分离）。
@@ -2635,11 +2637,38 @@ pub fn integrate_substeps_masked_ex_flags(
     )
 }
 
+/// 测试/参考专用显式 opt-out 包装（仅测试构建）：与 [`integrate_substeps_masked_ex_flags`]
+/// 同参，但显式选择 `LegacyReferenceOptOut`，供 Probe/S7b-0a/旧参考 direct-call 夹具使用。
+/// 公开包装与普通测试默认走 `Enforce`（addendum 4 NB2）。
+#[cfg(all(test))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn integrate_substeps_masked_ex_flags_legacy_opt_out(
+    states: &mut [MotionState; 22],
+    dt_total: f64,
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    precision: &[bool; 22],
+    extra_iters: usize,
+    wall_tangent_fix: bool,
+    flags: SolverSegmentFlags,
+) -> IntegrationReport {
+    integrate_substeps_masked_ex_flags_with_policy(
+        states,
+        dt_total,
+        targets,
+        active,
+        precision,
+        extra_iters,
+        wall_tangent_fix,
+        flags,
+        test_legacy_reference_opt_out_policy(),
+    )
+}
+
 /// S7b-protocol M1：crate-private policy-aware solver entry point。
 ///
-/// 生产/default 调用点在 `lib.rs` 显式传 `CommitAmaxPolicy`；公开包装保持旧签名
-/// （测试构建默认 opt-out，非测试构建默认 Enforce）。`boundary_infeasible_count`
-/// 与其余 report 字段语义不变。
+/// 生产/default 调用点在 `lib.rs` 显式传 `CommitAmaxPolicy`；公开包装保持旧签名并默认
+/// `Enforce`（测试/非测试一致）。`boundary_infeasible_count` 与其余 report 字段语义不变。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn integrate_substeps_masked_ex_flags_with_policy(
     states: &mut [MotionState; 22],

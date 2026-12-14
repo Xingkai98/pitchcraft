@@ -1384,7 +1384,7 @@ fn carrier_only_step(
     let mut remaining = DECISION_DT;
     while remaining > 1e-12 {
         let step = remaining.min(motion::SIM_DT);
-        let _ = motion::integrate_substeps_masked_ex_flags(
+        let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
             &mut states,
             step,
             &targets,
@@ -1450,7 +1450,7 @@ pub(super) fn nominal_end_with_probe_flags(
     let mut remaining = dt.max(0.0);
     while remaining > 1e-12 {
         let step = remaining.min(motion::SIM_DT);
-        let _ = motion::integrate_substeps_masked_ex_flags(
+        let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
             &mut states,
             step,
             &only,
@@ -2730,7 +2730,7 @@ mod selftests {
         active[1] = true;
         let precision = [false; 22];
         motion::s7b0c_s1_configure(true, 0, CARRIER_SHARE, cap_step_m, cap_total_m, None);
-        let _ = motion::integrate_substeps_masked_ex_flags(
+        let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
             &mut states,
             0.5,
             &targets,
@@ -2822,7 +2822,7 @@ mod selftests {
         active2[1] = true;
         let precision2 = [false; 22];
         motion::s7b0c_s1_configure(true, 0, 0.5, 0.02, 0.10, None);
-        let _ = motion::integrate_substeps_masked_ex_flags(
+        let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
             &mut states2,
             0.5,
             &targets2,
@@ -2949,7 +2949,7 @@ mod selftests {
                 let mut rem: f64 = 0.5;
                 while rem > 1e-12 {
                     let step = rem.min(motion::SIM_DT);
-                    let _ = motion::integrate_substeps_masked_ex_flags(
+                    let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
                         &mut nominal_states,
                         step,
                         &nt,
@@ -2988,7 +2988,7 @@ mod selftests {
                 let mut rem2: f64 = 0.5;
                 while rem2 > 1e-12 {
                     let step = rem2.min(motion::SIM_DT);
-                    let _ = motion::integrate_substeps_masked_ex_flags(
+                    let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
                         &mut states,
                         step,
                         &t,
@@ -3157,7 +3157,7 @@ mod selftests {
         active[2] = true;
         let precision = [false; 22];
         motion::s7b0c_s1_configure(true, 0, CARRIER_SHARE, 0.02, 0.10, None);
-        let _ = motion::integrate_substeps_masked_ex_flags(
+        let _ = motion::integrate_substeps_masked_ex_flags_legacy_opt_out(
             &mut states,
             0.1,
             &targets,
