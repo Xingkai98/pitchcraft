@@ -1,0 +1,46 @@
+{
+  "schema": "v16.1",
+  "shared_path": "engine/src/s7b0c_probe_v16.rs::run_window -> crate::match_events_with_probe -> scheduler_advance ShotSetup arm -> integrate_shot_setup_segment",
+  "motion_layer": "engine/src/motion.rs::integrate_substeps_masked_ex_flags (S7b-0c v16.1 M1/S1 test-only flags; S7B0C_TEST_ONLY span)",
+  "argument_vector": [
+    "candidate",
+    "seed_window",
+    "duration",
+    "ShotSetupMode::Probe",
+    "shot_setup_probe_carrier_precision=true",
+    "shot_setup_probe_swept_light=false",
+    "shot_setup_probe_mutation=None"
+  ],
+  "path_identity_rule": "pilot/calibration/selection/terminal differ only in seed window and candidate; the shared candidate injection call sites and argument vector are identical",
+  "raw_header": ["probe_commit", "probe_tree", "manifest", "schema"],
+  "stage_tests": [
+    "s7b0c_v16_pilot_6841_6843",
+    "s7b0c_v16_calibration_6801_6840_6880",
+    "s7b0c_v16_selection_6901_6940",
+    "s7b0c_v16_extension_6941_6980",
+    "s7b0c_v16_terminal_7001_7200"
+  ],
+  "source_guards": [
+    "s7b0c_v16_source_guard_and_path_identity",
+    "one crate::match_events_with_probe call in the stage path",
+    "no crate::integrate_shot_setup_segment call in the probe module"
+  ],
+  "stage_runner_guards": [
+    "clean tree",
+    "FREEZE_V16.json required; HEAD==PROBE_COMMIT (no unfrozen stage path)",
+    "frozen seed window/count/candidate check fails closed",
+    "S7B0C_TEST_INJECT_* refused (refused_env)",
+    "set -o pipefail (cargo failure not masked)",
+    "raw header commit/tree/manifest check in build_raw",
+    "status precedence cargo_failed forbids gate evaluation",
+    "pilot runtime >108 s/candidate-seed STOP",
+    "results under notes/probes/s7b0-v16-results/<stage>-<candidate>"
+  ],
+  "stage_windows": {
+    "pilot": "6841-6843 (seven arms; six forced levels once)",
+    "calibration": "6801-6840 + sentinel 6880",
+    "selection": "6901-6940",
+    "extension": "6941-6980 (selection only)",
+    "terminal": "7001-7200"
+  }
+}

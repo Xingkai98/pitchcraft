@@ -1,0 +1,19 @@
+{
+  "schema": "v16.1",
+  "mechanism": "rng_state_of is captured before and after each shared ShotSetup segment (drive/entry/window). The v16.1 probe injection, M1 phase law, S1 configuration, nominal carrier-only replay, and full-drive per-beat reference consume no RNG. The only RNG consumption is the production decision/window math, exactly as in the ShotSetupMode::Off path.",
+  "fields": {
+    "per_seed": ["zero_rng_checks", "zero_rng_violations"],
+    "per_decision": ["zero_rng_ok"],
+    "per_entry": ["zero_rng_ok"],
+    "per_window": ["zero_rng_ok"]
+  },
+  "tests": [
+    "s7b0c_v16_probe_decision_segment_wiring_and_zero_rng",
+    "s7b0c_v16_default_off_and_pass_caught_origin"
+  ],
+  "stop_lines": [
+    "zero_rng_violations != 0 => STOP",
+    "a probe-only RNG draw, or a reference/nominal replay that consumes RNG => STOP"
+  ],
+  "stage_aggregation": "anti_vacuity rejects any seed with zero_rng_violations != 0 or call_site_violations != 0"
+}

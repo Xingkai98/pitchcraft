@@ -1,0 +1,47 @@
+{
+  "schema": "v16.1",
+  "prereg": "openspec/changes/p1-motion-integration/notes/s7b-prereg-v16.1-r2.md §8",
+  "counts": {
+    "pilot": "3 fixed seeds x 7 arms = 21 candidate-seeds, plus six forced vy0 levels once (T_forced measured)",
+    "calibration": "41 seeds x 2 candidates = 82",
+    "selection": "40 seeds x 3 candidates = 120",
+    "terminal": "200 seeds (selected candidate only)"
+  },
+  "formula": {
+    "T_pilot": "21*c + T_forced",
+    "T_total": "T_pilot + 82*c + 120*c + 200*c + T_base = 423*c + T_forced + T_base",
+    "T_pilot_timebox": "21*c + T_forced",
+    "T_total_timebox": "T_pilot + T_cal + T_sel + T_term + T_base (carries T_forced through T_pilot)",
+    "terminal_projection": "200*c"
+  },
+  "inputs": {
+    "c": {
+      "value_s_per_candidate_seed": 2.85,
+      "provenance": "[P1] v15.1 pilot: 3 A'' candidate-seeds in 8.56 s",
+      "note": "re-measured by the v16.1 pilot; freeze uses the measured value"
+    },
+    "T_base_s": {
+      "value": 986.08,
+      "provenance": "[P1] logs/baseline_l1_401_600.log"
+    },
+    "T_forced_s": {
+      "value": null,
+      "provenance": "[P4] filled only by the v16.1 pilot measurement",
+      "note": "six forced levels once per pilot + the forced other-player fixture; no shadow cost term"
+    }
+  },
+  "projections_at_c_2_85": {
+    "423c_plus_base_s": 2191.63,
+    "423c_plus_base_min": 36.53,
+    "excludes": "measured T_forced",
+    "three_x_mechanism_s": 4602.73,
+    "three_x_mechanism_min": 76.71,
+    "three_x_conservative": "4602.73 s + 3*T_forced (<2 h subject to measured T_forced)",
+    "terminal_min": 28.5
+  },
+  "stop_lines": [
+    "projected terminal >6 h => STOP/coordinator",
+    "any stage over its timebox => STOP/coordinator; no truncation",
+    "pilot >108 s/candidate-seed => STOP"
+  ]
+}

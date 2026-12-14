@@ -1,0 +1,73 @@
+{
+  "candidates": {
+    "A16": {
+      "id": "A16",
+      "x_law": "A': rem",
+      "mechanism": "M1 two-phase align (speed-independent v_des=0; Phase A brake straight; Phase B turn at speed<=V_EPS; Phase C turn_allowed=false)",
+      "separation": "S1 carrier predictive share 0.12/0.88, cap 0.10 m/decision",
+      "precision": true,
+      "selectable": true,
+      "order": 1
+    },
+    "C16": {
+      "id": "C16",
+      "x_law": "C1: min(rem, 8.0)",
+      "mechanism": "M1",
+      "separation": "S1",
+      "precision": true,
+      "selectable": true,
+      "order": 2,
+      "non_selection_is_predeclared": true
+    },
+    "B16": {
+      "id": "B16",
+      "x_law": "B': min(rem, 2.5)",
+      "mechanism": "M1",
+      "separation": "S1",
+      "precision": true,
+      "selectable": false,
+      "negative_control": true,
+      "role": "pooled G3 direction gate; must fail the band; G8/S1/population report-only"
+    },
+    "M1_s0": {
+      "id": "M1_s0",
+      "x_law": "rem",
+      "mechanism": "M1",
+      "separation": "default 0.5/0.5, S1 off",
+      "selectable": false,
+      "role": "attribution: isolation of S1"
+    },
+    "M1_C": {
+      "id": "M1_C",
+      "x_law": "rem",
+      "mechanism": "v15.1 speed-gated align + turn-while-moving + y_entry target",
+      "separation": "S1",
+      "selectable": false,
+      "C_TURN_recorded": true,
+      "role": "legacy-align control; not scored under the M1 C_TURN=0 gate"
+    },
+    "M1_damp": {
+      "id": "M1_damp",
+      "x_law": "rem",
+      "mechanism": "M1",
+      "separation": "S1",
+      "target_y_eff": "y_entry + clamp(0.25*(y-y_entry), -0.10, +0.10)",
+      "selectable": false,
+      "role": "exploratory oscillation arm (target selection, no write)"
+    },
+    "M1_cap": {
+      "id": "M1_cap",
+      "x_law": "rem",
+      "mechanism": "M1",
+      "separation": "S1",
+      "drive_carrier_y_cap_m": 0.30,
+      "after_exhaustion": "carrier requests go to the teammate with opposite sign",
+      "selectable": false,
+      "role": "seventh collected arm; attribution only"
+    }
+  },
+  "pilot_arms": ["A16", "C16", "B16", "M1_s0", "M1_C", "M1_damp", "M1_cap"],
+  "pilot_stop_scope": ["A16", "C16"],
+  "forced_disturbance_vy0": [0.2, 0.3, 0.4, 0.65, 0.70, 0.75],
+  "forced_other_player_fixture": "22 players + actual S1; reports other-player layer/total; no no-S1 reference and no relative STOP"
+}

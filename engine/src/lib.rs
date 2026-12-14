@@ -14,6 +14,8 @@ mod rng;
 // S7B0C_TEST_ONLY_BEGIN
 #[cfg(all(test))]
 mod s7b0c_probe;
+#[cfg(all(test))]
+mod s7b0c_probe_v16;
 // S7B0C_TEST_ONLY_END
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -2867,6 +2869,10 @@ fn execute_action_resolution(
                 if s7b0c_probe::active() {
                     s7b0c_probe::on_drive_start(st, t, target_dist, false, "open_play");
                 }
+                #[cfg(all(test))]
+                if s7b0c_probe_v16::active() {
+                    s7b0c_probe_v16::on_drive_start(st, t, target_dist, false, "open_play");
+                }
                 // S7B0C_TEST_ONLY_END
                 advance_shot_setup(st, rng, events, t, obs);
             }
@@ -2880,6 +2886,10 @@ fn execute_action_resolution(
                 #[cfg(all(test))]
                 if s7b0c_probe::active() {
                     s7b0c_probe::on_drive_start(st, t, target_dist, false, "open_play");
+                }
+                #[cfg(all(test))]
+                if s7b0c_probe_v16::active() {
+                    s7b0c_probe_v16::on_drive_start(st, t, target_dist, false, "open_play");
                 }
                 // S7B0C_TEST_ONLY_END
                 advance_shot_setup(st, rng, events, t, obs);
@@ -4446,6 +4456,7 @@ fn match_events_with_probe(
         st.motion_probe.record_boundary_positions = record_boundary_positions;
         // S7B0C_TEST_ONLY_BEGIN
         s7b0c_probe::on_match_start(seed, &mut st);
+        s7b0c_probe_v16::on_match_start(seed, &mut st);
         // S7B0C_TEST_ONLY_END
     }
     #[cfg(not(test))]
@@ -4547,7 +4558,10 @@ fn match_events_with_probe(
     ));
     // S7B0C_TEST_ONLY_BEGIN
     #[cfg(all(test))]
-    s7b0c_probe::on_match_end(seed);
+    {
+        s7b0c_probe::on_match_end(seed);
+        s7b0c_probe_v16::on_match_end(seed);
+    }
     // S7B0C_TEST_ONLY_END
     (events, st.motion_probe.clone())
 }
@@ -5130,7 +5144,10 @@ fn scheduler_advance(
                 );
                 // S7B0C_TEST_ONLY_BEGIN
                 #[cfg(all(test))]
-                s7b0c_probe::on_segment_done(st, phase, dt, rng_state_of(rng));
+                {
+                    s7b0c_probe::on_segment_done(st, phase, dt, rng_state_of(rng));
+                    s7b0c_probe_v16::on_segment_done(st, phase, dt, rng_state_of(rng));
+                }
                 // S7B0C_TEST_ONLY_END
                 st.motion_valid = true;
                 advance_segment_clock(s + dt, dur)
@@ -9103,6 +9120,18 @@ fn shot_setup_carrier_only_nominal_end(
     ) {
         return p;
     }
+    #[cfg(all(test))]
+    if let Some(p) = crate::s7b0c_probe_v16::nominal_end_with_probe_flags(
+        start,
+        targets,
+        carrier,
+        carrier_mode,
+        carrier_precision,
+        dt,
+        phase,
+    ) {
+        return p;
+    }
     // S7B0C_TEST_ONLY_END
     if matches!(phase, ShotSetupSegmentPhase::Entry { .. }) || dt <= 1e-12 {
         return start[cid].pos_m;
@@ -9171,6 +9200,7 @@ fn integrate_shot_setup_segment(
     {
         st.motion_probe.s7b0c_planned_end = None;
         s7b0c_probe::on_segment_start(st, phase, dt);
+        s7b0c_probe_v16::on_segment_start(st, phase, dt);
     }
     // S7B0C_TEST_ONLY_END
     let before_pos = st.pos;
@@ -9511,6 +9541,10 @@ fn tick_inner(
         #[cfg(all(test))]
         if s7b0c_probe::active() {
             s7b0c_probe::on_drive_start(st, t, target, already_in_range, "pass_caught");
+        }
+        #[cfg(all(test))]
+        if s7b0c_probe_v16::active() {
+            s7b0c_probe_v16::on_drive_start(st, t, target, already_in_range, "pass_caught");
         }
         // S7B0C_TEST_ONLY_END
         if already_in_range {
@@ -11240,7 +11274,8 @@ fn emit_shot_window_beat(st: &mut MatchState, rng: &mut SeededRng, _events: &mut
     // S7b-0c Probe: the shared segment owns the single Window beat; the legacy
     // hold/expiry beat must not be emitted or merged into the shared beat.
     #[cfg(all(test))]
-    if s7b0c_probe::suppress_legacy_window_beat() {
+    if s7b0c_probe::suppress_legacy_window_beat() || s7b0c_probe_v16::suppress_legacy_window_beat()
+    {
         return;
     }
     // S7B0C_TEST_ONLY_END
@@ -11291,6 +11326,11 @@ fn advance_shot_setup(
         #[cfg(all(test))]
         if s7b0c_probe::active() {
             s7b0c_probe::on_shot_setup_decision(st, rng, events, t, obs);
+            return;
+        }
+        #[cfg(all(test))]
+        if s7b0c_probe_v16::active() {
+            s7b0c_probe_v16::on_shot_setup_decision(st, rng, events, t, obs);
             return;
         }
         // S7B0C_TEST_ONLY_END
@@ -11879,6 +11919,10 @@ fn finalize_highlight(
         #[cfg(all(test))]
         if s7b0c_probe::active() {
             s7b0c_probe::on_drive_start(st, t, target, already_in_range, "pass_caught");
+        }
+        #[cfg(all(test))]
+        if s7b0c_probe_v16::active() {
+            s7b0c_probe_v16::on_drive_start(st, t, target, already_in_range, "pass_caught");
         }
         // S7B0C_TEST_ONLY_END
                 if already_in_range {

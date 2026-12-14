@@ -409,6 +409,12 @@ impl Default for SolverSegmentFlags {
 // module (`crate::s7b0c_probe`) configures it per candidate/decision.
 #[cfg(all(test))]
 const S7B0C_KIN_EPS: f64 = 1e-9;
+/// v16.1 report-only pair materiality threshold (not an `unresolved` conjunct).
+#[cfg(all(test))]
+const MATERIAL_PAIR_RESIDUAL_M: f64 = 1e-6;
+/// v16.1 analyzer filter on recorded projection displacement (counter unchanged).
+#[cfg(all(test))]
+const PROJECTION_EPS_M: f64 = 1e-12;
 
 #[cfg(all(test))]
 #[derive(Debug, Clone, Default)]
@@ -452,6 +458,26 @@ pub(crate) struct S1PairRecord {
     pub post_min_m: f64,
     pub swept_min_m: f64,
     pub triggered: bool,
+    // ---- v16.1 §4.6 pair semantics (predicted fields are never "actual") ----
+    /// Unclamped closest-approach time from the pre-correction predicted state.
+    pub pair_t_close_raw_s: f64,
+    /// Remaining decision horizon at this substep (`DECISION_DT - substep*SIM_DT`).
+    pub pair_horizon_s: f64,
+    /// Predicted eventual closest distance at `t_close_raw` (pre-correction).
+    pub pair_d_close_pred_m: f64,
+    /// Predicted distance at `clamp(t_close_raw, 0, H_pair)` (pre-correction).
+    pub pair_d_pred_in_horizon_m: f64,
+    /// Minimum ACTUAL integrated same-team distance over the decision's substeps.
+    pub pair_d_actual_min_m: f64,
+    /// Predicted post-correction closest distance (finalize).
+    pub pair_post_pred_m: f64,
+    pub pair_within_horizon: bool,
+    pub pair_unresolved: bool,
+    pub pair_actual_hard: bool,
+    pub pair_predicted_hard: bool,
+    pub pair_future_predicted: bool,
+    pub material_residual: bool,
+    pub projection_epsilon: bool,
 }
 
 /// S7b-0c test-only S1 decision state snapshot (read by the probe after each
@@ -498,6 +524,12 @@ struct S1Runtime {
     substep_net_m: Vec<f64>,
     align_threshold: Option<f64>,
     align_carrier: i32,
+    // v16.1 M1-cap: cumulative drive-level carrier-y authority (0.30 m, M1-cap only).
+    drive_cap_enabled: bool,
+    drive_cap_m: f64,
+    drive_net_m: f64,
+    drive_cap_clipped: bool,
+    drive_reroute_count: u64,
 }
 
 #[cfg(all(test))]
@@ -525,6 +557,11 @@ impl Default for S1Runtime {
             substep_net_m: Vec::new(),
             align_threshold: None,
             align_carrier: -1,
+            drive_cap_enabled: false,
+            drive_cap_m: 0.0,
+            drive_net_m: 0.0,
+            drive_cap_clipped: false,
+            drive_reroute_count: 0,
         }
     }
 }
@@ -661,6 +698,58 @@ pub(crate) fn s7b0c_s1_budget_snapshot() -> (f64, f64, bool, bool) {
     })
 }
 
+/// v16.1 M1-cap: arm/disarm the drive-level cumulative carrier-y cap. `reset=true`
+/// starts a new drive. The per-decision 0.10 m cap and the total 0.80 m guard are
+/// unchanged; this is an additional, M1-cap-only authority on the drive.
+#[cfg(all(test))]
+pub(crate) fn s7b0c_s1_set_drive_cap(cap_m: Option<f64>, reset: bool) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        match cap_m {
+            Some(c) if c > 0.0 => {
+                if !rt.drive_cap_enabled || (rt.drive_cap_m - c).abs() > 1e-15 {
+                    rt.drive_net_m = 0.0;
+                    rt.drive_cap_clipped = false;
+                    rt.drive_reroute_count = 0;
+                }
+                rt.drive_cap_enabled = true;
+                rt.drive_cap_m = c;
+            }
+            _ => {
+                rt.drive_cap_enabled = false;
+                rt.drive_cap_m = 0.0;
+                rt.drive_net_m = 0.0;
+                rt.drive_cap_clipped = false;
+                rt.drive_reroute_count = 0;
+            }
+        }
+        if reset {
+            rt.drive_net_m = 0.0;
+            rt.drive_cap_clipped = false;
+            rt.drive_reroute_count = 0;
+        }
+    });
+}
+
+/// v16.1 M1-cap snapshot: (cumulative signed net y m, remaining m, clipped, reroutes).
+#[cfg(all(test))]
+pub(crate) fn s7b0c_s1_drive_snapshot() -> (f64, f64, bool, u64) {
+    S7B0C_S1.with(|r| {
+        let rt = r.borrow();
+        let remaining = if rt.drive_cap_enabled {
+            (rt.drive_cap_m - rt.drive_net_m.abs()).max(0.0)
+        } else {
+            f64::NAN
+        };
+        (
+            rt.drive_net_m,
+            remaining,
+            rt.drive_cap_clipped,
+            rt.drive_reroute_count,
+        )
+    })
+}
+
 #[cfg(all(test))]
 fn s7b0c_s1_enabled() -> bool {
     S7B0C_S1.with(|r| r.borrow().active)
@@ -710,10 +799,22 @@ fn s7b0c_s1_finalize_pairs(planned_pos: &[Vec2; 22], planned_vel: &[Vec2; 22]) {
             );
             let d_min = d_min_sq.max(0.0).sqrt();
             p.pair_post_m = d_min;
+            // §4.6 post-correction predicted distance is evaluated at the
+            // horizon-clamped raw t*, not at an out-of-horizon absolute closest
+            // approach. The absolute closest remains report-only in pair_post_m.
+            let rel_p = sub(planned_pos[p.a], planned_pos[p.b]);
+            let rel_v = sub(planned_vel[p.a], planned_vel[p.b]);
+            let t_post = p.pair_t_close_raw_s.clamp(0.0, p.pair_horizon_s);
+            let d_post = norm(add(rel_p, scale(rel_v, t_post)));
+            p.pair_post_pred_m = d_post;
             p.post_min_m = d_min;
             p.swept_min_m = p.swept_min_m.min(d_min);
             p.pair_below_trigger = d_min + 1e-9 < p.pair_trigger_m;
             let hard_fail = d_min < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
+            p.pair_unresolved = d_post < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
+            p.pair_predicted_hard = p.pair_within_horizon
+                && p.pair_d_pred_in_horizon_m < crate::SAME_TEAM_MIN_DIST_M - 1e-9
+                && p.pair_unresolved;
             let material_residual = p.clip_remainder_residual_m
                 > 0.5 * p.required_correction_m.max(1e-6);
             let clipped_unmet = p.pair_below_trigger
@@ -747,6 +848,9 @@ fn s7b0c_s1_end_substep(
         rt.step_applied_m = net_m.abs();
         rt.substep_net_m.push(net_m);
         rt.aggregate_m += net_m.abs();
+        if rt.drive_cap_enabled {
+            rt.drive_net_m += net_m;
+        }
         if net_m.abs() > rt.cap_step_m + S7B0C_KIN_EPS {
             rt.cap_violation = true;
         }
@@ -758,6 +862,32 @@ fn s7b0c_s1_end_substep(
         }
         rt.decision_step_applied_m += rt.step_applied_m;
         rt.substep += 1;
+    });
+}
+
+/// v16.1 §4.6: record the ACTUAL integrated same-team pair distance at this
+/// substep (after projection), separately from the predicted closest approach.
+/// The pair's `pair_d_actual_min_m` is the minimum over the decision's substeps.
+#[cfg(all(test))]
+fn s7b0c_s1_record_actual_pair_distances(states: &[MotionState; 22]) {
+    S7B0C_S1.with(|r| {
+        let mut rt = r.borrow_mut();
+        if s7b0c_quiet() || !rt.active {
+            return;
+        }
+        // `plan_predictive_separation` increments `rt.substep` at its end, so the
+        // records just produced for this substep carry `rt.substep - 1`.
+        let mut substep = rt.substep.saturating_sub(1);
+        if !rt.records.iter().any(|p| p.substep == substep) {
+            substep = rt.substep;
+        }
+        for p in rt.records.iter_mut().filter(|p| p.substep == substep) {
+            let d = dist(states[p.a].pos_m, states[p.b].pos_m);
+            if d < p.pair_d_actual_min_m {
+                p.pair_d_actual_min_m = d;
+            }
+            p.pair_actual_hard = p.pair_d_actual_min_m < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
+        }
     });
 }
 
@@ -819,6 +949,17 @@ pub(crate) fn s7b0c_align_step_for_test(
     thresh: f64,
 ) -> StepOutcome {
     s7b0c_step_motion_aligned(state, target, dt, precision_arrive, thresh)
+}
+
+/// v16.1 test accessor: one M1 substep (stats are recorded when configured).
+#[cfg(all(test))]
+pub(crate) fn s7b0c_v16_step_m1_for_test(
+    state: &MotionState,
+    target: Vec2,
+    dt: f64,
+    precision_arrive: bool,
+) -> StepOutcome {
+    s7b0c_v16_step_m1(state, target, dt, precision_arrive, 0.15)
 }
 
 /// A2 align/brake-first: an exact copy of [`step_motion`] with one extra rule:
@@ -1066,6 +1207,9 @@ fn s7b0c_s1_apply_pair(
         nominal_vel_y,
         substep,
         mut cap_violation,
+        drive_cap_enabled,
+        drive_cap_m,
+        drive_net_m,
     ) = S7B0C_S1.with(|r| {
         let rt = r.borrow();
         (
@@ -1077,6 +1221,9 @@ fn s7b0c_s1_apply_pair(
             rt.nominal_vel_y,
             rt.substep,
             rt.cap_violation,
+            rt.drive_cap_enabled,
+            rt.drive_cap_m,
+            rt.drive_net_m,
         )
     });
     if carrier < 0 || (carrier as usize) >= 22 {
@@ -1112,7 +1259,14 @@ fn s7b0c_s1_apply_pair(
         (planned_vel[cid].1 - nominal_vel_y) * dt;
     let remaining_total_m =
         (cap_total_m - aggregate_m - current_net_m.abs()).max(0.0);
-    let cap_m = (cap_step_m - current_net_m.abs()).min(remaining_total_m).max(0.0);
+    let mut cap_m = (cap_step_m - current_net_m.abs()).min(remaining_total_m).max(0.0);
+    // v16.1 M1-cap: additional cumulative drive-level authority (0.30 m).
+    let drive_remaining_m = if drive_cap_enabled {
+        (drive_cap_m - drive_net_m.abs()).max(0.0)
+    } else {
+        f64::INFINITY
+    };
+    cap_m = cap_m.min(drive_remaining_m);
     let cap_v = if dt > 1e-12 { cap_m / dt } else { 0.0 };
     let req_y_v = requested_c.1;
     let cap_y_v = clamp(req_y_v, -cap_v, cap_v);
@@ -1211,6 +1365,27 @@ fn s7b0c_s1_apply_pair(
     let carrier_net_m = applied_c.1 * dt + applied_rem.1 * dt;
     let carrier_residual_m = carrier_requested_m - carrier_net_m;
     let prediction_clipped = cap_clipped || budget_clipped;
+    // v16.1 §4.6 predicted semantics: raw unclamped t* and the in-horizon
+    // predicted distance, kept separate from the actual integrated minimum.
+    let pair_horizon_s = (DECISION_DT - substep as f64 * SIM_DT).max(0.0);
+    let rel_p = sub(planned_pos[b], planned_pos[a]);
+    let rel_v = sub(planned_vel[b], planned_vel[a]);
+    let vv = dot(rel_v, rel_v);
+    let pair_t_close_raw_s = if vv <= 1e-18 {
+        0.0
+    } else {
+        -dot(rel_p, rel_v) / vv
+    };
+    let pair_d_close_pred_m = norm(add(rel_p, scale(rel_v, pair_t_close_raw_s)));
+    let pair_within_horizon =
+        pair_t_close_raw_s >= 0.0 && pair_t_close_raw_s <= pair_horizon_s;
+    let t_clamped = pair_t_close_raw_s.clamp(0.0, pair_horizon_s);
+    let pair_d_pred_in_horizon_m = norm(add(rel_p, scale(rel_v, t_clamped)));
+    let pair_future_predicted = pair_t_close_raw_s > pair_horizon_s
+        && pair_d_close_pred_m < crate::SAME_TEAM_MIN_DIST_M - 1e-9;
+    let drive_cap_reroute = drive_cap_enabled
+        && cap_m <= 1e-12
+        && req_y_v.abs() > 1e-12;
     // Pair id is stable across Gauss-Seidel iterations of the same substep/pair.
     let pair_id = S7B0C_S1.with(|r| {
         let mut rt = r.borrow_mut();
@@ -1273,6 +1448,20 @@ fn s7b0c_s1_apply_pair(
         post_min_m: pair_post_m,
         swept_min_m: pair_pre_m.min(pair_post_m),
         triggered: true,
+        pair_t_close_raw_s,
+        pair_horizon_s,
+        pair_d_close_pred_m,
+        pair_d_pred_in_horizon_m,
+        pair_d_actual_min_m: f64::INFINITY,
+        pair_post_pred_m: f64::NAN,
+        pair_within_horizon,
+        pair_unresolved: false,
+        pair_actual_hard: false,
+        pair_predicted_hard: false,
+        pair_future_predicted,
+        material_residual: residual_m > MATERIAL_PAIR_RESIDUAL_M,
+        projection_epsilon: projected_m.abs() <= PROJECTION_EPS_M
+            && projected_capped_m.abs() <= PROJECTION_EPS_M,
     };
     S7B0C_S1.with(|r| {
         let mut rt = r.borrow_mut();
@@ -1292,8 +1481,389 @@ fn s7b0c_s1_apply_pair(
         if rt.step_applied_m > rt.cap_step_m + S7B0C_KIN_EPS {
             rt.cap_violation = true;
         }
+        if drive_cap_reroute {
+            rt.drive_cap_clipped = true;
+            rt.drive_reroute_count += 1;
+        }
         let _ = wall_near;
     });
+}
+
+// ===================== v16.1 M1 two-phase align machinery =====================
+//
+// Inside the same S7B0C test-only span: stripped from production and never
+// active unless the fresh v16.1 probe module configures it. M1: speed-independent
+// `v_des=0` while `|theta_err| > ALIGN_THRESH`; Phase A brakes straight
+// (`turn_allowed=false`), Phase B turns in place at `speed <= V_EPS`, Phase C
+// translates with `turn_allowed=false`. `ALIGN_HYST=0`; chatter is counted.
+#[cfg(all(test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum V16AlignMode {
+    M1,
+    /// M1-C control: v15.1 speed-gated align + turn-while-moving (`C_TURN_recorded`).
+    LegacyA2,
+}
+
+#[cfg(all(test))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct V16DecisionStats {
+    pub active: bool,
+    /// 0 none, 1 Phase A, 2 Phase B, 3 Phase C (first substep).
+    pub phase_first: u8,
+    pub align_active: bool,
+    pub align_transitions: u32,
+    pub turn_phase_speed_max: f64,
+    pub time_to_align_s: f64,
+    pub v_des_first: f64,
+    pub theta_err_first: f64,
+    pub speed_start: f64,
+    pub substeps: u32,
+    pub phase_a_substeps: u32,
+    pub phase_b_substeps: u32,
+    pub phase_c_substeps: u32,
+    pub heading_changes: u32,
+    pub elapsed_s: f64,
+    pub prev_aligning: i8,
+}
+
+#[cfg(all(test))]
+impl Default for V16DecisionStats {
+    fn default() -> Self {
+        V16DecisionStats {
+            active: false,
+            phase_first: 0,
+            align_active: false,
+            align_transitions: 0,
+            turn_phase_speed_max: 0.0,
+            time_to_align_s: f64::NAN,
+            v_des_first: 0.0,
+            theta_err_first: 0.0,
+            speed_start: 0.0,
+            substeps: 0,
+            phase_a_substeps: 0,
+            phase_b_substeps: 0,
+            phase_c_substeps: 0,
+            heading_changes: 0,
+            elapsed_s: 0.0,
+            prev_aligning: -1,
+        }
+    }
+}
+
+#[cfg(all(test))]
+#[derive(Debug, Clone, Copy)]
+struct V16Runtime {
+    active: bool,
+    carrier: i32,
+    mode: V16AlignMode,
+    thresh: f64,
+    omega: f64,
+    record_stats: bool,
+}
+
+#[cfg(all(test))]
+impl Default for V16Runtime {
+    fn default() -> Self {
+        V16Runtime {
+            active: false,
+            carrier: -1,
+            mode: V16AlignMode::M1,
+            thresh: 0.15,
+            omega: MAX_TURN_RATE,
+            record_stats: true,
+        }
+    }
+}
+
+#[cfg(all(test))]
+thread_local! {
+    static S7B0C_V16: std::cell::RefCell<V16Runtime> =
+        std::cell::RefCell::new(V16Runtime::default());
+    static S7B0C_V16_STATS: std::cell::RefCell<V16DecisionStats> =
+        std::cell::RefCell::new(V16DecisionStats::default());
+}
+
+/// Configure M1/LegacyA2 for the probe carrier. `reset_stats=true` starts a new
+/// decision (the shared segment start); nominal/reference replays pass `false`.
+#[cfg(all(test))]
+pub(crate) fn s7b0c_v16_configure(
+    active: bool,
+    carrier: i32,
+    mode: V16AlignMode,
+    thresh: f64,
+    reset_stats: bool,
+) {
+    S7B0C_V16.with(|c| {
+        *c.borrow_mut() = V16Runtime {
+            active,
+            carrier: if active { carrier } else { -1 },
+            mode,
+            thresh,
+            omega: MAX_TURN_RATE,
+            record_stats: true,
+        };
+    });
+    if reset_stats {
+        S7B0C_V16_STATS.with(|s| {
+            *s.borrow_mut() = V16DecisionStats {
+                active,
+                ..V16DecisionStats::default()
+            };
+        });
+    }
+}
+
+/// Quiet configuration for nominal/reference replays: does not touch the
+/// decision stats. Always `active=true` with the requested carrier/mode.
+#[cfg(all(test))]
+pub(crate) fn s7b0c_v16_configure_quiet(
+    carrier: i32,
+    mode: V16AlignMode,
+    thresh: f64,
+) {
+    S7B0C_V16.with(|c| {
+        *c.borrow_mut() = V16Runtime {
+            active: carrier >= 0,
+            carrier,
+            mode,
+            thresh,
+            omega: MAX_TURN_RATE,
+            record_stats: false,
+        };
+    });
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_v16_clear() {
+    S7B0C_V16.with(|c| *c.borrow_mut() = V16Runtime::default());
+}
+
+#[cfg(all(test))]
+pub(crate) fn s7b0c_v16_take_stats() -> V16DecisionStats {
+    S7B0C_V16_STATS.with(|s| *s.borrow())
+}
+
+#[cfg(all(test))]
+fn s7b0c_v16_note_step(
+    phase: u8,
+    speed: f64,
+    theta_err: f64,
+    v_des: f64,
+    heading_changed: bool,
+    dt: f64,
+) {
+    let (record, mode) = S7B0C_V16.with(|c| {
+        let rt = c.borrow();
+        (rt.record_stats, rt.mode)
+    });
+    if !record {
+        return;
+    }
+    S7B0C_V16_STATS.with(|s| {
+        let mut st = s.borrow_mut();
+        st.active = true;
+        if st.phase_first == 0 {
+            st.phase_first = phase;
+            st.v_des_first = v_des;
+            st.theta_err_first = theta_err;
+            st.speed_start = speed;
+        }
+        let aligning = phase != 3;
+        if st.prev_aligning >= 0 && (st.prev_aligning == 1) != aligning {
+            st.align_transitions += 1;
+        }
+        st.prev_aligning = if aligning { 1 } else { 0 };
+        st.align_active |= aligning;
+        if phase == 3 && st.time_to_align_s.is_nan() {
+            st.time_to_align_s = st.elapsed_s;
+        }
+        match phase {
+            1 => st.phase_a_substeps += 1,
+            2 => st.phase_b_substeps += 1,
+            _ => st.phase_c_substeps += 1,
+        }
+        if heading_changed {
+            st.heading_changes += 1;
+            if mode == V16AlignMode::M1 && speed > st.turn_phase_speed_max {
+                st.turn_phase_speed_max = speed;
+            }
+        }
+        st.substeps += 1;
+        st.elapsed_s += dt;
+    });
+}
+
+#[cfg(all(test))]
+fn s7b0c_v16_maybe_step(
+    state: &MotionState,
+    target: Vec2,
+    dt: f64,
+    precision_arrive: bool,
+    is_probe_carrier: bool,
+    step_out: StepOutcome,
+) -> StepOutcome {
+    if !is_probe_carrier {
+        return step_out;
+    }
+    let rt = S7B0C_V16.with(|c| *c.borrow());
+    if !rt.active {
+        return step_out;
+    }
+    match rt.mode {
+        V16AlignMode::M1 => s7b0c_v16_step_m1(state, target, dt, precision_arrive, rt.thresh),
+        V16AlignMode::LegacyA2 => {
+            let before_heading = state.heading;
+            let speed = norm(state.vel_mps);
+            let dir_ang = (target.1 - state.pos_m.1).atan2(target.0 - state.pos_m.0);
+            let theta = wrap_angle(dir_ang - state.heading);
+            let aligning = theta.abs() > rt.thresh && speed > V_REVERSE;
+            let phase = if aligning {
+                if speed > V_EPS {
+                    1
+                } else {
+                    2
+                }
+            } else {
+                3
+            };
+            let out = s7b0c_step_motion_aligned(state, target, dt, precision_arrive, rt.thresh);
+            let heading_changed = (out.state.heading - before_heading).abs() > 1e-12;
+            s7b0c_v16_note_step(phase, speed, theta, out.v_des, heading_changed, dt);
+            out
+        }
+    }
+}
+
+/// M1 step law (§3.2). Velocity changes only through `accel_cmd`/budget; heading
+/// changes only in Phase B (`speed <= V_EPS`). No post-integration write.
+#[cfg(all(test))]
+fn s7b0c_v16_step_m1(
+    state: &MotionState,
+    target: Vec2,
+    dt: f64,
+    precision_arrive: bool,
+    align_thresh: f64,
+) -> StepOutcome {
+    let vel_before = state.vel_mps;
+    let speed = norm(vel_before);
+    if !(dt > 0.0) {
+        return StepOutcome {
+            state: *state,
+            v_des: 0.0,
+            turn_allowed: true,
+            accel_cmd: 0.0,
+            motion_delta_v: (0.0, 0.0),
+            motion_clipped: false,
+            motion_clip_rate: 0.0,
+            boundary_reset: false,
+            constraint_infeasible: false,
+        };
+    }
+    let d = dist(state.pos_m, target);
+    let r = if precision_arrive {
+        PRECISION_ARRIVE_RADIUS_M
+    } else {
+        ARRIVE_RADIUS_M
+    };
+    let dir_ang = (target.1 - state.pos_m.1).atan2(target.0 - state.pos_m.0);
+    let theta_err = wrap_angle(dir_ang - state.heading);
+    let aligning = theta_err.abs() > align_thresh;
+    // Arrival has no align requirement: v_des=0 and no turn (r2 §3.2 property 6).
+    let at_arrival = d <= r;
+    // Phase: A = aligning while moving, B = aligning in place, C = travel.
+    let phase = if at_arrival {
+        3
+    } else if aligning {
+        if speed > V_EPS {
+            1
+        } else {
+            2
+        }
+    } else {
+        3
+    };
+    let brake_dir = if speed > 1e-12 {
+        vel_before.1.atan2(vel_before.0)
+    } else {
+        state.heading
+    };
+    let (v_des, turn_allowed, accel_cmd, heading, vel_dir) = match phase {
+        1 => (
+            0.0,
+            false,
+            clamp(-speed, -A_BRAKE * dt, 0.0),
+            state.heading,
+            brake_dir,
+        ),
+        2 => (
+            0.0,
+            true,
+            clamp(-speed, -A_BRAKE * dt, 0.0),
+            state.heading + clamp(theta_err, -MAX_TURN_RATE * dt, MAX_TURN_RATE * dt),
+            state.heading,
+        ),
+        _ => {
+            let v = if at_arrival {
+                0.0
+            } else {
+                (2.0 * A_BRAKE * (d - r))
+                    .sqrt()
+                    .min(state.mode.speed_cap())
+                    .min(V_MAX)
+            };
+            // "normal motion budget": accelerate/brake along the current velocity
+            // direction (heading when stopped). The heading is held; the target
+            // direction is within ALIGN_THRESH, so the lateral drift is bounded by
+            // C_TRACK and the y-lock correction is the along-heading component.
+            (
+                v,
+                false,
+                clamp(v - speed, -A_BRAKE * dt, A0 * (1.0 - speed / S0) * dt),
+                state.heading,
+                brake_dir,
+            )
+        }
+    };
+    let speed_next = (speed + accel_cmd).max(0.0);
+    let vel_cmd = (speed_next * vel_dir.cos(), speed_next * vel_dir.sin());
+    let motion = budget_clip(sub(vel_cmd, vel_before), dt);
+    let vel_after = add(vel_before, motion.dv);
+    let pos_after = (
+        state.pos_m.0 + vel_after.0 * dt,
+        state.pos_m.1 + vel_after.1 * dt,
+    );
+    let boundary = resolve_boundary(pos_after, vel_after, vel_before, dt);
+    let speed_final = norm(boundary.vel);
+    // Phase B is the only law turn. A boundary reset is an external constraint
+    // impulse: the velocity direction is authoritative there (G1 bit-replay), and
+    // it is not counted as a law-induced turn. Any other heading change at speed is
+    // counted so a Phase-C turn mutation is red, not vacuous.
+    let heading_final = if phase == 2 {
+        heading
+    } else if boundary.boundary_reset && speed_final > V_EPS {
+        boundary.vel.1.atan2(boundary.vel.0)
+    } else {
+        heading
+    };
+    let law_turn =
+        !boundary.boundary_reset && (heading_final - state.heading).abs() > 1e-12;
+    s7b0c_v16_note_step(phase, speed, theta_err, v_des, law_turn, dt);
+    StepOutcome {
+        state: MotionState {
+            pos_m: boundary.pos,
+            vel_mps: boundary.vel,
+            heading: heading_final,
+            mode: state.mode,
+        },
+        v_des,
+        turn_allowed,
+        accel_cmd,
+        motion_delta_v: motion.dv,
+        motion_clipped: motion.clipped,
+        motion_clip_rate: motion.clip_rate,
+        boundary_reset: boundary.boundary_reset,
+        constraint_infeasible: boundary.constraint_infeasible,
+    }
 }
 // S7B0C_TEST_ONLY_END
 #[inline]
@@ -2643,6 +3213,15 @@ pub fn integrate_substeps_masked_ex_flags(
                     flags.probe_carrier >= 0 && id == flags.probe_carrier as usize,
                     step_out,
                 );
+                #[cfg(all(test))]
+                let step_out = s7b0c_v16_maybe_step(
+                    &states[id],
+                    t.pos_m,
+                    dt,
+                    precision[id],
+                    flags.probe_carrier >= 0 && id == flags.probe_carrier as usize,
+                    step_out,
+                );
                 // S7B0C_TEST_ONLY_END
                 let nominal_state = step_out.state;
                 nominal[id] = nominal_state;
@@ -2772,7 +3351,10 @@ pub fn integrate_substeps_masked_ex_flags(
 
         // S7B0C_TEST_ONLY_BEGIN
         #[cfg(all(test))]
-        s7b0c_record_carrier_substep_y(flags.probe_carrier, states);
+        {
+            s7b0c_s1_record_actual_pair_distances(states);
+            s7b0c_record_carrier_substep_y(flags.probe_carrier, states);
+        }
         // S7B0C_TEST_ONLY_END
         // 实际（投影后）同队最小间距余量：`d − 2.2m`。这是 0/200 门的真实余量读数；
         // 预测层的 `d_min` 会因轨迹交叉接近 0，不能当作该余量。

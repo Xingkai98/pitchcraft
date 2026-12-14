@@ -1,0 +1,79 @@
+{
+  "prereg": "openspec/changes/p1-motion-integration/notes/s7b-prereg-v16.1-r2.md",
+  "prereg_sha256": "23a2dcdac29abe6cabf699770941ba5a23cd18388dd03492391c66235e40e886",
+  "windows": {
+    "pilot": {
+      "seeds": [6841, 6842, 6843],
+      "count": 3,
+      "fixed": true,
+      "arms_per_seed": ["A16", "C16", "B16", "M1_s0", "M1_C", "M1_damp", "M1_cap"],
+      "forced_levels_once_per_pilot": [0.2, 0.3, 0.4, 0.65, 0.70, 0.75],
+      "candidates": ["ALL"],
+      "use": "seven arms per fixed seed; six forced vy0 levels once per pilot"
+    },
+    "calibration_main": {
+      "seeds": [
+        6801, 6802, 6803, 6804, 6805, 6806, 6807, 6808, 6809, 6810,
+        6811, 6812, 6813, 6814, 6815, 6816, 6817, 6818, 6819, 6820,
+        6821, 6822, 6823, 6824, 6825, 6826, 6827, 6828, 6829, 6830,
+        6831, 6832, 6833, 6834, 6835, 6836, 6837, 6838, 6839, 6840
+      ],
+      "count": 40,
+      "candidates": ["A16", "C16", "ALL"],
+      "use": "A16/C16; separation-mechanism sign-off"
+    },
+    "calibration_sentinel": {
+      "seeds": [6880],
+      "count": 1,
+      "candidates": ["A16", "C16", "ALL"],
+      "use": "pass-caught/class-presence; separate stratum; excluded from G3 pools"
+    },
+    "selection": {
+      "seeds": [
+        6901, 6902, 6903, 6904, 6905, 6906, 6907, 6908, 6909, 6910,
+        6911, 6912, 6913, 6914, 6915, 6916, 6917, 6918, 6919, 6920,
+        6921, 6922, 6923, 6924, 6925, 6926, 6927, 6928, 6929, 6930,
+        6931, 6932, 6933, 6934, 6935, 6936, 6937, 6938, 6939, 6940
+      ],
+      "count": 40,
+      "candidates": ["A16", "C16", "B16", "ALL"],
+      "use": "A16 -> C16; B16 G3 negative control"
+    },
+    "extension": {
+      "seeds": [
+        6941, 6942, 6943, 6944, 6945, 6946, 6947, 6948, 6949, 6950,
+        6951, 6952, 6953, 6954, 6955, 6956, 6957, 6958, 6959, 6960,
+        6961, 6962, 6963, 6964, 6965, 6966, 6967, 6968, 6969, 6970,
+        6971, 6972, 6973, 6974, 6975, 6976, 6977, 6978, 6979, 6980
+      ],
+      "count": 40,
+      "candidates": ["A16", "C16", "B16", "ALL"],
+      "use": "selection only; rerun/pool 6901-6980 with pooled x2 floors"
+    },
+    "terminal": {
+      "count": 200,
+      "seed_start": 7001,
+      "seed_end": 7200,
+      "candidates": ["A16", "C16"],
+      "use": "selected candidate only; 11 metrics; fresh baseline/3-SE"
+    },
+    "official_l1": {
+      "seeds": "401-600",
+      "count": 200,
+      "report_only": true,
+      "use": "official L1; not selection/terminal/blind"
+    }
+  },
+  "consumed": {
+    "v15_pilot": [6881, 6882, 6883],
+    "v12_calibration": "7201-7220 consumed; 7221-7500 not run"
+  },
+  "unused": {
+    "gaps": "6844-6879, 6884-6900, 6981-7000",
+    "reserved": "7201-7500"
+  },
+  "freshness": {
+    "authority": "design-freeze scan at 371ea98; probe-freeze scan to be regenerated from the v16.1 probe manifest",
+    "fresh_uses_required": "0 fresh uses in 6801-7500 after excluding HISTORICAL_CONSUMED and v16.1 DEFINITION paths"
+  }
+}

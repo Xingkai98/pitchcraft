@@ -1,0 +1,33 @@
+{
+  "schema": "v16.1",
+  "assertion": "default ShotSetupMode::Off build event stream equals the frozen S7b-0a identity evidence (a777521 + 5ee42ee Off default)",
+  "engine_base": "a7775211d65ee4d904fc9ca3d043b4ac1006aa70",
+  "s7b0a_shared_segment_off_default": "5ee42eec20168e74824656b5945d3b89169bfcd9",
+  "probe_scope": "all v16.1 additions are inside S7B0C_TEST_ONLY marker spans and #[cfg(all(test))]; production builds do not compile them",
+  "identity_tests": {
+    "count": 22,
+    "family": "s7b0a_*",
+    "authority": "notes/s7b0a-verification.md:11 and the default cargo test suite",
+    "verified_on": "2026-12-14",
+    "result": "22 passed, 0 failed (cargo test --lib s7b0a_)",
+    "includes_stripped_source_hash": "s7b0a_stripped_source_hash_recorded"
+  },
+  "inherited_evidence": {
+    "source": "openspec/changes/p1-motion-integration/notes/probes/s7b0-v15/run/default_build_stream.json",
+    "reason": "production Off behavior is unchanged; the v16.1 probe is test-only",
+    "no_shot_setup_seed_sha256": "25be327edbfcc7ebfc1ce5a6f2aeb9b8c54204e315cafc21df018d15d08a92e2",
+    "seed42_300": {
+      "beats": 1816,
+      "events": 1878,
+      "rng_sha256": "3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980",
+      "stream_sha256": "bde5c2e744494821c2e4106d325ee5dc7aeb2bd4ecb5eff4b7e60c44fc3befba"
+    },
+    "seed401_5400": {
+      "beats": 32310,
+      "events": 33348,
+      "rng_sha256": "c7883b532211d6443658ac6baecb0623752316bd974725724847ede7b3bbe817",
+      "stream_sha256": "4cf14e3fd1148ffabf4cb5bb00996cf28de16d5e9b5d2b974094590ca9c15e53"
+    }
+  },
+  "reverify_required_at_probe_freeze": "run the default suite and record DEFAULT_BUILD_STREAM_V16_SHA256 with the 22/22 identity result"
+}

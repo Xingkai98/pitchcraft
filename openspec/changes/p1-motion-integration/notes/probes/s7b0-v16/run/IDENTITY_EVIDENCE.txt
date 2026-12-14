@@ -1,0 +1,17 @@
+S7b-0c v16.1 identity / default-stream evidence (2026-12-14)
+worktree: /root/code/pitchcraft-s7b0c-v16
+probe commit: implementation commit (final hash recorded in the delivery message)
+base: 074760c (design freeze 371ea98)
+
+command: CARGO_TARGET_DIR=/tmp/s7b0c-v16-check cargo test --lib s7b0a_
+result: 22 passed; 0 failed; 0 ignored (189.76 s; final implementation rerun)
+includes: s7b0a_identity_default_build_event_stream_matches_a777521
+includes: s7b0a_stripped_source_hash_recorded
+
+v15.1 frozen probe source:
+  engine/src/s7b0c_probe.rs sha256 = 6fa97f5525b4b8c37f333387f0399d72c63a27017a1272378e23423d25bca256
+  (byte-identical to the v15.1 frozen source; the v16.1 probe is a fresh file)
+
+production scope:
+  all v16.1 additions are inside S7B0C_TEST_ONLY marker spans and/or #[cfg(all(test))]
+  ShotSetupMode::Off remains the production default
