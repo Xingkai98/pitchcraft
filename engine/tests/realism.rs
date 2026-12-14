@@ -441,6 +441,13 @@ struct MatchStats {
     max_beat_gap: f64,
     speed_violations: Vec<String>,
     gk_violations: usize,
+    /// Addendum 4 §2.2 report-only keeper/deep-shot readings (not gates):
+    /// max actual keeper distance from own goal line, max `keeper_line_dist_m(ball_line)`
+    /// target distance at shot events, and count of shots with ball line ≥66.4475 m
+    /// (where `keeper_line_dist_m` rises past the L2 15.75 m band).
+    gk_max_actual_dist_m: f64,
+    gk_max_target_dist_m: f64,
+    n_shot_ball_line_ge_66_4475m: usize,
     t_out_of_range: usize,
     // P23 罚下球员参与（见 L2 requirement：罚下球员不得参与任何事件）
     n_sent_off_participation: usize,
@@ -610,6 +617,26 @@ fn aggregate(seed: u64) -> MatchStats {
                 // 起脚距离（P9）：home 攻右（x=1），away 攻左（x=0）
                 let sx = field_num(e, "x").unwrap_or(0.5);
                 let dist_m = if subject <= 10 { (1.0 - sx) * PITCH_LENGTH_M } else { sx * PITCH_LENGTH_M };
+                // Addendum 4 §2.2 report-only keeper/deep-shot readings. Formula mirrors
+                // `engine/src/lib.rs` `GK_COME_OUT_*`/`keeper_line_dist_m` (not a gate and
+                // does not replace production keeper logic); ball-line = shot distance from
+                // the opponent goal line, so `keeper_line_dist_m` crosses the L2 15.75 m band
+                // at `(15.75 + 0.4632) / 0.2440 ≈ 66.4475 m`.
+                let keeper_target_dist_m =
+                    (-0.4632 + 0.2440 * dist_m.max(0.0)).max(2.0);
+                if keeper_target_dist_m > st.gk_max_target_dist_m {
+                    st.gk_max_target_dist_m = keeper_target_dist_m;
+                }
+                if dist_m >= 66.4475 {
+                    st.n_shot_ball_line_ge_66_4475m += 1;
+                }
+                if kx >= 0.0 {
+                    let gk_own_goal_dist_m =
+                        if subject <= 10 { (1.0 - kx) * PITCH_LENGTH_M } else { kx * PITCH_LENGTH_M };
+                    if gk_own_goal_dist_m > st.gk_max_actual_dist_m {
+                        st.gk_max_actual_dist_m = gk_own_goal_dist_m;
+                    }
+                }
                 if dist_m > 45.0 {
                     st.n_shot_far45 += 1;
                 }
@@ -1699,8 +1726,24 @@ fn s3c_scan_sent_off_kickoff_seeds() {
 
 #[test]
 fn l2_cross_event_invariants() {
+    let mut gk_bad_seeds: Vec<(u64, usize)> = Vec::new();
+    let mut gk_violations_total = 0usize;
+    let mut gk_max_actual_dist_m = 0.0f64;
+    let mut gk_max_target_dist_m = 0.0f64;
+    let mut n_shot_ball_line_ge_66_4475m = 0usize;
     for seed in 1..=SEEDS_L2 {
         let st = aggregate(seed as u64);
+        gk_violations_total += st.gk_violations;
+        if st.gk_violations > 0 {
+            gk_bad_seeds.push((seed as u64, st.gk_violations));
+        }
+        if st.gk_max_actual_dist_m > gk_max_actual_dist_m {
+            gk_max_actual_dist_m = st.gk_max_actual_dist_m;
+        }
+        if st.gk_max_target_dist_m > gk_max_target_dist_m {
+            gk_max_target_dist_m = st.gk_max_target_dist_m;
+        }
+        n_shot_ball_line_ge_66_4475m += st.n_shot_ball_line_ge_66_4475m;
         assert!(
             st.score_mismatch.is_none(),
             "seed {} 比分与进球计数不一致：{}",
@@ -1749,7 +1792,6 @@ fn l2_cross_event_invariants() {
             seed,
             st.speed_violations
         );
-        assert_eq!(st.gk_violations, 0, "seed {} 门将位置违例", seed);
         assert_eq!(st.t_out_of_range, 0, "seed {} 事件 t 越界", seed);
         // P23：罚下球员零参与（D2 不变量）。红牌后不得出现在 subject / movers[].id / carrier /
         // interceptor / to。
@@ -1761,6 +1803,25 @@ fn l2_cross_event_invariants() {
         // P23：开球者≠接球者（自传退化——两 id 均合法未罚下，零参与不变量抓不到）。
         assert_eq!(st.kickoff_self_pass, 0, "seed {} 开球 from==to 自传 {}", seed, st.kickoff_self_pass);
     }
+    // Addendum 4 §2.2 report-only keeper/deep-shot readings (not gates); hard gate
+    // remains gk_violations == 0 per seed (asserted here after the full scan so any
+    // violation is reported with per-seed counts rather than aborting early).
+    println!(
+        "[l2 keeper report] seeds={} gk_violations={} bad_seeds={:?} \
+         max_actual_keeper_dist_m={:.9} max_keeper_target_dist_m={:.9} \
+         shots_ball_line_ge_66_4475m={}",
+        SEEDS_L2,
+        gk_violations_total,
+        gk_bad_seeds,
+        gk_max_actual_dist_m,
+        gk_max_target_dist_m,
+        n_shot_ball_line_ge_66_4475m
+    );
+    assert!(
+        gk_bad_seeds.is_empty(),
+        "门将位置违例 seeds（per-seed gk_violations）：{:?}",
+        gk_bad_seeds
+    );
 }
 
 /// P23：罚下球员不得参与——定向 seed 守卫（宽窗口之外的定点钉死）。
@@ -1873,7 +1934,14 @@ fn l2_sent_off_kickoff_seeds() {
     // 日志 `/tmp/s7b-logs/sentoff_scan_{1_15,16_30,31_45,46_60}.log`，本仓内不可自证），
     // 命中 **11（1809.50，无进球）/ 24（664.00 < 2614.0）/ 35（2829.50，无进球）/
     // 57（1019.00，无进球）**。**换样本，不换判据。**
-    for seed in [11u64, 24, 35, 57] {
+    // Addendum 4 heading-anchor 重锚（2026-12-15）：新流下 24/35/57 不再满足判据
+    // （seed24 无红牌）；按同一判据（红牌先于进球，或该场无进球时红牌仍有效；
+    // 罚下零参与/开球无自传）重扫 seed 1..=60 与 61..=120 的部分区间，命中
+    // **11（first_red=3206.00，无进球）/ 28（2552.50，无进球）/ 49（3277.50，无进球）/
+    // 92（4292.00，无进球）**（各 reds=1；日志
+    // `/tmp/s7b-logs/add4_sentoff_scan_{1_15,16_30,46_60,91_105}.log`，本仓内不可自证）。
+    // 取 **[11,28,49,92]**；**换样本，不换判据。**
+    for seed in [11u64, 28, 49, 92] {
         let st = aggregate(seed);
         assert!(st.n_foul_red > 0, "seed {} 应含红牌（定向 seed 失效？）", seed);
         assert_eq!(

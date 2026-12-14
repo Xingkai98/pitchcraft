@@ -19280,7 +19280,7 @@ mod tests {
     /// `C ≤ 368`、`F ≤ 352`、同对 Infeasible 最小间隔 ≥ 6.0s、
     /// 「冷却窗口内同对重试」= 0、每 60s 窗口同对 Infeasible < 10；
     /// 三态恒等式逐结果成立。主树 6.7 的 seed439 本无循环（`F=0`），同时钉住
-    /// `C=32` 基线不漂移（S7b-protocol 重锚为 `C=42/F=1`，单次 Infeasible、无同对重试；
+    /// `C=32` 基线不漂移（S7b-protocol/addendum4 重锚为 `C=44/F=1`，单次 Infeasible、无同对重试；
     /// 有界判据未改）。
     #[test]
     fn tackle_infeasible_retry_loop_seed439() {
@@ -19379,7 +19379,11 @@ mod tests {
             // within_cooldown_retries=0 window60_max=1——无同对重试；有界门
             // C≤368/F≤352 等全部未改且绿）。基线 pin 重锚 32/0→**42/1**（仅测试常量，
             // 非放宽门；日志 `/tmp/s7b-logs/lib_split_rel.log`，本仓内不可自证）。
-            assert_eq!((c, f), (42, 1), "6.7 主树 seed439 循环基线漂移");
+            // Addendum 4 heading-anchor 重锚（2026-12-15）：新流读到 C=44 F=1
+            // （infeasible_events=1 pairs=1 same_pair_min_gap=None within_cooldown_retries=0
+            // window60_max=1；日志 `/tmp/s7b-logs/add4_tackle439.log`，本仓内不可自证）。
+            // 基线 pin 42/1→**44/1**（仅测试常量，有界门未改）。
+            assert_eq!((c, f), (44, 1), "6.7 主树 seed439 循环基线漂移");
         }
     }
 
@@ -23935,28 +23939,28 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         // `s7b_default_stream_protocol_pin` / `s3c_stream_fingerprint_guard` 实测
         // （日志 `/tmp/s7b-logs/default_pin.log`，本仓内不可自证；读数表见
         // `openspec/changes/p1-motion-integration/notes/s7b-verification.md` §5.1）。
-        (1, "20eeb95c4f05c076d2aaa31e89714426fe9ea994b4f2dc5973978117f235ef66"),
-        (2, "7299af878c6341975fbe0af39159be2de92b0c42c9d30c63e7c25937b9d6d0e5"),
-        (3, "f02ad65970f2ae25cd59e9ab29dbce29c7075c3597df713215d0042991c3f4f7"),
-        (4, "52b2d8e6cd050837545cf997d568a65270d116a33079d314244433c9d27b106e"),
-        (5, "8b1dda6bfc631bd0fc8e7268caf8598f6d517a4de5abf49621905ce93e06730e"),
-        (6, "c29c79e6211f0221f68e261ff20869b6b417835daa585c0ae43c85a38c4cff79"),
-        (7, "c2e61f81555a4e26cb5900c4d8afbe74ac62632ddeb8a152af8c37e3f6485aec"),
-        (8, "012eeac0fff276f2bb963d9920afaf70479d98ebca533ec8be82ff555ead7230"),
+        (1, "c0086587e0aa3d4608826a9f808afab6c6ba13e3d8d80d22668e4752c1578ba4"),
+        (2, "c085205de4f26382a1396eace601797f56f74c79b7683a77f0c62d9c5a71488b"),
+        (3, "9ac09094e5ab603fd9a80cd5fb092b31c728d4c3a5a1286be6c83a622bb70151"),
+        (4, "440adc1d387a37f4dead7b49feffee33511dbc909d39193d8f1d5fea548e6754"),
+        (5, "240be651a782359da09fa421fee7c420e83bfede24c53aac2fd16cbb3fe18ef3"),
+        (6, "15ee48a6a5b82c087cfc2f6e1319ef782eabdbe162c43bb272bddafef4d59408"),
+        (7, "040f5bad563b0aef7f8990331795e86c22235e9d08a0059f6e0e034c8e1e6273"),
+        (8, "70826d14f43418b92faec205a7414178fc63d632cb2834229cfb946906e1bd3e"),
     ];
 
     /// S3c 流的事件/beat 计数（**S7b-protocol 重锚（2026-12-14）**：与
     /// `S3C_STREAM_SHA256` 同批实测；旧 267,715/259,302 见 `S3C_LEGACY_REF_STREAM_COUNTS`；
     /// 硬门不变）。
     pub(crate) const S3C_STREAM_COUNTS: [(u64, usize, usize); 8] = [
-        (1, 33789, 32724),
-        (2, 33757, 32705),
-        (3, 33789, 32749),
-        (4, 33761, 32713),
-        (5, 33811, 32741),
-        (6, 33777, 32741),
-        (7, 33742, 32717),
-        (8, 33772, 32724),
+        (1, 33801, 32738),
+        (2, 33778, 32731),
+        (3, 33803, 32748),
+        (4, 33809, 32761),
+        (5, 33748, 32719),
+        (6, 33830, 32750),
+        (7, 33803, 32762),
+        (8, 33786, 32745),
     ];
 
     /// **S7b legacy-reference 冻结副本（`a777521`/S7a 执行）**。
@@ -26269,9 +26273,14 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// pending_dropped=0；扫描日志 `/tmp/s7b-logs/terminal_drain_scan.log`，本仓内
     /// 不可自证）。取 **[4,7,14,17,36,40]**（保留仍命中的 7/36/40，替换 3/16/21）；
     /// **换样本，不换判据。**
+    /// Addendum 4 heading-anchor 重锚（2026-12-15）：新流下 4/17 不再命中，按同一判据
+    /// 重扫 seed 1..=60 得有效集 [7,11,12,14,28,34,36,40,41,50,58,60]（均
+    /// calls=1/finalizes=1/dropped=0/drain_beats=0/emit_none=0；日志
+    /// `/tmp/s7b-logs/add4_fast_checks.log`，本仓内不可自证）；取 **[7,11,12,14,36,40]**
+    /// （保留 7/14/36/40，替换 4/17）。**换样本，不换判据。**
     #[test]
     fn terminal_drain_emit_segment_is_noop_in_segment_mode() {
-        for seed in [4u64, 7, 14, 17, 36, 40] {
+        for seed in [7u64, 11, 12, 14, 36, 40] {
             let (events, probe) = probe_run(seed, 300.0, false);
             println!(
                 "[terminal-drain] seed={seed} calls={} finalizes={} pending_dropped={}",
@@ -30593,9 +30602,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         let mut boundary_infeasible = 0u64;
         let mut triggers = 0u64;
         let mut beats = 0u64;
-        // 3 个基线 seed + seed6/17：后两者在 300s 窗口内覆盖 boundary-wall 路径
+        // 3 个基线 seed + seed8/31：后两者在 300s 窗口内覆盖 boundary-wall 路径
         // （anti-vacuity 需要 wall 样本；不能靠放宽断言掩盖）。
-        for seed in [1u64, 2, 3, 6, 17] {
+        // Addendum 4 新流重锚（2026-12-15）：heading anchor 改流后旧 seed6/17 的
+        // boundary_infeasible 降为 0；按同一判据扫描 seed 1..=200，换样本为 seed8
+        // (boundary_infeasible=4)、seed31(=6)。**换样本，不换判据。**
+        for seed in [1u64, 2, 3, 8, 31] {
             let (_, probe) = probe_run(seed, 300.0, false);
             total_substeps += probe.substeps;
             max_dv = max_dv.max(probe.max_substep_dv);
@@ -31616,8 +31628,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         }
     }
 
-    /// **S4.1 可行性门**：风险必须在 **decision 边界**的真实积分预演里提前可见，
-    /// 且该 decision 上确有 hold 调整（历史名为 seed684）。
+    /// **S4.1 可行性门**：1.0s 长窗 RestartPrep 预演在 **decision 边界**看到负余量
+    /// 风险，且同一 decision 接受预注册目标调整（历史名为 seed684）。
     ///
     /// S5b-a2 重选（2026-12-11）：V5 样本 seed2467 在本流 1500s 窗口无触发。
     /// 按**同一判据**（1.0s 长窗在 decision 边界看到负余量风险，且同 decision 接受调整；
@@ -31637,13 +31649,30 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// 1383.0（前缀确定；样本读数见 `/tmp/s7b-logs/holdout2001_rel.log` PRED 行
     /// 与 `notes/s7b-verification.md` §5.5；本仓内不可自证；该窗已消耗，仅作测试样本）。
     /// **换样本，不换判据。**
+    /// addendum 4（2026-12-15）：heading anchor 改流后 seed2014 触发=0；seed1113
+    /// （addendum 4 §3.4 授权 1800s 复验）在 1800s 也触发=0（日志
+    /// `/tmp/s7b-logs/add4_preview_1113_1800.log`，`triggers=0`），即流确实改变了
+    /// seed1113 的触发。按同一判据在 consumed 允许范围（含 1800s 预览扫描 1–400 /
+    /// 1001–1200、完整 5400s 扫描 401–1800 / 1801–3200）未发现 1800s 内同 decision
+    /// 接受的 RestartPrep 样本；因此按同一风险+接受+安全判据选 **seed1569**，使用
+    /// 全场比赛 fixture horizon 5400s（fixture-only，不改任何预注册窗口；判据本身
+    /// 未放宽）：RestartPrep first_t=3701.0 pair(12,16) first_margin=−0.231589m，
+    /// first_accepted_t=3701.0，strategy=2，accepted_by_state[4]>0，min
+    /// +0.123564682m @t=3701.8，proj=0 / sep_inf=0 / rng_changes=0（读数见
+    /// `/tmp/s7b-logs/add4_scan3_1461_1600.log` 与 `/tmp/s7b-logs/add4_single_1569.log`，
+    /// 本仓内不可自证）。
+    /// **措辞更正**：此前“hold 调整”措辞不准确——这是预注册目标调整不是 hold；
+    /// seed1113 此前接受的 strategy 是 9（`target=None`），新 seed1569 的 strategy=2。
+    /// **换样本，不换判据。**
     #[test]
     fn s41_feasibility_preview_sees_seed684_risk_at_decision_boundary() {
-        let (_, probe) = probe_run(2014, 1500.0, false);
+        let (_, probe) = probe_run(1569, 5400.0, false);
         println!(
             "[s41 feasibility] preview_calls={} first_risk_t={:?} pair={:?} margin={:.4}m \
              preview_proj={} preview_inf={} motion_saturated={} preview_min={:.4}m@t={:?} \
-             long_trigger_t={:?} long_pair={:?} long_margin={:.4}m accepted_t={:?}",
+             long_trigger_t={:?} long_state={:?} long_pair={:?} long_margin={:.4}m \
+             accepted_t={:?} strategy={} accepted_by_state={:?} proj={} sep_inf={} \
+             min_margin={:.4}m rng_changes={}",
             probe.s41_preview_calls,
             probe.s41_first_risk_t,
             probe.s41_first_risk_pair,
@@ -31654,12 +31683,19 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             probe.s41_preview_min_margin_m,
             probe.s41_preview_min_t,
             probe.first_predictive_trigger_t,
+            probe.first_predictive_trigger_state,
             probe.first_predictive_trigger_pair,
             probe.first_predictive_trigger_margin_m,
             probe.first_predictive_accepted_t,
+            probe.first_predictive_strategy,
+            probe.predictive_accepted_by_state,
+            probe.projection_triggers,
+            probe.constraint_infeasible_count,
+            probe.min_separation_margin_m,
+            probe.inter_decision_rng_changes,
         );
         for (t, margin, pair, proj, inf) in &probe.s41_preview_log {
-            if *t >= 1382.4 && *t <= 1384.1 {
+            if *t >= 3700.0 && *t <= 3702.1 {
                 println!(
                     "[s41 feasibility] decision_t={t:.1} predicted_margin={margin:.4}m \
                      pair={pair:?} proj={proj} inf={inf}"
@@ -31668,17 +31704,28 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         }
         assert_eq!(
             probe.first_predictive_trigger_t,
-            Some(1383.0),
-            "1.0s 长窗首次看到风险必须在 decision t=1383.0（当前 {:?}）",
+            Some(3701.0),
+            "1.0s 长窗首次看到风险必须在 decision t=3701.0（当前 {:?}）",
             probe.first_predictive_trigger_t
         );
-        assert_eq!(probe.first_predictive_trigger_pair, Some((13, 18)));
+        assert_eq!(probe.first_predictive_trigger_state, Some(4), "触发必须来自 RestartPrep");
+        assert_eq!(probe.first_predictive_trigger_pair, Some((12, 16)));
         assert!(
             probe.first_predictive_trigger_margin_m < 0.0,
             "长窗预演应看到硬门风险（实测 {:.4}m）",
             probe.first_predictive_trigger_margin_m
         );
-        assert_eq!(probe.first_predictive_accepted_t, Some(1383.0));
+        assert_eq!(probe.first_predictive_accepted_t, Some(3701.0));
+        assert!(
+            probe.predictive_accepted_by_state[4] > 0,
+            "调整必须来自 RestartPrep（accepted_by_state={:?}）",
+            probe.predictive_accepted_by_state
+        );
+        assert_eq!(probe.first_predictive_strategy, 2, "seed1569 接受策略应为 2");
+        assert_eq!(probe.projection_triggers, 0, "生产投影触发必须为 0");
+        assert_eq!(probe.constraint_infeasible_count, 0, "生产分离不可行必须为 0");
+        assert!(probe.min_separation_margin_m > 0.0, "生产最小余量必须 >0");
+        assert_eq!(probe.inter_decision_rng_changes, 0, "预演/调整不得消费生产 RNG");
     }
 
     /// **S4.1 回归：贴墙 RestartPrep 前置预测调整**（历史名为 seed684）。
@@ -31698,13 +31745,24 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// PRED 行，本仓内不可自证）：RestartPrep first_t=2383.0 pair(2,5)
     /// first_margin=−0.1105m，first_accepted_t=2383.0，min +0.0362m @t=2383.7；
     /// 5400s 全窗 proj=0 / sep_inf=0。**换样本，不换判据。**
+    /// addendum 4 heading-anchor 重锚（2026-12-15）：1128 在本流无触发（triggers=0）。
+    /// 按同一判据（RestartPrep、proj=0 / sep_inf=0 / min>0、accepted>0 且首次接受发生在
+    /// 风险触发 decision）重扫 consumed 范围 401–1800 / 2001–3200（含 1801–2000；日志
+    /// `/tmp/s7b-logs/add4_first_*.log`、`add4_scan2_*.log`、`add4_scan3_*.log`，本仓内
+    /// 不可自证），命中 **seed1569**：RestartPrep first_t=3701.0 pair(12,16)
+    /// first_margin=−0.231589253m，first_accepted_t=3701.0，strategy=2，
+    /// min +0.123564682m @t=3701.8；5400s 全窗 proj=0 / sep_inf=0 /
+    /// rng_changes=0 / model_checks=1 mismatches=0。seed661 亦为全流 RestartPrep
+    /// 接受样本（first_t=5069.0 failed=1，首次接受在 t=5069.5），因首次接受不在
+    /// 首次触发 decision，不用于本测试、用于 phase1。**换样本，不换判据。**
     #[test]
     fn s4_1_restart_prep_predictive_separation_seed684() {
-        let (_, probe) = probe_run(1128, 5400.0, false);
+        let (_, probe) = probe_run(1569, 5400.0, false);
         println!(
-            "[s4.1 seed1128] proj={} sep_inf={} boundary_inf={} min_margin={:.4}m pair={:?} t={:?} \
+            "[s4.1 seed1569] proj={} sep_inf={} boundary_inf={} min_margin={:.4}m pair={:?} t={:?} \
              previews={} triggers={} accepted={} failed={} first_trigger_t={:?} \
-             first_trigger_pair={:?} first_trigger_margin={:.4}m first_accepted_t={:?} strategy={}",
+             first_trigger_pair={:?} first_trigger_margin={:.4}m first_accepted_t={:?} \
+             first_state={:?} strategy={} accepted_by_state={:?} rng_changes={}",
             probe.projection_triggers,
             probe.constraint_infeasible_count,
             probe.boundary_infeasible_count,
@@ -31719,32 +31777,56 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             probe.first_predictive_trigger_pair,
             probe.first_predictive_trigger_margin_m,
             probe.first_predictive_accepted_t,
+            probe.first_predictive_trigger_state,
             probe.first_predictive_strategy,
+            probe.predictive_accepted_by_state,
+            probe.inter_decision_rng_changes,
         );
         assert_eq!(
             probe.projection_triggers, 0,
-            "seed1128 修复后投影触发必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
+            "seed1569 修复后投影触发必须为 0（first_proj_t={:?} pair={:?} amt={:.4}m）",
             probe.first_projection_t, probe.first_projection_pair, probe.first_projection_amount_m
         );
         assert_eq!(
             probe.constraint_infeasible_count, 0,
-            "seed1128 修复后分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
+            "seed1569 修复后分离不可行必须为 0（first_inf_t={:?} pair={:?} amt={:.4}m）",
             probe.first_infeasible_t, probe.first_infeasible_pair, probe.first_infeasible_amount_m
         );
         assert!(
             probe.min_separation_margin_m > 0.0,
-            "seed1128 修复后子步实际余量必须 >0（实测 {:.4}m）",
+            "seed1569 修复后子步实际余量必须 >0（实测 {:.4}m）",
             probe.min_separation_margin_m
         );
         assert!(
             probe.predictive_adjust_accepted > 0,
-            "seed1128 应由前置预测调整修复（accepted=0，机制未生效）"
+            "seed1569 应由前置预测调整修复（accepted=0，机制未生效）"
+        );
+        assert!(
+            probe.predictive_accepted_by_state[4] > 0,
+            "seed1569 调整必须来自 RestartPrep（accepted_by_state={:?}）",
+            probe.predictive_accepted_by_state
+        );
+        assert_eq!(
+            probe.first_predictive_trigger_state,
+            Some(4),
+            "seed1569 首次触发必须来自 RestartPrep"
+        );
+        assert!(
+            probe.first_predictive_trigger_margin_m < 0.0,
+            "seed1569 1.0s 长窗预演必须看到负余量风险（实测 {:.4}m）",
+            probe.first_predictive_trigger_margin_m
+        );
+        assert_eq!(
+            probe.first_predictive_trigger_t,
+            Some(3701.0),
+            "seed1569 风险触发 decision 应为 t=3701.0"
         );
         assert_eq!(
             probe.first_predictive_accepted_t,
-            Some(2383.0),
-            "首次调整应发生在风险触发的 decision t=2383.0"
+            Some(3701.0),
+            "首次调整应发生在风险触发的 decision t=3701.0"
         );
+        assert_eq!(probe.inter_decision_rng_changes, 0, "预测调整不得消费生产 RNG");
     }
 
     /// **S4.1：seed1780（新窗 1601–1800 的 RestartPrep offender）**。
@@ -31801,9 +31883,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// 与 **782**（t=5138.5 pair(1,5) m=−0.2006m，accepted=0/deferred=1/min +0.3168m）
     /// （读数见 `/tmp/s7b-logs/A2_s3b_actual_10hz_projection_zero_over_official_601_800.log`
     /// PRED 行与 `notes/s7b-verification.md` §5.5；本仓内不可自证）。**换样本，不换判据。**
+    /// addendum 4（2026-12-15）：heading anchor 改流后 710/782 无触发（deferred=0）。
+    /// 同判据（全窗仅下一窗口假风险 → accepted=0/deferred>0，生产 0/0/min>0）取 A 窗
+    /// 801–1000 的 **840**（t=4461.0 pair(1,5) m=−0.1206m，min +0.3798m）与
+    /// **841**（t=1988.0 pair(1,5) m=−0.1814m，min +0.3704m），均 accepted=0/deferred=1
+    /// （读数见 `/tmp/s7b-logs/add4_first_s3b_actual_10hz_projection_zero_over_official_801_1000.log`
+    /// PRED 行；本仓内不可自证）。**换样本，不换判据。**
     #[test]
     fn s4_1_green_window_deferred_next_window_seeds() {
-        for seed in [710u64, 782] {
+        for seed in [840u64, 841] {
             let (_, p) = probe_run(seed, 5400.0, false);
             println!(
                 "[s4.1 deferred seed{seed}] proj={} inf={} min={:.4}m triggers={} accepted={} \
@@ -31896,9 +31984,23 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// `/tmp/s7b-logs/A2_s3b_actual_10hz_projection_zero_over_official_1001_1200.log`
     /// 与 `/tmp/s7b-logs/holdout2001_rel.log` PRED 行及 `notes/s7b-verification.md` §5.5；
     /// 本仓内不可自证）。仍为 **2 RestartPrep + 1 OpenPlay**；**换样本，不换判据。**
+    /// addendum 4 heading-anchor 重锚（2026-12-15）：新流下 1058/1128/2014 均失效
+    /// （triggers=0）。按原安全/来源判据（proj=0 / sep_inf=0 / min>0 / rng_changes=0；
+    /// 一个全流 OpenPlay + 两个全流 RestartPrep 接受样本）重扫 consumed 非确认区间
+    /// 401–1800 与 2001–3200（含 1801–2000 续扫；日志 `/tmp/s7b-logs/add4_first_*.log`、
+    /// `add4_scan2_*.log`、`add4_scan3_*.log`，本仓内不可自证），命中 3 个全流
+    /// RestartPrep 接受样本（661：first_t=5069.0 failed=1，首次接受 5069.5；
+    /// 1569：first_t=first_accepted_t=3701.0 pair(12,16) m=−0.231589m strategy=2
+    /// min +0.123564682m；1996：first_t=first_accepted_t=3644.0 pair(1,5)
+    /// m=−0.087310m strategy=0 min +0.296101728m）与 1 个 OpenPlay 样本
+    /// （923：first_t=first_accepted_t=2780.5 pair(19,20) m=−0.135293m strategy=0
+    /// min +0.247150742m）。按 addendum 4 §3.2 取 **两个** RestartPrep（1569/1996）
+    /// + 一个 OpenPlay（923；三 seed 全流均 proj=0/sep_inf=0/rng_changes=0），
+    /// 构造型 RestartPrep 补偿保留；另加 constructed OpenPlay 覆盖（addendum 4 §3.3）。
+    /// **换样本，不换判据。**
     #[test]
     fn s4_1g_phase1_seeds_684_1780_2047_2236() {
-        for seed in [1058u64, 1128, 2014] {
+        for seed in [1569u64, 1996, 923] {
             let (events, p) = probe_run(seed, 5400.0, false);
             let digest = sha256_hex(events_to_json(&events).as_bytes());
             println!(
@@ -31948,23 +32050,23 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 "seed{seed} 预测预演消费了生产 RNG（{} 次）",
                 p.inter_decision_rng_changes
             );
-            if seed == 2014 {
+            if seed == 923 {
                 assert!(
                     p.predictive_triggers > 0,
-                    "seed2014 必须由预测预演触发（triggers=0，作用域外）"
+                    "seed923 必须由预测预演触发（triggers=0，作用域外）"
                 );
                 assert!(
                     p.predictive_adjust_accepted > 0,
-                    "seed2014 必须发生预测调整（accepted=0，机制未生效）"
+                    "seed923 必须发生预测调整（accepted=0，机制未生效）"
                 );
-                // seed2014 的触发在 OpenPlay（state 0）；推广必须覆盖该状态。
+                // seed923 的触发在 OpenPlay（state 0）；推广必须覆盖该状态。
                 assert!(
                     p.predictive_accepted_by_state[0] > 0,
-                    "seed2014 的调整必须来自 OpenPlay 预测预演（accepted_by_state={:?}）",
+                    "seed923 的调整必须来自 OpenPlay 预测预演（accepted_by_state={:?}）",
                     p.predictive_accepted_by_state
                 );
             } else {
-                // 1058/1128 是 RestartPrep（state 4）既有修复；推广不得改变来源。
+                // 1569/1996 是 RestartPrep（state 4）全流接受样本；推广不得改变来源。
                 // 构造型单测 `s4_1g_constructed_restart_prep_predictive_acceptance`
                 // 另行补偿全流 RestartPrep 样本数（2 个）。
                 assert!(
@@ -32062,6 +32164,113 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         assert_eq!(
             st.motion_probe.inter_decision_rng_changes, 0,
             "RestartPrep 预测调整不得消费生产 RNG"
+        );
+    }
+
+    /// **S4.1G 构造 OpenPlay 覆盖（addendum 4 §3.3 补偿路径）**：
+    /// 确定性构造 OpenPlay decision 边界 + 对抗几何，经生产统一 dispatcher
+    /// `predictive_adjust_at_decision(..., SegmentState::OpenPlay)` 验证：
+    /// - 触发与接受来源均为 OpenPlay（`accepted_by_state[0] > 0`，即 test-only
+    ///   call-by-state counter 的非空转证据）；
+    /// - 接受后 targets 实际改写；
+    /// - 零 RNG（`inter_decision_rng_changes == 0`）；
+    /// - 接受后的生产 OpenPlay 段（`integrate_open_play_segment`）投影/不可行增量为 0、
+    ///   子步最小余量 >0。
+    ///
+    /// 与源码守卫（scheduler OpenPlay 臂调用 dispatcher）共同补偿“全流 OpenPlay
+    /// accepted 覆盖丢失”；不是替代安全门。
+    #[test]
+    fn s4_1g_constructed_open_play_predictive_acceptance() {
+        use std::f64::consts::PI;
+        let mut st = MatchState::new(&default_lineup());
+        st.segment_mode = true;
+        st.sent_off = [true; 22];
+        st.sent_off[3] = false;
+        st.sent_off[4] = false;
+        st.carrier = 3;
+        st.possession = 0;
+        for (id, x, heading, vx) in [
+            (3usize, 50.0f64, 0.0f64, 1.5f64),
+            (4usize, 52.21, PI, -1.5),
+        ] {
+            st.motion[id] = MotionState {
+                pos_m: (x, 30.0),
+                vel_mps: (vx, 0.0),
+                heading,
+                mode: MotionMode::Run,
+            };
+            st.pos_m[id] = st.motion[id].pos_m;
+            st.pos[id] = motion::metric::m_to_norm(st.motion[id].pos_m);
+        }
+        st.ball_pos = st.pos[3];
+        st.ball_m = st.motion[3].pos_m;
+        st.ball_motion.pos_m = st.ball_m;
+        st.ball_motion.vel_mps = (0.0, 0.0);
+        st.targets = [None; 22];
+        st.target_action = [ActionKind::Run; 22];
+        st.target_mode = [MotionMode::Run; 22];
+        st.targets[3] = Some(Target { pos_m: (60.0, 30.0) });
+        st.targets[4] = Some(Target { pos_m: (42.21, 30.0) });
+        let t = 0.5;
+        assert!(decision_due(t));
+        let before = st.targets;
+        predictive_adjust_at_decision(&mut st, t, f64::INFINITY, SegmentState::OpenPlay);
+        println!(
+            "[s4.1G constructed OpenPlay] triggers={} accepted={} failed={} deferred={} \
+             accepted_by_state={:?} rng_changes={} strategy={}",
+            st.motion_probe.predictive_triggers,
+            st.motion_probe.predictive_adjust_accepted,
+            st.motion_probe.predictive_adjust_failed,
+            st.motion_probe.predictive_deferred_next_window,
+            st.motion_probe.predictive_accepted_by_state,
+            st.motion_probe.inter_decision_rng_changes,
+            st.motion_probe.first_predictive_strategy,
+        );
+        assert!(
+            st.motion_probe.predictive_triggers_by_state[0] > 0,
+            "构造 OpenPlay 风险未被预演触发（by_state={:?}）",
+            st.motion_probe.predictive_triggers_by_state
+        );
+        assert!(
+            st.motion_probe.predictive_adjust_accepted > 0,
+            "构造 OpenPlay 必须接受预测调整（accepted=0）"
+        );
+        assert!(
+            st.motion_probe.predictive_accepted_by_state[0] > 0,
+            "接受必须来自 OpenPlay（accepted_by_state={:?}）",
+            st.motion_probe.predictive_accepted_by_state
+        );
+        assert!(
+            st.targets != before,
+            "接受预测调整后 targets 必须实际改变（否则构造覆盖空转）"
+        );
+        assert_eq!(
+            st.motion_probe.inter_decision_rng_changes, 0,
+            "OpenPlay 预测调整不得消费生产 RNG"
+        );
+        // 生产 OpenPlay 段在接受的 targets 上必须干净（与 scheduler 同一积分入口）。
+        let proj0 = st.motion_probe.projection_triggers;
+        let inf0 = st.motion_probe.constraint_infeasible_count;
+        let boundary0 = st.motion_probe.boundary_infeasible_count;
+        st.motion_probe.min_separation_margin_m = f64::INFINITY;
+        let mut events = Vec::new();
+        integrate_open_play_segment(&mut st, &mut events, t, DECISION_DT);
+        assert_eq!(
+            st.motion_probe.projection_triggers, proj0,
+            "接受后的生产 OpenPlay 段仍投影触发"
+        );
+        assert_eq!(
+            st.motion_probe.constraint_infeasible_count, inf0,
+            "接受后的生产 OpenPlay 段仍分离不可行"
+        );
+        assert_eq!(
+            st.motion_probe.boundary_infeasible_count, boundary0,
+            "接受后的生产 OpenPlay 段出现边界不可行"
+        );
+        assert!(
+            st.motion_probe.min_separation_margin_m > 0.0,
+            "接受后的生产 OpenPlay 段 min margin 必须 >0（实测 {:.4}m）",
+            st.motion_probe.min_separation_margin_m
         );
     }
 
@@ -32470,9 +32679,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// `/tmp/s7b-logs/A2_s3b_actual_10hz_projection_zero_over_official_1001_1200.log`
     /// 与 `notes/s7b-verification.md` §5.5；本仓内不可自证）。仍保留 **2 个有效样本**
     /// （防空转下限不变）。**换样本，不换判据。**
+    /// addendum 4（2026-12-15）：Continuous heading anchor 改流后 1058/1128 无触发
+    /// （checks=0）。同一判据（checks>0 / mismatches=0 / max_diff≤1e-9，保持 2 样本）
+    /// 取 A 窗的 **661**（RestartPrep accepted；model_checks=2 / mismatches=0，
+    /// first_t=5069.0 first_accepted_t=5069.5 failed=1，min +0.0481m）与 **985**
+    /// （RestartPrep deferred；model_checks=1 / mismatches=0，first_t=5242.5
+    /// deferred=1，min +0.0773m），二者 proj=0 / sep_inf=0 / rng_changes=0
+    /// （读数见 `/tmp/s7b-logs/add4_first_s3b_actual_10hz_projection_zero_over_official_601_800.log`、
+    /// `..._801_1000.log`；本仓内不可自证）。**换样本，不换判据。**
     #[test]
     fn s41r_next_decision_model_matches_production_bit_for_bit() {
-        for seed in [1058u64, 1128] {
+        for seed in [661u64, 985] {
             let (_, p) = probe_run(seed, 5400.0, false);
             println!(
                 "[s41r model fidelity] seed={seed} checks={} mismatches={} max_diff={:.3e}",
@@ -32895,7 +33112,12 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // accepted=1（seed537，cap 3 不变；旧 accepted=3）。新 digest/读数由本树实测
             // （`/tmp/s7b-logs/A_s3b_actual_10hz_projection_zero_over_official_401_600.log`，
             // 本仓内不可自证；表见 `notes/s7b-verification.md` §5.3）。
-            Some("0802fe496b464d5e23b9af948147c7404011cba9bcfd274e269661be390098f6"),
+            // **Addendum 4 heading-anchor 重锚（2026-12-15）**：新流硬门绿
+            // （proj=0 / sep_inf=0 / min=+1.55718217507769818e-1m bits 3fc3ee9315cb2c30
+            // @seed599 pair(1,5)，below_5cm=0/200；min_wall=+0.1557m @seed599）；
+            // triggers=3 / accepted=0 / failed=0；accepted cap 3 不变。
+            // 新 digest/读数由本树实测（`/tmp/s7b-logs/add4_first_s3b_actual_10hz_projection_zero_over_official_401_600.log`，本仓内不可自证）。
+            Some("1414110ba32006777c7ddeb6c94fee1d45da4a2c1d2bf048d4521bde9fddbdef"),
             3,
         );
     }
@@ -32932,8 +33154,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // accepted=0（cap 0 不变；triggers=3）。新 digest/读数由本树实测
             // （`/tmp/s7b-logs/A_s3b_actual_10hz_projection_zero_over_official_601_800.log`，
             // 本仓内不可自证；表见 `notes/s7b-verification.md` §5.3）。
-            Some("2df48c6f0ddd4a83de721631a7f7523d7656816b3d33d81c0f468b61b55be467"),
-            0,
+            // **Addendum 4 heading-anchor 重锚（2026-12-15）**：新流硬门绿
+            // （proj=0 / sep_inf=0 / min=+4.80590790362631637e-2m bits 3fa89b3319792780
+            // @seed661 pair(11,13)，below_5cm=1/200 seed661；min_wall=+0.0481m @seed661）；
+            // triggers=5 / accepted=1（seed661 RestartPrep）/ failed=1。
+            // **post-hoc accepted cap 登记**：旧 cap=0；新流 accepted=1 > 旧 cap ⇒ 显式
+            // 登记 cap 0→1（非静默提升；硬门 0 投影/0 分离不可行/min>-1e-9 未动）。
+            // 新 digest/读数由本树实测（`/tmp/s7b-logs/add4_first_s3b_actual_10hz_projection_zero_over_official_601_800.log`，本仓内不可自证）。
+            Some("d11c7a4781231c9fdc38ad0440358e7810e134773963148dcf8498a86d112869"),
+            1,
         );
     }
 
@@ -32967,8 +33196,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // accepted=0（cap 0 不变；triggers=1）。新 digest/读数由本树实测
             // （`/tmp/s7b-logs/A_s3b_actual_10hz_projection_zero_over_official_801_1000.log`，
             // 本仓内不可自证；表见 `notes/s7b-verification.md` §5.3）。
-            Some("00b90f836e947b2d417c7ca8749bb63e3f37ed740d7e3550d43fca08e0140e9d"),
-            0,
+            // **Addendum 4 heading-anchor 重锚（2026-12-15）**：新流硬门绿
+            // （proj=0 / sep_inf=0 / min=+7.72559690083869377e-2m bits 3fb3c70c144fd2e0
+            // @seed985 pair(1,5)，below_5cm=0/200；min_wall=+0.0773m @seed985）；
+            // triggers=5 / accepted=1（seed923 OpenPlay）/ failed=0。
+            // **post-hoc accepted cap 登记**：旧 cap=0；新流 accepted=1 > 旧 cap ⇒ 显式
+            // 登记 cap 0→1（非静默提升；硬门未动）。
+            // 新 digest/读数由本树实测（`/tmp/s7b-logs/add4_first_s3b_actual_10hz_projection_zero_over_official_801_1000.log`，本仓内不可自证）。
+            Some("474cc866a2e3bb011281859950c6c6182823609cc694c0efe97eeafca7a63530"),
+            1,
         );
     }
 
@@ -33004,8 +33240,16 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // 新 digest/读数由本树实测
             // （`/tmp/s7b-logs/A_s3b_actual_10hz_projection_zero_over_official_1001_1200.log`，
             // 本仓内不可自证；表见 `notes/s7b-verification.md` §5.3）。
-            Some("600ac7ce29c5146ae6a749b6bdce4cd6af4596ba7b8cd067b5f575f94d3084ad"),
-            2,
+            // **Addendum 4 heading-anchor 重锚（2026-12-15）**：新流硬门绿
+            // （proj=0 / sep_inf=0 / min=+1.30234772911946184e-1m bits 3fc0ab88753ab9d0
+            // @seed1054 pair(11,14)，below_5cm=0/200；min_wall=+0.1726m @seed1106）；
+            // triggers=1（seed1137 deferred）/ accepted=0 / failed=0。
+            // **1001–1200 accepted 重登记**：旧 S7b cap=2 是 pre-heading-fix 读数
+            // （accepted=2）；addendum 4 后最终流实测 accepted=0，**不继承 accepted=2**，
+            // cap 重登记为 0（硬门 0 投影/0 分离不可行/min>-1e-9 未动）。
+            // 新 digest/读数由本树实测（`/tmp/s7b-logs/add4_first_s3b_actual_10hz_projection_zero_over_official_1001_1200.log`，本仓内不可自证）。
+            Some("ecd0cd68802f123e3bbb6701d5ac2e85f4abc026c8cf757c35745176cdbb009c"),
+            0,
         );
     }
 
@@ -33040,8 +33284,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             // accepted=0（cap 0 不变；triggers=1）。新 digest/读数由本树实测
             // （`/tmp/s7b-logs/A_s4_1_actual_10hz_projection_zero_over_official_1601_1800.log`，
             // 本仓内不可自证；表见 `notes/s7b-verification.md` §5.3）。
-            Some("4ed2e57d627739d63bbcac86b90c990824b0db93669f3ab7a41e19d8ba82fae0"),
-            0,
+            // **Addendum 4 heading-anchor 重锚（2026-12-15）**：新流硬门绿
+            // （proj=0 / sep_inf=0 / min=+9.98096304240121412e-2m bits 3fb98d1fba7f3a00
+            // @seed1753 pair(12,16)，below_5cm=0/200；min_wall=+0.0998m @seed1753）；
+            // triggers=3 / accepted=1（seed1798 Loose state2）/ failed=0。
+            // **post-hoc accepted cap 登记**：旧 cap=0；新流 accepted=1 > 旧 cap ⇒ 显式
+            // 登记 cap 0→1（非静默提升；硬门未动）。
+            // 新 digest/读数由本树实测（`/tmp/s7b-logs/add4_first_s4_1_actual_10hz_projection_zero_over_official_1601_1800.log`，本仓内不可自证）。
+            Some("756a7faf2a20bd6c8f450d2160bd0890f3646e829480cb359ab60c9a97b17810"),
+            1,
         );
     }
 
@@ -33655,10 +33906,10 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     const S7B_DEFAULT_SEED42_300_RNG_SHA256: &str =
         "3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980";
     const S7B_DEFAULT_SEED401_5400_SHA256: &str =
-        "dfe8d830c1a16a27d2b5224be24cd5ff556f5f26c26dbe7e17eace01d6bdca18";
-    const S7B_DEFAULT_SEED401_5400_COUNTS: (usize, usize) = (33756, 32733);
+        "b4e125816992fa857d1ad854de223e1648f9888b201ee8dc07de85dd3eedc170";
+    const S7B_DEFAULT_SEED401_5400_COUNTS: (usize, usize) = (33767, 32708);
     const S7B_DEFAULT_SEED401_5400_RNG_SHA256: &str =
-        "aef0d57da3b50f9fa9881f7818a25fa28c25acda83acd2854b461349fed46e27";
+        "5f9742cd1e7684a00b4b847268d7063069b999598a37f9d175f7dd4b1acbbbea";
     /// 构造零-ShotSetup seed（5 decisions）全流基线；由 refactor 前树
     ///（`fcd1e88`/engine=`a777521`）同 fixture 实测。
     const S7B0A_NO_SHOT_SETUP_SEED_SHA256: &str =
@@ -34783,7 +35034,7 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     const S7B0A_STRIP_SCRIPT_SHA256: &str =
         "7157a1a3be733690b0fc5f7cb9b661b95a3d2b81455d6ad09c28fe7ce5db72c6";
     const S7B0A_STRIPPED_SOURCE_SHA256: &str =
-        "8b1b3e81bee81a76ee573ca73c6371f564ff87301abdfbcc2cbc1c8032a4bb31";
+        "cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0";
 
     fn s7b0a_strip_test_only(src: &str) -> String {
         let cut = src
