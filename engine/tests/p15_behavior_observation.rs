@@ -1411,6 +1411,19 @@ fn gap_is_a_classified_outcome_not_a_failure() {
         // （`open_play_resumed_t`−0.05s，gaps=1 且 all_full_time）重扫 seed 1..=60，
         // 日志 `/tmp/s5b2_p15scan_1_400.log`（本仓内不可自证）；新命中放第一梯队，
         // 旧表保留 fallback。**换样本，不换判据。**
+        // S7b-protocol 重采（2026-12-14）：连续 ShotSetup/expiry 协议改流，旧表全部
+        // `gap_count()==0`。按同一判据（`open_play_resumed_t`−0.05s，gaps=1 且
+        // all_full_time=true）重扫 seed 1..=3（扫描在 seed 3 后停止）：
+        // 1@4331.59、2@4548.25、3@1609.51/3006.09/3529.77/4331.63/5033.26
+        // （本仓 `notes/s7b-verification.md` §5.5；扫描日志 `/tmp/s7b-logs/p15_scan.log`，
+        // 本仓内不可自证）。新命中放第一梯队，旧表保留 fallback。**换样本，不换判据。**
+        (1u64, 4331.59),
+        (2u64, 4548.25),
+        (3u64, 1609.51),
+        (3u64, 3006.09),
+        (3u64, 3529.77),
+        (3u64, 4331.63),
+        (3u64, 5033.26),
         (1u64, 4975.77),
         (28u64, 3225.27),
         (31u64, 1444.77),
@@ -1576,7 +1589,18 @@ fn every_gap_on_the_canary_streams_is_a_designed_truncation_not_a_defect() {
     // S5b.2 重采（2026-12-11）：旧 31 样本在本流 `observed_gaps=0`。按同一判据重扫
     // seed 1..=60（日志 `/tmp/s5b2_p15scan_1_400.log`，本仓内不可自证），新命中放第一
     // 梯队、旧表保留 fallback。**换样本，不换判据。**
-    let truncated: [(u64, f64); 39] = [
+    // S7b-protocol 重采（2026-12-14）：同一判据重扫得 1@4331.59、2@4548.25、
+    // 3@1609.51/3006.09/3529.77/4331.63/5033.26（各 1 条 full_time gap；本仓
+    // `notes/s7b-verification.md` §5.5；扫描日志 `/tmp/s7b-logs/p15_scan.log`，本仓内不可自证）；
+    // 旧 39 项保留 fallback。**换样本，不换判据。**
+    let truncated: [(u64, f64); 46] = [
+        (1, 4331.59),
+        (2, 4548.25),
+        (3, 1609.51),
+        (3, 3006.09),
+        (3, 3529.77),
+        (3, 4331.63),
+        (3, 5033.26),
         (1, 4975.77),
         (28, 3225.27),
         (31, 1444.77),

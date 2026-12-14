@@ -1669,5 +1669,206 @@
         "beat_count": 32525
       }
     ]
+  },
+  "s7b": {
+    "slice": "s7b",
+    "description": "C1a S7b-protocol-only fallback（2026-12-14）S3c 8-seed 重锚：ShotSetup/expiry tail 连续协议 + 私有 ShotSetupProtocol（Continuous 生产默认 / LegacyReference 测试参考）改变全流后的 stream sha256 + event/beat 计数 + S7b 完成不变量计数；legacy a777521 身份由独立冻结副本证明（S3C_LEGACY_REF_*、S7B0A_LEGACY_REF_*）。",
+    "created_at": "2026-12-14",
+    "measurement": {
+      "seed_set": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "duration_seconds": 5400,
+      "config": {
+        "match_duration_seconds": 5400
+      },
+      "stream_sha256_basis": "events_to_json 原始 UTF-8 JSON 串的 sha256",
+      "source": "engine/src/lib.rs S3C_STREAM_SHA256/COUNTS；s3c_stream_fingerprint_guard；s7b_default_stream_protocol_pin",
+      "record_log": "/tmp/s7b-logs/default_pin.log, /tmp/s7b-logs/targeted_lib.log, /tmp/s7b-logs/A_*.log（本仓内不可自证）",
+      "note": "S7b 协议行为重锚（非 mechanism pass/selection/terminal/non-inferiority）；Off 仍为机制探针轴生产默认（M1/A16/C16/B16 未启用）；物理阈值/seed/窗口/常量未改；golden 仍预期红（S8b）。"
+    },
+    "seeds": [
+      {
+        "seed": 1,
+        "stream_sha256_s7b": "20eeb95c4f05c076d2aaa31e89714426fe9ea994b4f2dc5973978117f235ef66",
+        "event_count": 33789,
+        "beat_count": 32724,
+        "s7b_setup_decisions": 130,
+        "s7b_drive_segments": 235,
+        "s7b_window_segments": 95,
+        "s7b_entry_segments": 15,
+        "s7b_exits_shot_tackle_foul_expiry": "12/0/1/2",
+        "s7b_expiry_tails": 2
+      },
+      {
+        "seed": 2,
+        "stream_sha256_s7b": "7299af878c6341975fbe0af39159be2de92b0c42c9d30c63e7c25937b9d6d0e5",
+        "event_count": 33757,
+        "beat_count": 32705,
+        "s7b_setup_decisions": 191,
+        "s7b_drive_segments": 423,
+        "s7b_window_segments": 82,
+        "s7b_entry_segments": 17,
+        "s7b_exits_shot_tackle_foul_expiry": "13/0/1/3",
+        "s7b_expiry_tails": 3
+      },
+      {
+        "seed": 3,
+        "stream_sha256_s7b": "f02ad65970f2ae25cd59e9ab29dbce29c7075c3597df713215d0042991c3f4f7",
+        "event_count": 33789,
+        "beat_count": 32749,
+        "s7b_setup_decisions": 275,
+        "s7b_drive_segments": 611,
+        "s7b_window_segments": 130,
+        "s7b_entry_segments": 21,
+        "s7b_exits_shot_tackle_foul_expiry": "16/0/0/5",
+        "s7b_expiry_tails": 5
+      },
+      {
+        "seed": 4,
+        "stream_sha256_s7b": "52b2d8e6cd050837545cf997d568a65270d116a33079d314244433c9d27b106e",
+        "event_count": 33761,
+        "beat_count": 32713,
+        "s7b_setup_decisions": 313,
+        "s7b_drive_segments": 752,
+        "s7b_window_segments": 103,
+        "s7b_entry_segments": 21,
+        "s7b_exits_shot_tackle_foul_expiry": "17/1/0/3",
+        "s7b_expiry_tails": 3
+      },
+      {
+        "seed": 5,
+        "stream_sha256_s7b": "8b1dda6bfc631bd0fc8e7268caf8598f6d517a4de5abf49621905ce93e06730e",
+        "event_count": 33811,
+        "beat_count": 32741,
+        "s7b_setup_decisions": 206,
+        "s7b_drive_segments": 470,
+        "s7b_window_segments": 84,
+        "s7b_entry_segments": 16,
+        "s7b_exits_shot_tackle_foul_expiry": "12/1/0/3",
+        "s7b_expiry_tails": 3
+      },
+      {
+        "seed": 6,
+        "stream_sha256_s7b": "c29c79e6211f0221f68e261ff20869b6b417835daa585c0ae43c85a38c4cff79",
+        "event_count": 33777,
+        "beat_count": 32741,
+        "s7b_setup_decisions": 343,
+        "s7b_drive_segments": 799,
+        "s7b_window_segments": 118,
+        "s7b_entry_segments": 28,
+        "s7b_exits_shot_tackle_foul_expiry": "24/1/0/3",
+        "s7b_expiry_tails": 3
+      },
+      {
+        "seed": 7,
+        "stream_sha256_s7b": "c2e61f81555a4e26cb5900c4d8afbe74ac62632ddeb8a152af8c37e3f6485aec",
+        "event_count": 33742,
+        "beat_count": 32717,
+        "s7b_setup_decisions": 350,
+        "s7b_drive_segments": 763,
+        "s7b_window_segments": 179,
+        "s7b_entry_segments": 27,
+        "s7b_exits_shot_tackle_foul_expiry": "18/1/1/7",
+        "s7b_expiry_tails": 7
+      },
+      {
+        "seed": 8,
+        "stream_sha256_s7b": "012eeac0fff276f2bb963d9920afaf70479d98ebca533ec8be82ff555ead7230",
+        "event_count": 33772,
+        "beat_count": 32724,
+        "s7b_setup_decisions": 443,
+        "s7b_drive_segments": 987,
+        "s7b_window_segments": 218,
+        "s7b_entry_segments": 31,
+        "s7b_exits_shot_tackle_foul_expiry": "22/0/1/8",
+        "s7b_expiry_tails": 8
+      }
+    ],
+    "seed42_300_default": {
+      "stream_sha256": "bde5c2e744494821c2e4106d325ee5dc7aeb2bd4ecb5eff4b7e60c44fc3befba",
+      "event_count": 1878,
+      "beat_count": 1816,
+      "rng_sha256": "3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980",
+      "note": "zero-ShotSetup-segment 样本；默认流与 a777521 legacy 逐字节相同"
+    },
+    "seed401_5400_default": {
+      "stream_sha256": "dfe8d830c1a16a27d2b5224be24cd5ff556f5f26c26dbe7e17eace01d6bdca18",
+      "event_count": 33756,
+      "beat_count": 32733,
+      "rng_sha256": "aef0d57da3b50f9fa9881f7818a25fa28c25acda83acd2854b461349fed46e27"
+    },
+    "legacy_reference_frozen": {
+      "s3c_stream_sha256": [
+        {
+          "seed": 1,
+          "stream_sha256": "2f751470b9be8a26c2efa4b3619f67e8fd66f3028787ba4925f7a5289d19a277",
+          "event_count": 33358,
+          "beat_count": 32318
+        },
+        {
+          "seed": 2,
+          "stream_sha256": "16017ebc18feca83f125b6f88e5f30fca80e4319f3499f829c3d4ae65df5c464",
+          "event_count": 33423,
+          "beat_count": 32374
+        },
+        {
+          "seed": 3,
+          "stream_sha256": "dc8cb3b3bb59a6ee229470ee57a6d28cee41c0d51a241deed242a2c6c3f546cc",
+          "event_count": 33362,
+          "beat_count": 32318
+        },
+        {
+          "seed": 4,
+          "stream_sha256": "86cd39f80bd9333f7f4e9e45523544747eb345545ef486c4bb8c4f0c7aaec184",
+          "event_count": 33517,
+          "beat_count": 32457
+        },
+        {
+          "seed": 5,
+          "stream_sha256": "4fb4da7f6beca50e27cb75ab8bf742f586ff0ad01b2785ad4680d778fcf4952d",
+          "event_count": 33534,
+          "beat_count": 32473
+        },
+        {
+          "seed": 6,
+          "stream_sha256": "130a84989a4884d3e5338c7807f3b53c1af75ffeb53d0faca4671f6d98d8442f",
+          "event_count": 33341,
+          "beat_count": 32287
+        },
+        {
+          "seed": 7,
+          "stream_sha256": "18356bd4204268cd423018a479ffb2f1b69247d0f8731674a97997a21f51d0f1",
+          "event_count": 33594,
+          "beat_count": 32550
+        },
+        {
+          "seed": 8,
+          "stream_sha256": "2ccbeaabe695c4695f4ea2cac5b4493d4a265f29fcd7dc0e053c27c6912af0c9",
+          "event_count": 33586,
+          "beat_count": 32525
+        }
+      ],
+      "seed42_300": {
+        "stream_sha256": "bde5c2e744494821c2e4106d325ee5dc7aeb2bd4ecb5eff4b7e60c44fc3befba",
+        "event_count": 1878,
+        "beat_count": 1816,
+        "rng_sha256": "3e40c77182c3ae7f712c05d8829c4e2653c47f815851f3cfe13cc5f6f3467980"
+      },
+      "seed401_5400": {
+        "stream_sha256": "4cf14e3fd1148ffabf4cb5bb00996cf28de16d5e9b5d2b974094590ca9c15e53",
+        "event_count": 33348,
+        "beat_count": 32310,
+        "rng_sha256": "c7883b532211d6443658ac6baecb0623752316bd974725724847ede7b3bbe817"
+      },
+      "note": "独立冻结副本（未随 S3C pins 重锚）；s7b_legacy_reference_identity_matches_a777521 使用"
+    }
   }
 }

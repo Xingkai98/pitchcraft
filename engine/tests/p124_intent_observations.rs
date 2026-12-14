@@ -394,7 +394,13 @@ fn purification_records_the_v4_verdict_pending_review() {
     // 按既有 owner 规则更新钉值；±0.03 判据**未放宽**。「净化下 build_up/progression
     // 变得可分」的推翻结论与方向不变 —— **P16 裁决仍待用户拍板**，本切片不自行改判。
     // 读数出处：本测试实跑；`/tmp/s5b2_p124_confirm.log`（本仓内不可自证）。
-    const S3C_RECORDED_ARM_AUCS: [f64; 4] = [0.324, 0.435, 0.423, 0.500];
+    // **S7b-protocol（2026-12-14）重锚**：`[0.301, 0.433, 0.391, 0.500]`
+    // （current / drop_restart / drop_passcount / empty_control）。current 0.324→0.301、
+    // drop_restart 0.435→0.433、drop_passcount 0.423→0.391；±0.03 判据**未放宽**，
+    // 方向与「净化下 build_up/progression 变得可分」的推翻结论不变，P16 裁决仍待用户拍板。
+    // 读数出处：本仓 `notes/s7b-verification.md` §5.5 与本测试实跑；日志
+    // `/tmp/s7b-logs/p124_spatial_purify.log`（本仓内不可自证）。
+    const S3C_RECORDED_ARM_AUCS: [f64; 4] = [0.301, 0.433, 0.391, 0.500];
     for (i, row) in rows.iter().enumerate() {
         let a = row.auc.unwrap();
         let want = S3C_RECORDED_ARM_AUCS[i];
@@ -1411,7 +1417,11 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
     // 同一管线实测 **0.689**（仍显著 ≫0.5；±0.03 钉住；0.689−0.03=0.659 ≫ 0.5）。
     // 按 owner 规则「用最终流改写钉值，判据不放宽」更新。读数出处：本测试实跑；
     // 日志 `/tmp/s41_full_release4.log`（本仓内不可自证）。
-    const S3C_RECORDED_AUC_FINAL: f64 = 0.689;
+    // **S7b-protocol（2026-12-14）重锚**：连续 ShotSetup/expiry 协议改变流，同一管线实测
+    // **0.630**（仍显著 ≫0.5；±0.03 钉住；0.630−0.03=0.600 ≫ 0.5）。
+    // 读数出处：本仓 `notes/s7b-verification.md` §5.5 与本测试实跑；日志
+    // `/tmp/s7b-logs/p124_rel_s7b.log`（本仓内不可自证）。
+    const S3C_RECORDED_AUC_FINAL: f64 = 0.630;
     assert!(
         (p16_final - S3C_RECORDED_AUC_FINAL).abs() <= 0.03,
         "P16 基线（S4 重锚值 {S3C_RECORDED_AUC_FINAL:.3}；P16 0.855 / v4 0.764 / R6 0.729）未复现：\
@@ -1432,7 +1442,10 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
     // **S4 最终流（2026-12-09）重锚**：实测 **0.311**（与净化测试 `current` 臂同管线同读数；
     // 方向仍 <0.5，推翻结论不变；±0.03 钉住）。读数出处：本测试实跑；日志
     // `/tmp/s41_full_release4.log`（本仓内不可自证）。
-    const S3C_RECORDED_BP: f64 = 0.311;
+    // **S7b-protocol（2026-12-14）重锚**：实测 **0.301**（0.311 → 0.301，|Δ|=0.010 ≤ 0.03；
+    // 方向仍 <0.5，±0.03 判据未动）。读数出处：本仓 `notes/s7b-verification.md` §5.5 与本测试
+    // 实跑；日志 `/tmp/s7b-logs/p124_rel_s7b.log`（本仓内不可自证）。
+    const S3C_RECORDED_BP: f64 = 0.301;
     assert!(
         (p16_bp - S3C_RECORDED_BP).abs() <= 0.03,
         "forward_m/s 对 build_up vs progression AUC = {p16_bp:.3} 偏离 S4 记录值 {S3C_RECORDED_BP}——\
@@ -1451,7 +1464,11 @@ fn gate_rerun_and_p16_baseline_side_by_side() {
     // 钉住 0.602 ±0.03，并断言它**不再越线**（若再次越线，裁决/记录须一起更新）。
     // 0.15 判据本身**未动**。读数出处：本测试实跑；日志
     // `/tmp/s41_full_release4.log`（本仓内不可自证）。
-    const S3C_RECORDED_DEF_JOCKEY_AUC: f64 = 0.602;
+    // **S7b-protocol（2026-12-14）重锚**：实测 **0.621**（|Δ|=0.121 ≤ 0.15，仍不越线；
+    // 0.602 → 0.621，±0.03 判据与 0.15 判据均未动）。读数出处：本仓
+    // `notes/s7b-verification.md` §5.5 与本测试实跑；日志 `/tmp/s7b-logs/p124_rel_s7b.log`
+    // （本仓内不可自证）。
+    const S3C_RECORDED_DEF_JOCKEY_AUC: f64 = 0.621;
     // `first_window_frac`：S4 最终流下 `current` 臂 pos=49 / neg=65（每侧 < MIN_SIDE=50）
     // ⇒ 样本不足、不作证据；S3c Stage-2 的「新发现 0.326」撤回为「不可证」，由
     // undersized 分支打印。S8b 用 C1a 最终流重跑时再定。0.15 判据未动。
@@ -1650,9 +1667,11 @@ fn purification_over_intent_features_reproduces_the_verdict() {
     let mut retracted_def_jockey_seen = 0usize;
     // **S4 最终流（2026-12-09）**：S3c 的 0.674 回落为 **0.602（|Δ|=0.102 ≤ 0.15）**，
     // 按 owner 规则改写裁决：钉 0.602 ±0.03 + 断言**不再越线**；0.15 判据未动。
-    // 读数出处：本测试实跑；日志 `/tmp/s41_full_release4.log`（本仓内不可自证）。
+    // **S7b-protocol（2026-12-14）重锚**：实测 **0.621**（0.602 → 0.621，|Δ|=0.121 ≤ 0.15；
+    // ±0.03 与 0.15 判据均未动）。读数出处：本仓 `notes/s7b-verification.md` §5.5 与本测试
+    // 实跑；日志 `/tmp/s7b-logs/p124_rel_s7b.log`（本仓内不可自证）。
     const S3C_DEF_JOCKEY: (&str, &str, f64) =
-        ("current[p16 原定义]", "def_jockey", 0.602);
+        ("current[p16 原定义]", "def_jockey", 0.621);
     for (arm, feats) in &rows {
         for r in feats {
             if r.provenance == crate::phasegate::Provenance::Circular {
@@ -1676,8 +1695,11 @@ fn purification_over_intent_features_reproduces_the_verdict() {
             // 按 owner 规则「用最终流改写裁决，0.15 不放宽」：钉住 0.364 ±0.03，并断言它
             // **不再越线**（若再次越线，裁决/记录须一起更新）。读数出处：本测试实跑；
             // 日志 `/tmp/s41_full_release4.log`（本仓内不可自证）。
+            // **S7b-protocol（2026-12-14）重锚**：实测 **0.393**（0.364 → 0.393，锚点漂移 0.029，|0.393−0.5|=0.107 ≤ 0.15；
+            // ±0.03 与 0.15 判据均未动）。读数出处：本仓 `notes/s7b-verification.md` §5.5 与本
+            // 测试实跑；日志 `/tmp/s7b-logs/p124_rel_s7b.log`（本仓内不可自证）。
             const S3C_PRESSURE_SHARE: (&str, &str, f64) =
-                ("drop_passcount[只留是否重开]", "pressure_share", 0.364);
+                ("drop_passcount[只留是否重开]", "pressure_share", 0.393);
             if *arm == S3C_PRESSURE_SHARE.0 && r.feature == S3C_PRESSURE_SHARE.1 {
                 assert!(
                     (a - S3C_PRESSURE_SHARE.2).abs() <= 0.03,
@@ -1770,9 +1792,9 @@ fn purification_over_intent_features_reproduces_the_verdict() {
     // `current/first_window_frac` 的 seen 断言在 S4 最终流下删除：该行样本不足（49/65），
     // 不再作为「新发现」证据；它仍会由 undersized 分支打印（不得静默跳过）。
     println!(
-        "三臂净化下，样本充足的意图特征：`current/def_jockey` 0.602（|Δ|=0.102，S4 回落）与 \
-         `drop_passcount/pressure_share` 0.364（|Δ|=0.136，S4 回落）均不再越线；\
-         `current/first_window_frac` 样本不足（49/65，不作证据，S3c 的 0.326 撤回）；\
+        "三臂净化下，样本充足的意图特征：`current/def_jockey` 0.621（|Δ|=0.121，S7b 重锚）与 \
+         `drop_passcount/pressure_share` 0.393（|Δ|=0.107，S7b 重锚）均不再越线；\
+         `current/first_window_frac` 样本不足（48/76，不作证据，S3c 的 0.326 撤回）；\
          其余均分不开 build_up / progression；样本不足行 {undersized_seen} 条；最小侧样本量 {min_side}"
     );
 }
