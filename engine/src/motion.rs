@@ -2508,6 +2508,32 @@ pub fn reachable(
     }
 }
 
+/// S7b-protocol M1：commit 路径的 `A_MAX*dt` 预算执行策略。
+///
+/// - `Enforce`：生产默认（`ShotSetupProtocol::Continuous`）执行 D4.4 硬预算。
+/// - `LegacyReferenceOptOut`：**仅测试构建可编译**。只供显式
+///   `ShotSetupProtocol::LegacyReference` 与测试注入的 `Probe` 参考路径保留 a777521
+///   的 pre-M1 算术；非测试构建不存在该变体。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommitAmaxPolicy {
+    Enforce,
+    #[cfg(all(test))]
+    LegacyReferenceOptOut,
+}
+
+/// 现有公开 solver 包装的默认策略：测试构建保留 pre-M1 算术（Probe/S1 与旧参考
+/// direct-call 夹具），非测试构建只返回 `Enforce`（生产默认路径须显式传策略）。
+pub(crate) fn default_commit_amax_policy() -> CommitAmaxPolicy {
+    #[cfg(all(test))]
+    {
+        CommitAmaxPolicy::LegacyReferenceOptOut
+    }
+    #[cfg(not(test))]
+    {
+        CommitAmaxPolicy::Enforce
+    }
+}
+
 /// C1a S2a → S5a：单个决策窗口内的目标保持积分（**零 RNG**，S5a 起带三层分离）。
 ///
 /// 输入 `targets` 在子步之间只读——D4.3/D4.4 要求决策窗口内目标固定，子步不得重算目标、
@@ -2595,6 +2621,36 @@ pub fn integrate_substeps_masked_ex_flags(
     extra_iters: usize,
     wall_tangent_fix: bool,
     flags: SolverSegmentFlags,
+) -> IntegrationReport {
+    integrate_substeps_masked_ex_flags_with_policy(
+        states,
+        dt_total,
+        targets,
+        active,
+        precision,
+        extra_iters,
+        wall_tangent_fix,
+        flags,
+        default_commit_amax_policy(),
+    )
+}
+
+/// S7b-protocol M1：crate-private policy-aware solver entry point。
+///
+/// 生产/default 调用点在 `lib.rs` 显式传 `CommitAmaxPolicy`；公开包装保持旧签名
+/// （测试构建默认 opt-out，非测试构建默认 Enforce）。`boundary_infeasible_count`
+/// 与其余 report 字段语义不变。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn integrate_substeps_masked_ex_flags_with_policy(
+    states: &mut [MotionState; 22],
+    dt_total: f64,
+    targets: &[Option<Target>; 22],
+    active: &[bool; 22],
+    precision: &[bool; 22],
+    extra_iters: usize,
+    wall_tangent_fix: bool,
+    flags: SolverSegmentFlags,
+    policy: CommitAmaxPolicy,
 ) -> IntegrationReport {
     let mut precision_local = *precision;
     let carrier_precision_applied = flags.carrier_precision
@@ -2708,18 +2764,40 @@ pub fn integrate_substeps_masked_ex_flags(
                 }
                 // wall 路径：最终仍不可行时提交清零速度，避免球员带着外向速度贴边
                 // （下一子步会重复被墙拒绝，分离层也无法工作）。普通路径语义不变。
-                let final_vel = if wall_cleared[id] && boundary.constraint_infeasible {
-                    boundary.vel_cleared
-                } else {
-                    boundary.vel
-                };
-                // 墙清零是外部约束脉冲，但**提交速度**仍须遵守子步硬预算
-                // `|Δv| ≤ A_MAX·dt`。超出的法向分量留在下一子步继续衰减，
-                // 避免把 1.397 m/s 这类超预算速度直接写进 mover/事件（审阅 High）。
-                let final_vel = if wall_cleared[id] {
-                    limit_velocity_delta(final_vel, vel_before[id], A_MAX * dt)
-                } else {
-                    final_vel
+                //
+                // S7b-protocol M1（owner addendum 3 §2 Option a）：`Enforce` 在 commit
+                // 边界 `constraint_infeasible` 时提交 `boundary.vel_cleared`，且只要
+                // `wall_cleared[id] || boundary.constraint_infeasible` 就把提交速度按
+                // `A_MAX*dt` 限回；`LegacyReferenceOptOut`（仅测试构建）逐字保留 pre-M1
+                // 算术，供 a777521 身份参考与 Probe 证据。
+                let final_vel = match policy {
+                    CommitAmaxPolicy::Enforce => {
+                        let v = if boundary.constraint_infeasible {
+                            boundary.vel_cleared
+                        } else {
+                            boundary.vel
+                        };
+                        if wall_cleared[id] || boundary.constraint_infeasible {
+                            limit_velocity_delta(v, vel_before[id], A_MAX * dt)
+                        } else {
+                            v
+                        }
+                    }
+                    #[cfg(all(test))]
+                    CommitAmaxPolicy::LegacyReferenceOptOut => {
+                        let v = if wall_cleared[id] && boundary.constraint_infeasible {
+                            boundary.vel_cleared
+                        } else {
+                            boundary.vel
+                        };
+                        // 墙清零是外部约束脉冲，但**提交速度**仍须遵守子步硬预算
+                        // `|Δv| ≤ A_MAX·dt`；旧算术只在 wall_cleared 时限回。
+                        if wall_cleared[id] {
+                            limit_velocity_delta(v, vel_before[id], A_MAX * dt)
+                        } else {
+                            v
+                        }
+                    }
                 };
                 let speed = norm(final_vel);
                 let heading = if speed > V_EPS {

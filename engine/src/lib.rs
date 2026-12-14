@@ -7299,7 +7299,7 @@ fn live_lookahead_impl(
         for id in 0..22usize {
             shadow.motion[id].mode = shadow.target_mode[id];
         }
-        let rep = motion::integrate_substeps_masked_ex(
+        let rep = motion::integrate_substeps_masked_ex_flags_with_policy(
             &mut shadow.motion,
             dt,
             &shadow.targets,
@@ -7307,6 +7307,8 @@ fn live_lookahead_impl(
             &precision,
             6,
             true,
+            motion::SolverSegmentFlags::default(),
+            commit_amax_policy_for(st),
         );
         if rep.constraint_infeasible_count > 0 {
             infeasible = true;
@@ -7756,6 +7758,27 @@ fn emit_beat_with_main_or_plan(
     }
 }
 
+/// S7b-protocol M1：从 `MatchState` 派生 commit 预算策略。
+///
+/// 生产构建（`not(test)`）只返回 `Enforce`；`LegacyReference` / Probe 的 opt-out 仅
+/// 测试构建可编译（owner addendum 3 §2 Option a）。所有生产/default solver 调用点
+/// 显式传入本函数结果；公开 solver 包装在非测试构建同样默认 `Enforce`。
+#[cfg(not(test))]
+fn commit_amax_policy_for(_st: &MatchState) -> motion::CommitAmaxPolicy {
+    motion::CommitAmaxPolicy::Enforce
+}
+
+#[cfg(all(test))]
+fn commit_amax_policy_for(st: &MatchState) -> motion::CommitAmaxPolicy {
+    if st.shot_setup_protocol == ShotSetupProtocol::LegacyReference
+        || st.shot_setup_mode == ShotSetupMode::Probe
+    {
+        motion::CommitAmaxPolicy::LegacyReferenceOptOut
+    } else {
+        motion::CommitAmaxPolicy::Enforce
+    }
+}
+
 /// C1a S3b：开放比赛段推进（**实际 10Hz scheduler**）。
 ///
 /// 1. 段首：把本拍 targets/mode 交给 motion；进入 controlled 首段时朝向目标重锚。
@@ -7793,7 +7816,18 @@ fn integrate_open_play_segment(
         let step = remaining.min(SIM_DT);
         let before_vel: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].vel_mps);
         let before_m: [(f64, f64); 22] = std::array::from_fn(|i| st.motion[i].pos_m);
-        let rep = motion::integrate_substeps_masked(&mut st.motion, step, &st.targets, &active);
+        let commit_policy = commit_amax_policy_for(st);
+        let rep = motion::integrate_substeps_masked_ex_flags_with_policy(
+            &mut st.motion,
+            step,
+            &st.targets,
+            &active,
+            &[false; 22],
+            motion::SEPARATION_PREDICT_EXTRA_ITERS,
+            false,
+            motion::SolverSegmentFlags::default(),
+            commit_policy,
+        );
 
         st.motion_probe.substeps += 1;
         let substep_t = s + (dt - remaining);
@@ -8136,7 +8170,7 @@ fn integrate_decision_shadow(
         SegmentState::OpenPlay => (motion::SEPARATION_PREDICT_EXTRA_ITERS, false),
         _ => (6usize, true),
     };
-    motion::integrate_substeps_masked_ex(
+    motion::integrate_substeps_masked_ex_flags_with_policy(
         shadow,
         dt.max(0.0),
         targets,
@@ -8144,6 +8178,8 @@ fn integrate_decision_shadow(
         &precision,
         extra_iters,
         wall_tangent_fix,
+        motion::SolverSegmentFlags::default(),
+        commit_amax_policy_for(st),
     )
 }
 
@@ -8190,7 +8226,7 @@ fn integrate_highlight_spill_shadow(
             }
         }
     }
-    motion::integrate_substeps_masked_ex(
+    motion::integrate_substeps_masked_ex_flags_with_policy(
         shadow,
         dt,
         targets,
@@ -8198,6 +8234,8 @@ fn integrate_highlight_spill_shadow(
         &[false; 22],
         motion::SEPARATION_PREDICT_EXTRA_ITERS,
         false,
+        motion::SolverSegmentFlags::default(),
+        commit_amax_policy_for(st),
     )
 }
 
@@ -8993,7 +9031,8 @@ fn integrate_continuous_segment_ex(
         // 按失败 state 定向修（预注册允许的 extra 轮）：重开准备走位目标固定、无
         // 决策竞争，额外收敛轮只用于把走位者与队友的接近在预算内分配。
         let extra_iters = if kind == SegmentState::RestartPrep { 24 } else { 6 };
-        let rep = motion::integrate_substeps_masked_ex(
+        let commit_policy = commit_amax_policy_for(st);
+        let rep = motion::integrate_substeps_masked_ex_flags_with_policy(
             &mut st.motion,
             step,
             &st.targets,
@@ -9001,6 +9040,8 @@ fn integrate_continuous_segment_ex(
             &precision,
             extra_iters,
             true,
+            motion::SolverSegmentFlags::default(),
+            commit_policy,
         );
         let substep_t = s + (dt - remaining);
         record_continuous_report(st, substep_t, &rep, &before_vel, &before_m, &active);
@@ -9382,6 +9423,7 @@ fn integrate_shot_setup_segment(
         swept_light,
         mutation,
         false,
+        motion::default_commit_amax_policy(),
     )
 }
 
@@ -9403,6 +9445,7 @@ fn integrate_shot_setup_segment_protocol(
         false,
         motion::SweptLightMutation::None,
         true,
+        commit_amax_policy_for(st),
     )
 }
 
@@ -9417,6 +9460,7 @@ fn integrate_shot_setup_segment_impl(
     swept_light: bool,
     mutation: motion::SweptLightMutation,
     sparse_main: bool,
+    commit_policy: motion::CommitAmaxPolicy,
 ) -> motion::IntegrationReport {
     #[cfg(all(test))]
     {
@@ -9478,7 +9522,7 @@ fn integrate_shot_setup_segment_impl(
                 std::array::from_fn(|i| st.motion[i].vel_mps);
             let before_m: [(f64, f64); 22] =
                 std::array::from_fn(|i| st.motion[i].pos_m);
-            let rep = motion::integrate_substeps_masked_ex_flags(
+            let rep = motion::integrate_substeps_masked_ex_flags_with_policy(
                 &mut st.motion,
                 step,
                 &st.targets,
@@ -9490,6 +9534,7 @@ fn integrate_shot_setup_segment_impl(
                     probe_carrier: carrier,
                     carrier_precision,
                 },
+                commit_policy,
             );
             record_continuous_report(
                 st,
@@ -29963,6 +30008,319 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         assert_eq!(
             infeasible, 0,
             "开放比赛 10Hz 分离/投影 constraint_infeasible 必须为 0（量见 probe 打印）"
+        );
+    }
+
+    /// **S7b-protocol M1（Option a）确定性 fixture**：commit 边界不可行且
+    /// `wall_cleared == false`（名义子步可行）时，`Enforce` 提交 `vel_cleared` 并按
+    /// `A_MAX*dt` 限回；`LegacyReferenceOptOut` 逐字保留 pre-M1 超预算提交。
+    #[test]
+    fn s7b_m1_commit_infeasible_wall_cleared_false_policy_fixture() {
+        use motion::{CommitAmaxPolicy, MotionMode, MotionState, Target, A_MAX, SIM_DT};
+
+        let build = || {
+            let mut states: [MotionState; 22] = std::array::from_fn(|_| MotionState {
+                pos_m: (10.0, 10.0),
+                vel_mps: (0.0, 0.0),
+                heading: 0.0,
+                mode: MotionMode::Run,
+            });
+            // 0 号向场地下边界 y=0 以 1.2 m/s 运动，目标在到达半径内 → 名义步
+            // 只按 A_BRAKE*dt 减速到 0.56 m/s，位置从 y=0.07 到 ~0.014（仍在场内，
+            // 名义 `resolve_boundary` 可行 → `wall_cleared=false`）。
+            states[0] = MotionState {
+                pos_m: (10.0, 0.07),
+                vel_mps: (0.0, -1.2),
+                heading: -std::f64::consts::FRAC_PI_2,
+                mode: MotionMode::Run,
+            };
+            // 1 号无目标、静止，位于贴边 pair 门（2.2 + 0.85 = 3.05m）内侧 ~0.014m；
+            // 预测层把 0 号向下推过 y=0（`planned_pos` clamp 到 0），commit 边界收到
+            // vy=-0.70（外向 ≤ A_MAX*dt，触发 boundary_reset），重预算发现相对
+            // vel_before=-1.2 的变化 1.2 > 0.8 → `constraint_infeasible=true`。
+            // B_y 取 3.05 - 5e-10：clamp 后 pair 距离仍 ≥ 触发容差（3.05 - 1e-9），
+            // 避免后续迭代继续推速度；同时确保初始距离在触发门内。
+            states[1] = MotionState {
+                pos_m: (10.0, 3.05 - 5e-10),
+                vel_mps: (0.0, 0.0),
+                heading: 0.0,
+                mode: MotionMode::Run,
+            };
+            let mut targets: [Option<Target>; 22] = [None; 22];
+            targets[0] = Some(Target { pos_m: (10.0, 0.0) });
+            let mut active = [false; 22];
+            active[0] = true;
+            active[1] = true;
+            (states, targets, active)
+        };
+
+        let budget = A_MAX * SIM_DT;
+        let run = |policy: CommitAmaxPolicy| {
+            let (mut states, targets, active) = build();
+            let precision = [false; 22];
+            let rep = motion::integrate_substeps_masked_ex_flags_with_policy(
+                &mut states,
+                SIM_DT,
+                &targets,
+                &active,
+                &precision,
+                motion::SEPARATION_PREDICT_EXTRA_ITERS,
+                true,
+                motion::SolverSegmentFlags::default(),
+                policy,
+            );
+            (states, rep)
+        };
+
+        let (enforced_states, enforced_rep) = run(CommitAmaxPolicy::Enforce);
+        let (legacy_states, legacy_rep) = run(CommitAmaxPolicy::LegacyReferenceOptOut);
+        let vb = (0.0, -1.2);
+
+        for (label, rep) in [("Enforce", &enforced_rep), ("OptOut", &legacy_rep)] {
+            assert_eq!(
+                rep.boundary_infeasible_count, 1,
+                "{label}: fixture 必须命中 commit-infeasible boundary 恰好一次"
+            );
+            assert_eq!(
+                rep.constraint_infeasible_count, 0,
+                "{label}: 投影层不应额外不可行（pair 在 3.05m 外）"
+            );
+            assert_eq!(rep.projection_triggers, 0, "{label}: fixture 不应触发投影");
+        }
+        assert_eq!(enforced_states[0].pos_m.1, 0.0);
+        assert_eq!(legacy_states[0].pos_m.1, 0.0);
+
+        let enforced_v = enforced_states[0].vel_mps;
+        assert!(
+            (enforced_v.0 - 0.0).abs() <= 1e-12 && (enforced_v.1 - (-0.4)).abs() <= 1e-9,
+            "Enforce 应提交 vel_cleared 经 A_MAX*dt 限回 (0,-0.4)，实际 {enforced_v:?}"
+        );
+        let enforced_dv = motion::metric::distance_m(enforced_v, vb);
+        assert!(
+            enforced_dv <= budget + 1e-9,
+            "Enforce 提交 |Δv|={enforced_dv} 超 A_MAX*SIM_DT={budget}"
+        );
+
+        // Opt-out 路径：旧算术在 wall_cleared=false 时既不用 vel_cleared 也不限回，
+        // 提交边界 reset 后的 (0,0)，相对 vel_before 的变化 1.2 > 0.8（旧超预算）。
+        let legacy_v = legacy_states[0].vel_mps;
+        assert!(
+            (legacy_v.0 - 0.0).abs() <= 1e-12 && (legacy_v.1 - 0.0).abs() <= 1e-9,
+            "LegacyReferenceOptOut 应保留旧边界 reset 提交 (0,0)，实际 {legacy_v:?}"
+        );
+        let legacy_dv = motion::metric::distance_m(legacy_v, vb);
+        assert!(
+            legacy_dv > budget + 1e-6,
+            "LegacyReferenceOptOut fixture 必须确实越过 A_MAX*SIM_DT（旧 bug 路径），             实际 |Δv|={legacy_dv}"
+        );
+
+        // 同一 fixture 通过 default Continuous 状态也走 Enforce 结果。
+        let mut st = s3c_match_state();
+        st.shot_setup_protocol = ShotSetupProtocol::Continuous;
+        st.shot_setup_mode = ShotSetupMode::Off;
+        assert_eq!(
+            commit_amax_policy_for(&st),
+            CommitAmaxPolicy::Enforce,
+            "Continuous 默认必须 Enforce"
+        );
+        st.shot_setup_protocol = ShotSetupProtocol::LegacyReference;
+        assert_eq!(
+            commit_amax_policy_for(&st),
+            CommitAmaxPolicy::LegacyReferenceOptOut,
+            "LegacyReference 测试参考必须 opt-out"
+        );
+        st.shot_setup_protocol = ShotSetupProtocol::Continuous;
+        st.shot_setup_mode = ShotSetupMode::Probe;
+        assert_eq!(
+            commit_amax_policy_for(&st),
+            CommitAmaxPolicy::LegacyReferenceOptOut,
+            "测试 Probe 路径必须 opt-out（addendum 3 §2.2）"
+        );
+    }
+
+    /// **S7b-protocol M1（Option a）策略与源守卫**：生产默认只编译/选择 `Enforce`；
+    /// 只有测试构建的 `LegacyReference` / Probe 可 opt-out；所有 production/default
+    /// solver 调用点显式走 policy-aware entry，禁止 ambient 选择。
+    #[test]
+    fn s7b_m1_commit_amax_policy_source_guards() {
+        use motion::CommitAmaxPolicy;
+
+        let mut st = s3c_match_state();
+        st.shot_setup_mode = ShotSetupMode::Off;
+        st.shot_setup_protocol = ShotSetupProtocol::Continuous;
+        assert_eq!(commit_amax_policy_for(&st), CommitAmaxPolicy::Enforce);
+        st.shot_setup_protocol = ShotSetupProtocol::LegacyReference;
+        assert_eq!(
+            commit_amax_policy_for(&st),
+            CommitAmaxPolicy::LegacyReferenceOptOut
+        );
+        st.shot_setup_protocol = ShotSetupProtocol::Continuous;
+        st.shot_setup_mode = ShotSetupMode::Probe;
+        assert_eq!(
+            commit_amax_policy_for(&st),
+            CommitAmaxPolicy::LegacyReferenceOptOut
+        );
+
+        let lib_src = include_str!("lib.rs");
+        let prod = lib_src.split("#[cfg(test)]").next().expect("生产段");
+        let fn_body = |src: &'static str, name: &str| -> &'static str {
+            let i = src
+                .find(&format!("fn {name}("))
+                .unwrap_or_else(|| panic!("找不到 {name}"));
+            let body = &src[i..];
+            let end = body[1..].find("
+fn ").map(|k| k + 1).unwrap_or(body.len());
+            &body[..end]
+        };
+
+        // 非测试策略派生 helper 只含 Enforce；测试 helper 明确 opt-out 分支。
+        let non_test_i = prod
+            .find("#[cfg(not(test))]\nfn commit_amax_policy_for")
+            .expect("缺少非测试 commit_amax_policy_for");
+        let non_test_rest = &prod[non_test_i..];
+        let non_test_end = non_test_rest[1..]
+            .find("\n#[cfg")
+            .map(|k| k + 1)
+            .unwrap_or(non_test_rest.len());
+        let non_test_helper = &non_test_rest[..non_test_end];
+        assert!(
+            non_test_helper.contains("motion::CommitAmaxPolicy::Enforce"),
+            "非测试 helper 必须返回 Enforce"
+        );
+        assert!(
+            !non_test_helper.contains("LegacyReference"),
+            "非测试 helper 不得选择/命名 LegacyReference 或 opt-out"
+        );
+        assert!(
+            !non_test_helper.contains("LegacyReferenceOptOut"),
+            "非测试 helper 不得选择 opt-out"
+        );
+        let test_i = prod
+            .find("#[cfg(all(test))]\nfn commit_amax_policy_for")
+            .expect("缺少测试 commit_amax_policy_for");
+        let test_rest = &prod[test_i..];
+        let test_end = test_rest.find("\n}\n").map(|k| k + 3).unwrap_or(test_rest.len());
+        let test_helper = &test_rest[..test_end];
+        assert!(
+            test_helper.contains("ShotSetupProtocol::LegacyReference")
+                && test_helper.contains("ShotSetupMode::Probe")
+                && test_helper.contains("CommitAmaxPolicy::LegacyReferenceOptOut"),
+            "测试 helper 必须仅在 LegacyReference/Probe 选择 opt-out"
+        );
+
+        // Production/default solver 调用点全部显式使用 policy-aware entry。
+        for f in [
+            "live_lookahead_impl",
+            "integrate_open_play_segment",
+            "integrate_decision_shadow",
+            "integrate_highlight_spill_shadow",
+            "integrate_continuous_segment_ex",
+            "integrate_shot_setup_segment_impl",
+        ] {
+            let body = fn_body(prod, f);
+            assert!(
+                body.contains("integrate_substeps_masked_ex_flags_with_policy("),
+                "{f} 未走 policy-aware solver entry"
+            );
+            assert!(
+                !body.contains("integrate_substeps_masked_ex(")
+                    && !body.contains("integrate_substeps_masked(")
+                    && !body.contains("integrate_substeps_masked_ex_flags("),
+                "{f} 仍调用未带显式策略的 solver 包装"
+            );
+        }
+        for f in [
+            "live_lookahead_impl",
+            "integrate_open_play_segment",
+            "integrate_decision_shadow",
+            "integrate_highlight_spill_shadow",
+            "integrate_continuous_segment_ex",
+        ] {
+            let body = fn_body(prod, f);
+            assert!(
+                body.contains("commit_amax_policy_for(st)"),
+                "{f} 未从 MatchState 派生显式策略"
+            );
+        }
+        let proto = fn_body(prod, "integrate_shot_setup_segment_protocol");
+        assert!(
+            proto.contains("commit_amax_policy_for(st)"),
+            "连续 ShotSetup protocol 必须显式传策略"
+        );
+        // Probe/S1 direct-call 共享包装保持 opt-out；nominal end 仍走公开包装。
+        let shared = fn_body(prod, "integrate_shot_setup_segment");
+        assert!(
+            shared.contains("motion::default_commit_amax_policy()"),
+            "测试 Probe 共享段包装必须保持 opt-out 默认"
+        );
+        let nominal = fn_body(prod, "shot_setup_carrier_only_nominal_end");
+        assert!(
+            nominal.contains("integrate_substeps_masked_ex_flags(")
+                && !nominal.contains("integrate_substeps_masked_ex_flags_with_policy("),
+            "shot_setup_carrier_only_nominal_end 必须留在 test-only opt-out 包装"
+        );
+
+        let motion_src = include_str!("motion.rs");
+        let enum_i = motion_src
+            .find("pub(crate) enum CommitAmaxPolicy")
+            .expect("CommitAmaxPolicy 缺失");
+        let enum_rest = &motion_src[enum_i..];
+        let enum_end = enum_rest.find("\n}").expect("enum 结束");
+        let enum_body = &enum_rest[..enum_end];
+        assert!(
+            enum_body.contains("#[cfg(all(test))]\n    LegacyReferenceOptOut"),
+            "LegacyReferenceOptOut 必须只在 #[cfg(all(test))] 编译"
+        );
+        let default_policy = fn_body(motion_src, "default_commit_amax_policy");
+        assert!(
+            default_policy.contains("#[cfg(all(test))]")
+                && default_policy.contains("#[cfg(not(test))]")
+                && default_policy.contains("CommitAmaxPolicy::Enforce"),
+            "default_commit_amax_policy 必须测试/非测试分支明确"
+        );
+        let policy_fn = fn_body(
+            motion_src,
+            "integrate_substeps_masked_ex_flags_with_policy",
+        );
+        assert!(
+            policy_fn.contains("CommitAmaxPolicy::Enforce =>")
+                && policy_fn.contains("boundary.constraint_infeasible")
+                && policy_fn.contains("boundary.vel_cleared")
+                && policy_fn.contains("wall_cleared[id] || boundary.constraint_infeasible")
+                && policy_fn
+                    .contains("limit_velocity_delta(v, vel_before[id], A_MAX * dt)"),
+            "Enforce 分支必须选择 vel_cleared 并在 wall/commit-infeasible 时限回预算"
+        );
+        let opt_i = policy_fn
+            .find("#[cfg(all(test))]\n                    CommitAmaxPolicy::LegacyReferenceOptOut =>")
+            .expect("opt-out 分支必须 cfg(all(test))");
+        let opt_body = &policy_fn[opt_i..];
+        assert!(
+            opt_body.contains("wall_cleared[id] && boundary.constraint_infeasible")
+                && opt_body.contains("if wall_cleared[id] {"),
+            "LegacyReferenceOptOut 必须逐字保留 pre-M1 算术（仅 wall_cleared 选择/限回）"
+        );
+        // 公开 flags 包装保持旧签名并默认走策略入口；flags 结构无策略字段。
+        let wrapper = fn_body(motion_src, "integrate_substeps_masked_ex_flags");
+        assert!(
+            wrapper.contains("integrate_substeps_masked_ex_flags_with_policy(")
+                && wrapper.contains("default_commit_amax_policy()"),
+            "公开 solver 包装必须委托到 policy-aware entry"
+        );
+        assert!(
+            !motion_src.contains("pub struct SolverSegmentFlags {\n    pub probe_carrier: i32,\n    pub carrier_precision: bool,\n    pub commit")
+                && !motion_src.contains("pub(crate) fn commit_amax_policy_for"),
+            "不得通过公共 flags 或 ambient helper 选择策略"
+        );
+        let probe_src = include_str!("s7b0c_probe.rs");
+        assert_eq!(
+            probe_src.matches("integrate_substeps_masked_ex_flags(").count(),
+            7,
+            "Probe 模块 7 处 direct call 必须保持 opt-out 包装"
+        );
+        assert!(
+            !probe_src.contains("_with_policy("),
+            "Probe 模块不得改用 policy-aware entry（Probe 证据保持 bit-reproducible）"
         );
     }
 
