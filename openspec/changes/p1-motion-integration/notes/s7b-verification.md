@@ -88,9 +88,27 @@
 本仓内不可自证）。
 
 - 8 S3C（5400s）+ seed42/300s + seed401/5400s 的事件流 sha256 / 计数 / decision-RNG 序列
-  与独立冻结副本 `S3C_LEGACY_REF_STREAM_*`、`S7B0A_LEGACY_REF_SEED42/401_*` 逐位相同
+  与独立冻结副本 `S3C_LEGACY_REF_STREAM_*`、`S3C_LEGACY_REF_RNG_SHA256`、
+  `S7B0A_LEGACY_REF_SEED42/401_*` 逐位相同
   （见 §5 旧 pin 表）；seed401 LegacyReference 流含 `dt=None` legacy beat（对偶证明：
   若误跑连续协议必红）。
+- **M5：8-seed legacy decision-RNG SHA 独立推导**（2026-12-14）：从 base `074760c`
+  提取 `/tmp/s7b-base-074760c` 源码（a777521 行为），加临时测试对
+  `probe_run(seed, 5400.0, false)` 调 `s7b0a_rng_sequence_sha` 实测；同次 stream SHA
+  8/8 与 `S3C_LEGACY_REF_STREAM_SHA256` 逐位相同，证明取的是 a777521 样本而非重锚后
+  默认流；日志 `/tmp/s7b-logs/m5_base_derivation.log`（本仓内不可自证）。新冻结常量
+  `S3C_LEGACY_REF_RNG_SHA256`（seeds 1..8）：
+  `5e44673827341aeea7257bb66bfff629efcf1c29f95c2b78e929b13f08ae887b` /
+  `518559d344902f747b9e4e5315be311b82acee1b7771e516b507f32e77c59cf6` /
+  `7b0716907fc5d20b95686a239cf9402a057276c8cc3112333a08a53389ee93a6` /
+  `e29c0e9862a5c772470ce45fc66f7d18c387c5adfebaa6523d55bb15f1b45f2d` /
+  `75cd6ba7309a7cb1b8f90a9de2fc9859b7dad6d2ce09e3cb99af0297d76d4e62` /
+  `421d08c0cd46e0965e0ff962452de74da865e35c20e0b702b9d9288b1170ac71` /
+  `a07b9649bd0c2462ec84710ea5c70097135c74dc05fb1353051095e3cbbfa5bf` /
+  `74b6bcb14b79efad1dee34bdf6903529d8b23cab92a188ebeb72da3714670a0f`；
+  `s7b_legacy_reference_identity_matches_a777521` 逐 seed 断言；JSON
+  `s7b.legacy_reference_frozen.s3c_stream_sha256[].rng_sha256` 同步（M5 预检复跑
+  `/tmp/s7b-logs/m5_identity_pre_m1.log` PASS，41.20s）。
 - 旧 `Off` fixture（`s7b0a_legacy_reference_shot_setup_and_probe_differentiation`）：
   `LegacyReference` 下 `dt=None`、共享段调用 0、`S7B0A_BASE_SHOT_OFF_FP` 逐位一致；
   Probe（C′ precision=false）仍与 legacy 参考正差异。

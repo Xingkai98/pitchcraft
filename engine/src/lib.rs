@@ -23703,6 +23703,25 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
         (7, 33594, 32550),
         (8, 33586, 32525),
     ];
+    /// **S7b M5：独立冻结的 8 S3C legacy decision-RNG 序列 SHA**。
+    ///
+    /// 独立推导（**不是**从重锚后的默认流取值）：在 `/tmp/s7b-base-074760c` 提取
+    /// base `074760c`（a777521 行为）源码，添加临时测试对 `probe_run(seed, 5400.0, false)`
+    /// 调 `s7b0a_rng_sequence_sha(&probe)` 实测 8 值；同次输出 stream SHA 与
+    /// `S3C_LEGACY_REF_STREAM_SHA256` 8/8 逐位相同（证明取的是 a777521 样本），
+    /// 日志 `/tmp/s7b-logs/m5_base_derivation.log`（本仓内不可自证）。
+    /// `s7b_legacy_reference_identity_matches_a777521` 对本表逐 seed 断言；M1 共享
+    /// solver 修复前后均不得改写本表（如 legacy 样本变化须 STOP）。
+    const S3C_LEGACY_REF_RNG_SHA256: [(u64, &str); 8] = [
+        (1, "5e44673827341aeea7257bb66bfff629efcf1c29f95c2b78e929b13f08ae887b"),
+        (2, "518559d344902f747b9e4e5315be311b82acee1b7771e516b507f32e77c59cf6"),
+        (3, "7b0716907fc5d20b95686a239cf9402a057276c8cc3112333a08a53389ee93a6"),
+        (4, "e29c0e9862a5c772470ce45fc66f7d18c387c5adfebaa6523d55bb15f1b45f2d"),
+        (5, "75cd6ba7309a7cb1b8f90a9de2fc9859b7dad6d2ce09e3cb99af0297d76d4e62"),
+        (6, "421d08c0cd46e0965e0ff962452de74da865e35c20e0b702b9d9288b1170ac71"),
+        (7, "a07b9649bd0c2462ec84710ea5c70097135c74dc05fb1353051095e3cbbfa5bf"),
+        (8, "74b6bcb14b79efad1dee34bdf6903529d8b23cab92a188ebeb72da3714670a0f"),
+    ];
 
     /// 零依赖 SHA-256（手写；仅测试用，作全流字节对照）。标准 FIPS 180-4。
     fn sha256_hex(data: &[u8]) -> String {
@@ -32843,7 +32862,8 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     #[test]
     fn s7b_legacy_reference_identity_matches_a777521() {
         for &(seed, want_sha) in S3C_LEGACY_REF_STREAM_SHA256.iter() {
-            let (events, _) = probe_run_protocol(seed, 5400.0, ShotSetupProtocol::LegacyReference);
+            let (events, probe) =
+                probe_run_protocol(seed, 5400.0, ShotSetupProtocol::LegacyReference);
             let beats = events.iter().filter(|e| e.type_ == EventType::Beat).count();
             assert_eq!(
                 s7b0a_events_fingerprint(&events),
@@ -32858,6 +32878,15 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
                 (events.len(), beats),
                 (want_events, want_beats),
                 "seed {seed}: LegacyReference 事件/beat 计数与 a777521 不一致"
+            );
+            let &(_, want_rng) = S3C_LEGACY_REF_RNG_SHA256
+                .iter()
+                .find(|&&(s, _)| s == seed)
+                .expect("legacy ref RNG SHA 缺失");
+            assert_eq!(
+                s7b0a_rng_sequence_sha(&probe),
+                want_rng,
+                "seed {seed}: LegacyReference decision RNG 序列与独立冻结的 a777521 基线不一致"
             );
         }
         for (seed, dur, want_sha, want_counts, want_rng) in [

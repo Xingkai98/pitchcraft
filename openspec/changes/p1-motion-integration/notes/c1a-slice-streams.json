@@ -1811,49 +1811,57 @@
           "seed": 1,
           "stream_sha256": "2f751470b9be8a26c2efa4b3619f67e8fd66f3028787ba4925f7a5289d19a277",
           "event_count": 33358,
-          "beat_count": 32318
+          "beat_count": 32318,
+          "rng_sha256": "5e44673827341aeea7257bb66bfff629efcf1c29f95c2b78e929b13f08ae887b"
         },
         {
           "seed": 2,
           "stream_sha256": "16017ebc18feca83f125b6f88e5f30fca80e4319f3499f829c3d4ae65df5c464",
           "event_count": 33423,
-          "beat_count": 32374
+          "beat_count": 32374,
+          "rng_sha256": "518559d344902f747b9e4e5315be311b82acee1b7771e516b507f32e77c59cf6"
         },
         {
           "seed": 3,
           "stream_sha256": "dc8cb3b3bb59a6ee229470ee57a6d28cee41c0d51a241deed242a2c6c3f546cc",
           "event_count": 33362,
-          "beat_count": 32318
+          "beat_count": 32318,
+          "rng_sha256": "7b0716907fc5d20b95686a239cf9402a057276c8cc3112333a08a53389ee93a6"
         },
         {
           "seed": 4,
           "stream_sha256": "86cd39f80bd9333f7f4e9e45523544747eb345545ef486c4bb8c4f0c7aaec184",
           "event_count": 33517,
-          "beat_count": 32457
+          "beat_count": 32457,
+          "rng_sha256": "e29c0e9862a5c772470ce45fc66f7d18c387c5adfebaa6523d55bb15f1b45f2d"
         },
         {
           "seed": 5,
           "stream_sha256": "4fb4da7f6beca50e27cb75ab8bf742f586ff0ad01b2785ad4680d778fcf4952d",
           "event_count": 33534,
-          "beat_count": 32473
+          "beat_count": 32473,
+          "rng_sha256": "75cd6ba7309a7cb1b8f90a9de2fc9859b7dad6d2ce09e3cb99af0297d76d4e62"
         },
         {
           "seed": 6,
           "stream_sha256": "130a84989a4884d3e5338c7807f3b53c1af75ffeb53d0faca4671f6d98d8442f",
           "event_count": 33341,
-          "beat_count": 32287
+          "beat_count": 32287,
+          "rng_sha256": "421d08c0cd46e0965e0ff962452de74da865e35c20e0b702b9d9288b1170ac71"
         },
         {
           "seed": 7,
           "stream_sha256": "18356bd4204268cd423018a479ffb2f1b69247d0f8731674a97997a21f51d0f1",
           "event_count": 33594,
-          "beat_count": 32550
+          "beat_count": 32550,
+          "rng_sha256": "a07b9649bd0c2462ec84710ea5c70097135c74dc05fb1353051095e3cbbfa5bf"
         },
         {
           "seed": 8,
           "stream_sha256": "2ccbeaabe695c4695f4ea2cac5b4493d4a265f29fcd7dc0e053c27c6912af0c9",
           "event_count": 33586,
-          "beat_count": 32525
+          "beat_count": 32525,
+          "rng_sha256": "74b6bcb14b79efad1dee34bdf6903529d8b23cab92a188ebeb72da3714670a0f"
         }
       ],
       "seed42_300": {
@@ -1868,7 +1876,8 @@
         "beat_count": 32310,
         "rng_sha256": "c7883b532211d6443658ac6baecb0623752316bd974725724847ede7b3bbe817"
       },
-      "note": "独立冻结副本（未随 S3C pins 重锚）；s7b_legacy_reference_identity_matches_a777521 使用"
+      "note": "独立冻结副本（未随 S3C pins 重锚）；s7b_legacy_reference_identity_matches_a777521 使用；含 8-seed decision RNG SHA（M5）",
+      "rng_derivation": "独立推导自 base 074760c (a777521) 源码（/tmp/s7b-base-074760c），对 probe_run(seed,5400,false) 调 s7b0a_rng_sequence_sha 实测；同次 stream SHA 8/8 匹配旧冻结值；日志 /tmp/s7b-logs/m5_base_derivation.log（本仓内不可自证）；不是从重锚后的默认流取值。"
     }
   }
 }
