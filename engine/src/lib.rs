@@ -23373,9 +23373,12 @@ mod tests {
                     && st.loose.is_none()
                     && st.dead_ball.is_none()
                     && st.restart_prep.is_none()
-                    && batch.len() == 1
-                    && batch[0].type_ == EventType::Beat
-                    && batch[0].main.is_some()
+                    // 连续 ShotSetup/开放段可在一个 decision 窗口内发多条 beat（如 3 条）；
+                    // 纯带球窗口判据 = 非空、全部为 Beat、至少一条 main；仍保持状态/球权不变
+                    // 且无 meaningful 事件（M2 批准的多-beat all-Beat 谓词）。
+                    && !batch.is_empty()
+                    && batch.iter().all(|e| e.type_ == EventType::Beat)
+                    && batch.iter().any(|e| e.main.is_some())
                 {
                     // 纯带球 beat：没有 meaningful action → 计时必须增长
                     assert_eq!(
@@ -23581,27 +23584,92 @@ mod tests {
         );
         assert_eq!(st.ticks_since_meaningful_action, 0, "出球执行后停滞计时应归零（护栏完成拉回）");
 
-        // (3) 多 seed 置信范围：只守**有界性**（停滞上限不得无限增长）；可达性已由构造证明。
+        // (3) 多 seed 有界性（M2 test-only open-play-only measurement window）：
+        // 只测 carrier-controlled open-play opportunity windows；ShotSetup/loose/dead/
+        // restart 等非开放时间不计入（进入非开放状态即重置 open-play-only 窗口计数）。
+        // 旧全局 liveness_max_ticks 仅作 diagnostic 打印；不作为门（曾含继承的非开放时间）。
         let margin_ticks = (8.0 / DECISION_DT) as u32;
-        let mut observed_max = 0u32;
+        let mut observed_open_play_max = 0u32;
+        let mut observed_old_max = 0u32;
+        let mut open_opportunity_windows = 0u64;
+        let mut open_opportunity_ticks = 0u64;
         let mut observed_hits = [0u64; 3];
         for seed in 1..=8u64 {
-            let (m, _) = run_match(seed, 5400.0);
-            observed_max = observed_max.max(m.opportunity_tally.liveness_max_ticks);
+            let lineup = default_lineup();
+            let mut rng = SeededRng::new(seed);
+            let mut events = Vec::new();
+            let mut m = MatchState::new(&lineup);
+            let mut t = DECISION_DT;
+            let mut open_play_stall = 0u32;
+            let mut seed_open_max = 0u32;
+            let mut seed_windows = 0u64;
+            let mut seed_ticks = 0u64;
+            while t < 5400.0 {
+                let pre_open = open_play_schedule_state(&m);
+                let prev_opens = m.opportunity_tally.natural_deadline;
+                let start = events.len();
+                tick(
+                    &mut m,
+                    &mut rng,
+                    &mut events,
+                    t,
+                    &mut observation::BehaviorObservationRecorder::disabled(),
+                );
+                let batch = &events[start..];
+                let post_open = open_play_schedule_state(&m);
+                let meaningful = batch.iter().any(meaningful_event_of);
+                if pre_open && post_open {
+                    if meaningful {
+                        open_play_stall = 0;
+                    } else {
+                        open_play_stall += 1;
+                    }
+                    if m.action_opportunity.is_some() {
+                        seed_ticks += 1;
+                        seed_open_max = seed_open_max.max(open_play_stall);
+                    }
+                    if m.opportunity_tally.natural_deadline > prev_opens {
+                        seed_windows += 1;
+                        seed_open_max = seed_open_max.max(open_play_stall);
+                    }
+                } else {
+                    // 排除继承的 ShotSetup/loose/dead/restart/其它非开放时间。
+                    open_play_stall = 0;
+                }
+                t += DECISION_DT;
+            }
+            observed_open_play_max = observed_open_play_max.max(seed_open_max);
+            observed_old_max = observed_old_max.max(m.opportunity_tally.liveness_max_ticks);
+            open_opportunity_windows += seed_windows;
+            open_opportunity_ticks += seed_ticks;
             for i in 0..3 {
                 observed_hits[i] += m.opportunity_tally.liveness_stage_hits[i];
             }
+            println!(
+                "[liveness open-play] seed={seed} old_max={} open_play_max={seed_open_max} \
+                 opp_windows={seed_windows} opp_ticks={seed_ticks} hits={:?}",
+                m.opportunity_tally.liveness_max_ticks,
+                m.opportunity_tally.liveness_stage_hits
+            );
         }
         assert!(
-            observed_max <= LIVENESS_STAGE_3_TICKS + margin_ticks,
-            "多 seed 停滞上限 {} 远超三档({})+{}s——出球档未把比赛拉回",
-            observed_max,
+            open_opportunity_windows > 0 && open_opportunity_ticks > 0,
+            "open-play opportunity windows 未被测量（空转）：windows={open_opportunity_windows} \
+             ticks={open_opportunity_ticks}"
+        );
+        assert!(
+            observed_open_play_max <= LIVENESS_STAGE_3_TICKS + margin_ticks,
+            "open-play-only 停滞上限 {} 远超三档({})+{}s——出球档未把比赛拉回",
+            observed_open_play_max,
             LIVENESS_STAGE_3_TICKS,
             8
         );
         println!(
-            "[liveness constructed] 8-seed 观测（仅报告，不作可达性门）：max={} hits={:?}",
-            observed_max, observed_hits
+            "[liveness constructed] 8-seed open-play-only max={observed_open_play_max} \
+             (old global diagnostic max={observed_old_max}; non-gate) \
+             opp_windows={open_opportunity_windows} opp_ticks={open_opportunity_ticks} \
+             hits={:?}",
+            observed_hits
         );
     }
 
