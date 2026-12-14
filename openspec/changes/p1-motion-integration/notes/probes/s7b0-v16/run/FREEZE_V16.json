@@ -1,0 +1,20 @@
+{
+  "schema": "s7b-v16.1a-probe-freeze-1",
+  "design_freeze_commit": "371ea989c0b01445b086bfbdb08348685daf3a04",
+  "probe_commit": "2de6da9b57c3684926e10cf10e2af1106df4d3d6",
+  "probe_commit_parent": "bad345dc6103b7743e45dd9769ad04bbbefed05b",
+  "probe_tree": "00ffadbec1150a52af8fcd906d6b95c914cd1e16665169097c5ebabc09291b1b",
+  "probe_tree_files": 181,
+  "manifest": "e812c7b14ee738e2a57229e19c3df5425899ba609002be17ed5aaf47b4705c12",
+  "definition_paths": "0c837e75ccebed5fe749912a251e7a6e2d50ce14993f85faf236578773c0d2ef",
+  "freshness_scan": "7c012e6777d736f6a021846d7aceda991c14027120c9f8a659dd636efdc40c1a",
+  "independent_scan": "5b0c8d7e32421da6e8f9fe889bd44957a8fc250c0eba0347b55a609086ba2a81",
+  "supersedes_probe_commit": "bad345dc6103b7743e45dd9769ad04bbbefed05b",
+  "supersedes_freeze_commit": "7064b687d9ae21a80e690e37c4b905c52f86c71d",
+  "superseded_reason": "v16.1 pilot aborted before any seed simulation (stage_for singleton mapping; zero raw/zero outcomes); v16.1a harness-correction reissue within the same one M1 iteration",
+  "harness_errata_sha256": "f7ce94690325935308d09c593c83ec8f7a4a664d99c17a193f8a5c4132487a34",
+  "owner_addendum_sha256": "b8146df2b24dc66ec40992ef2e329b7f6eabc1d806bb5c4ea1f9470b0252bcb7",
+  "abort_results_tree_sha256": "50e1ee9992fb9ecae72d42867a853e4db71fc4396ac887559cdb2db343eac824",
+  "abort_results_tree_files": 12,
+  "note": "Detached v16.1a probe-freeze data at PROBE_COMMIT3=2de6da9, superseding bad345d/7064b68. Excluded from PROBE_TREE_V16_SHA256; its hash (FREEZE_JSON_V16_SHA256) is recorded in notes/s7b-probe-v16-freeze-signoff.md. No v16.1a stage seed ran; the aborted attempt is an aborted-attempt results record, not a design use."
+}
