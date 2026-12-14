@@ -318,7 +318,8 @@ def main() -> int:
     good_win = {"t": 1.0, "class": "hold", "cleared": False, "segment_ran": True,
                 "projection_triggers": 0, "constraint_infeasible_count": 0,
                 "endpoint_min_margin": 0.0, "min_swept": 2.20,
-                "min_margin": 0.01, "carrier_end_y": 34.05}
+                "min_margin": 0.01, "carrier_end_y": 34.05,
+                "carrier_y_aggregate_m": 0.05, "pair_infeasible": False}
     gw = A.gate8_drive(drive([], entry=True, p5a=False, p5b=True,
                              window_docs=[good_win]))
     expect("Window hold G8.6 pass", gw["all_decision_ok"] and gw["end_ok"])
@@ -333,6 +334,25 @@ def main() -> int:
     bad_win_y = dict(good_win, carrier_end_y=35.0)
     expect("Window carrier y drift red",
            not A.gate8_drive(drive([], window_docs=[bad_win_y]))["max_abs_y_ok"])
+    # hold -> shot clear: the cleared record has no endpoint; the last segment_ran
+    # Window endpoint (34.5) is the emitted end, so 0.5 > 0.30 must be red.
+    hold45 = dict(good_win, carrier_end_y=34.5)
+    cleared = {**good_win, "class": "shot", "cleared": True,
+               "segment_ran": False, "carrier_end_y": 0.0,
+               "projection_triggers": 0, "endpoint_min_margin": 0.0,
+               "min_swept": 0.0, "min_margin": 0.0}
+    hs = A.gate8_drive(drive([], window_docs=[hold45, cleared]))
+    expect("Window hold->shot clear end-y red",
+           abs(hs["end_shot_y"] - 0.5) < 1e-12 and not hs["end_ok"])
+    # Window S1 evidence feeds G8.4/S1: aggregate 0.11 and pair_infeasible red.
+    win_s1_bad = dict(good_win, carrier_y_aggregate_m=0.11,
+                      pair_infeasible=True, carrier_prediction_pairs=1,
+                      carrier_share_0_12_count=1,
+                      pairs=[dict(good_pairs()[0], pair_infeasible=True)])
+    expect("Window carrier aggregate red",
+           not A.gate8_drive(drive([], window_docs=[win_s1_bad]))["all_decision_ok"])
+    expect("Window S1 infeasible red",
+           not A.window_aggregates([doc("A_prime", 6881, [drive([], window_docs=[win_s1_bad])])])["pass"])
 
     # ---- G8.3 K_i / joint ----
     for offset, want in ((0.0, 0.378125), (0.1, 0.478125),
@@ -453,20 +473,49 @@ def main() -> int:
            A.s1_gate([drive([mkdec(pairs=clipped_absorbed)])])["pass"])
     cap_pair = good_pairs()
     cap_pair[0].update({"cap_clipped": True, "carrier_y_requested_m": 0.02,
-                        "teammate_y_remainder_sign": -1.0})
+                        "pre_share_vec_m": [0.0, -0.02],
+                        "teammate_y_remainder_sign": 1.0})
     expect("S1 remainder sign correct pass",
            A.s1_gate([drive([mkdec(pairs=cap_pair, carrier_y_aggregate_m=0.02)])])["pass"])
     cap_bad = good_pairs()
     cap_bad[0].update({"cap_clipped": True, "carrier_y_requested_m": 0.02,
-                       "teammate_y_remainder_sign": 1.0})
+                       "pre_share_vec_m": [0.0, -0.02],
+                       "teammate_y_remainder_sign": -1.0})
     expect("S1 remainder sign wrong red",
            not A.s1_gate([drive([mkdec(pairs=cap_bad, carrier_y_aggregate_m=0.02)])])["pass"])
     clip_bad = good_pairs()
     clip_bad[0].update({"carrier_y_requested_m": 0.02,
+                        "pre_share_vec_m": [0.0, -0.02],
                         "clip_remainder_projected_m": 0.01,
-                        "clip_remainder_sign": 1.0})
+                        "clip_remainder_sign": -1.0})
     expect("S1 clip remainder sign wrong red",
            not A.s1_gate([drive([mkdec(pairs=clip_bad)])])["pass"])
+    # Regression: seed 3 pair 83. Raw carrier request is negative; the composite
+    # carrier_y_requested_m (includes u_c projection) is positive. Sign must use
+    # the raw pre-share request, so a correct +1 remainder is not a false STOP.
+    pair83 = good_pairs()
+    pair83[0].update({
+        "pre_share_vec_m": [0.0, -0.00352],
+        "carrier_y_requested_m": 0.0001405,
+        "cap_clipped": True,
+        "prediction_clipped": True,
+        "teammate_y_remainder_sign": 1.0,
+        "absorbed_m": 0.001,
+    })
+    expect("S1 seed3-pair83 raw-request sign pass",
+           A.s1_gate([drive([mkdec(pairs=pair83)])])["pass"])
+    pair83_bad = [dict(pair83[0])]
+    pair83_bad[0]["teammate_y_remainder_sign"] = -1.0
+    expect("S1 seed3-pair83 wrong sign red",
+           not A.s1_gate([drive([mkdec(pairs=pair83_bad)])])["pass"])
+    # Merge regression: cap_clipped with a zero sign from a later iteration and a
+    # nonzero coherent sign from the iteration that produced the remainder.
+    cap_zero = good_pairs()
+    cap_zero[0].update({"cap_clipped": True, "prediction_clipped": True,
+                        "pre_share_vec_m": [0.0, 0.02],
+                        "teammate_y_remainder_sign": 0.0})
+    expect("S1 cap sign zero after merge red",
+           not A.s1_gate([drive([mkdec(pairs=cap_zero)])])["pass"])
 
     # ---- C1 precision ----
     expect("C1 precision true 0.25", A.c1_precision_ok("A_prime") and A.c1_precision_ok("C_prime"))
@@ -517,9 +566,28 @@ def main() -> int:
     pilot_s1_rep = A.analyze_docs(pilot_s1_docs)
     expect("pilot S1 pair_infeasible STOP",
            any("S1" in x for x in pilot_s1_rep["stop"]))
-    expect("pilot_floors includes S1 fails",
-           "A_prime" not in str(A.pilot_floors(pilot_s1_docs)["pass"]) and
+    expect("pilot_floors includes S1 fails for A/C",
            not A.pilot_floors(pilot_s1_docs)["pass"])
+    # B" S1/G8/population failures are report-only in pilot.
+    pilot_b_bad = [doc("A_prime", 6881, [p5a_drive(), p5b_drive()]),
+                   doc("C_prime", 6882, [p5a_drive(), p5b_drive()]),
+                   doc("B_prime", 6883, [drive(
+                       [dict(d, pairs=([] if i != 0 else [dict(good_pairs()[0], pair_infeasible=True)]))
+                        for i, d in enumerate(b_fail_dec)],
+                       no_sep_end=0.9)])]
+    expect("pilot B S1/G8 report-only",
+           A.pilot_floors(pilot_b_bad)["pass"]
+           and not any("S1" in x or "B_prime" in x for x in A.analyze_docs(pilot_b_bad)["stop"]))
+    # Selection B: only G3 direction gates; other reds are report-only.
+    sel_b_bad = [doc("A_prime", 6901, [p5a_drive()]),
+                 doc("B_prime", 6902, [drive([mkdec(pairs=[dict(good_pairs()[0], pair_infeasible=True)])],
+                                             no_sep_end=0.9)])]
+    expect("selection B G3-fail no S1/G8 STOP",
+           not any("B_prime" in x for x in A.analyze_docs(sel_b_bad)["stop"]))
+    sel_b_pass = [doc("A_prime", 6901, [p5a_drive()]),
+                  doc("B_prime", 6902, [drive()])]
+    expect("selection B G3-pass STOP",
+           any("B_prime:G3 did not fail" in x for x in A.analyze_docs(sel_b_pass)["stop"]))
     pilot_c_fail = A.pilot_scope([doc("A_prime", 6881, [p5a_drive()]),
                                   doc("C_prime", 6882, [drive(no_sep_end=0.9)]),
                                   doc("B_prime", 6883, [drive(b_fail_dec)])])

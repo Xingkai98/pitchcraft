@@ -228,15 +228,20 @@ def gate8_drive(dr):
             win_fails.append("Window G8.6 swept<2.14")
         if not finite(margin) or margin <= -1e-9:
             win_fails.append("Window G8.6 min margin")
+        agg = w.get("carrier_y_aggregate_m")
+        if not finite(agg) or abs(agg) > CARRIER_Y_CAP_M + KIN_EPS:
+            win_fails.append("Window G8.4 carrier aggregate")
+        if w.get("pair_infeasible"):
+            win_fails.append("Window S1 pair_infeasible")
         if finite(cy) and finite(y_entry):
             win_max_abs = max(win_max_abs, abs(cy - y_entry))
             win_end_y = cy
     if windows:
         max_abs_y = max(max_abs_y, win_max_abs)
-        # If the final Window is a hold (not cleared), its emitted endpoint is the
-        # drive's end shot-y, not the last movement decision endpoint.
-        last = windows[-1]
-        if not last.get("cleared") and finite(win_end_y) and finite(y_entry):
+        # The final emitted Window endpoint is the last segment_ran Window record,
+        # regardless of a later cleared shot/tackle record (which has no endpoint
+        # evidence and must not fall back to the last movement endpoint).
+        if finite(win_end_y) and finite(y_entry):
             end_shot_y = win_end_y - y_entry
     return {
         "completed": completed,
@@ -580,6 +585,47 @@ def gate5(drives, stage="selection"):
     return out
 
 
+def _s1_pair_evidence(p):
+    """Per-pair S1 checks; returns (fails, real_share)."""
+    fails = []
+    real = 0
+    share = p.get("carrier_share")
+    if finite(share) and abs(share - CARRIER_SHARE) < 1e-12:
+        if abs(p.get("carrier_delta_m", [0, 0])[1]) > 1e-12:
+            real = 1
+    elif finite(share) and abs(share - 0.5) < 1e-12:
+        fails.append("S1 0.5 share observed")
+    # Sign baseline is the RAW carrier-y separation request (pre-share vector
+    # before cap/remainder/projection), not the composite carrier_y_requested_m.
+    psv = p.get("pre_share_vec_m")
+    raw_req_y = psv[1] if isinstance(psv, list) and len(psv) == 2 else None
+    if finite(raw_req_y) and abs(raw_req_y) > 1e-9:
+        want = -1.0 if raw_req_y > 0 else 1.0
+        if p.get("cap_clipped"):
+            sign = p.get("teammate_y_remainder_sign")
+            if not finite(sign) or sign != want:
+                fails.append("S1 teammate remainder sign not opposite raw carrier request")
+        proj = p.get("clip_remainder_projected_m")
+        resid = p.get("clip_remainder_residual_m")
+        if ((finite(proj) and abs(proj) > 1e-9)
+                or (finite(resid) and resid > 1e-9)):
+            sign = p.get("clip_remainder_sign")
+            if not finite(sign) or sign != want:
+                fails.append("S1 clip remainder sign not opposite raw carrier request")
+    if p.get("pair_infeasible"):
+        fails.append("S1 pair_infeasible")
+    if p.get("prediction_clipped"):
+        absorbed = p.get("absorbed_m", 0.0)
+        proj = p.get("clip_remainder_projected_m", 0.0)
+        resid = p.get("clip_remainder_residual_m", 0.0)
+        if not (finite(absorbed) and abs(absorbed) > 0.0
+                or finite(proj) and abs(proj) > 0.0
+                or finite(resid) and resid > 0.0
+                or p.get("pair_infeasible")):
+            fails.append("S1 unpaired prediction_clipped")
+    return fails, real
+
+
 def s1_gate(drives):
     fails = []
     real_share = 0
@@ -592,38 +638,28 @@ def s1_gate(drives):
                 fails.append("S1 carrier aggregate cap violation")
             for p in d.get("pairs", []):
                 carrier_pairs += 1
-                share = p.get("carrier_share")
-                if finite(share) and abs(share - CARRIER_SHARE) < 1e-12:
-                    if abs(p.get("carrier_delta_m", [0, 0])[1]) > 1e-12:
-                        real_share += 1
-                elif finite(share) and abs(share - 0.5) < 1e-12:
-                    fails.append("S1 0.5 share observed")
-                req_y = p.get("carrier_y_requested_m")
-                if finite(req_y) and abs(req_y) > 1e-9 and p.get("cap_clipped"):
-                    want = -1.0 if req_y > 0 else 1.0
-                    sign = p.get("teammate_y_remainder_sign")
-                    if not finite(sign) or sign != want:
-                        fails.append("S1 teammate remainder sign not opposite carrier request")
-                proj = p.get("clip_remainder_projected_m")
-                resid = p.get("clip_remainder_residual_m")
-                if finite(req_y) and abs(req_y) > 1e-9 and (
-                        (finite(proj) and abs(proj) > 1e-9)
-                        or (finite(resid) and resid > 1e-9)):
-                    want = -1.0 if req_y > 0 else 1.0
-                    sign = p.get("clip_remainder_sign")
-                    if not finite(sign) or sign != want:
-                        fails.append("S1 clip remainder sign not opposite carrier request")
-                if p.get("pair_infeasible"):
-                    fails.append("S1 pair_infeasible")
-                if p.get("prediction_clipped"):
-                    absorbed = p.get("absorbed_m", 0.0)
-                    proj = p.get("clip_remainder_projected_m", 0.0)
-                    resid = p.get("clip_remainder_residual_m", 0.0)
-                    if not (finite(absorbed) and abs(absorbed) > 0.0
-                            or finite(proj) and abs(proj) > 0.0
-                            or finite(resid) and resid > 0.0
-                            or p.get("pair_infeasible")):
-                        fails.append("S1 unpaired prediction_clipped")
+                f, r = _s1_pair_evidence(p)
+                fails.extend(f)
+                real_share += r
+        for w in dr.get("window_docs", []) or []:
+            if not w.get("segment_ran", False):
+                continue
+            fallback += int(w.get("fallback_0_5_count", 0))
+            agg = w.get("carrier_y_aggregate_m")
+            if not finite(agg) or abs(agg) > CARRIER_Y_CAP_M + KIN_EPS:
+                fails.append("S1 Window carrier aggregate cap violation")
+            if w.get("pair_infeasible"):
+                fails.append("S1 Window pair_infeasible")
+            wp = w.get("pairs", []) or []
+            if wp:
+                for p in wp:
+                    carrier_pairs += 1
+                    f, r = _s1_pair_evidence(p)
+                    fails.extend(f)
+                    real_share += r
+            else:
+                real_share += int(w.get("carrier_share_0_12_count", 0))
+                carrier_pairs += int(w.get("carrier_prediction_pairs", 0))
     if fallback > 0:
         fails.append("S1 0.5 fallback observed")
     return {"pass": not fails, "fails": fails, "real_share": real_share,
@@ -740,8 +776,10 @@ def extension_pooled(sel_docs, ext_docs):
 
 
 def pilot_floors(docs):
-    drives = [dr for d in docs for dr in d.get("drive_docs", [])]
-    s1 = window_aggregates(docs)
+    ac_docs = [d for d in docs
+               if d.get("candidate") in ("A_prime", "C_prime")]
+    drives = [dr for d in ac_docs for dr in d.get("drive_docs", [])]
+    s1 = window_aggregates(ac_docs)
     fails = []
     if not any(dr.get("origin") == "pass_caught" for dr in drives):
         fails.append("pilot pass_caught<1")
@@ -881,6 +919,13 @@ def analyze_docs(docs):
                 "floors": calibration_floors(cand_docs),
             }
             report["gates"].setdefault(stage, {})[cand] = gates
+            if stage in ("selection", "extension") and cand == "B_prime":
+                # B" is the G3 negative control only; its G8/S1/population items
+                # are report-only (v15.1 §7.2).
+                if gates["g3"]["pass"]:
+                    report["stop"].append(
+                        f"{stage}:B_prime:G3 did not fail (negative control broken)")
+                continue
             if stage == "pilot":
                 report["report_only"].append({"stage": stage, "candidate": cand,
                                               "g1": gates["g1"], "g2": gates["g2"],
@@ -891,9 +936,6 @@ def analyze_docs(docs):
                         [f"pilot:{cand}:S1:{x}" for x in gates["s1"]["fails"]])
                 continue
             report["stop"].extend(stage_stop_decision(stage, gates))
-            if cand == "B_prime" and stage == "selection":
-                if gates["g3"]["pass"]:
-                    report["stop"].append("selection:B_prime:G3 did not fail")
             if cand not in ("A_prime", "C_prime", "B_prime"):
                 # Ablations are pilot-only; if present outside pilot, report-only.
                 report["report_only"].append({"stage": stage, "candidate": cand})
@@ -901,7 +943,7 @@ def analyze_docs(docs):
     if "selection" in by_stage and "extension" in by_stage:
         sel_cands = {d.get("candidate") for d in by_stage["selection"]}
         ext_cands = {d.get("candidate") for d in by_stage["extension"]}
-        for cand in sorted(sel_cands & ext_cands):
+        for cand in sorted((sel_cands & ext_cands) & {"A_prime", "C_prime"}):
             sel = [d for d in by_stage["selection"] if d.get("candidate") == cand]
             ext = [d for d in by_stage["extension"] if d.get("candidate") == cand]
             pooled = extension_pooled(sel, ext)

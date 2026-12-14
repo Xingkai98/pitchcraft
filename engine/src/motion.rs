@@ -411,7 +411,7 @@ impl Default for SolverSegmentFlags {
 const S7B0C_KIN_EPS: f64 = 1e-9;
 
 #[cfg(all(test))]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct S1PairRecord {
     pub pair_id: u64,
     pub substep: usize,
@@ -976,6 +976,56 @@ fn unit_of(v: Vec2) -> Vec2 {
 /// overwritten by a later pair: the aggregate is the net applied correction after
 /// Gauss-Seidel, and every cap/remainder is recorded per pair.
 #[cfg(all(test))]
+pub(crate) fn s7b0c_merge_pair_record_for_test(
+    existing: &mut S1PairRecord,
+    record: S1PairRecord,
+) {
+    s7b0c_merge_pair_record(existing, record);
+}
+
+#[cfg(all(test))]
+fn s7b0c_merge_pair_record(existing: &mut S1PairRecord, record: S1PairRecord) {
+    existing.required_correction_m =
+        existing.required_correction_m.max(record.required_correction_m);
+    existing.carrier_y_requested_m =
+        existing.carrier_y_requested_m.max(record.carrier_y_requested_m.abs());
+    existing.carrier_y_capped_m =
+        existing.carrier_y_capped_m.max(record.carrier_y_capped_m.abs());
+    existing.carrier_y_net_m += record.carrier_y_net_m;
+    existing.carrier_y_residual_m =
+        existing.carrier_y_residual_m.max(record.carrier_y_residual_m);
+    existing.clip_remainder_projected_m = existing
+        .clip_remainder_projected_m
+        .max(record.clip_remainder_projected_m.abs());
+    existing.clip_remainder_residual_m = existing
+        .clip_remainder_residual_m
+        .max(record.clip_remainder_residual_m);
+    existing.carrier_delta_m.0 += record.carrier_delta_m.0;
+    existing.carrier_delta_m.1 += record.carrier_delta_m.1;
+    existing.teammate_delta_m.0 += record.teammate_delta_m.0;
+    existing.teammate_delta_m.1 += record.teammate_delta_m.1;
+    existing.absorbed_m += record.absorbed_m;
+    // Preserve the coherent remainder sign from the iteration that produced the
+    // cap/clip remainder; later iterations may see a zero remainder.
+    if record.teammate_y_remainder_sign.abs() > 0.0 {
+        existing.teammate_y_remainder_sign = record.teammate_y_remainder_sign;
+    }
+    if record.clip_remainder_sign.abs() > 0.0 {
+        existing.clip_remainder_sign = record.clip_remainder_sign;
+    }
+    existing.prediction_clipped |= record.prediction_clipped;
+    existing.cap_clipped |= record.cap_clipped;
+    existing.budget_clipped |= record.budget_clipped;
+    existing.projection_capped |= record.projection_capped;
+    existing.pair_infeasible |= record.pair_infeasible;
+    existing.pair_post_m = record.pair_post_m;
+    existing.pair_trigger_m = record.pair_trigger_m;
+    existing.pair_below_trigger |= record.pair_below_trigger;
+    existing.post_min_m = existing.post_min_m.min(record.post_min_m);
+    existing.swept_min_m = existing.swept_min_m.min(record.swept_min_m);
+}
+
+#[cfg(all(test))]
 #[allow(clippy::too_many_arguments)]
 fn s7b0c_s1_apply_pair(
     a: usize,
@@ -1204,41 +1254,13 @@ fn s7b0c_s1_apply_pair(
     };
     S7B0C_S1.with(|r| {
         let mut rt = r.borrow_mut();
-        if let Some(existing) = rt
+        if let Some(idx) = rt
             .records
-            .iter_mut()
-            .find(|p| p.substep == substep && p.a == a && p.b == b)
+            .iter()
+            .position(|p| p.substep == substep && p.a == a && p.b == b)
         {
-            existing.required_correction_m =
-                existing.required_correction_m.max(record.required_correction_m);
-            existing.carrier_y_requested_m =
-                existing.carrier_y_requested_m.max(record.carrier_y_requested_m.abs());
-            existing.carrier_y_capped_m =
-                existing.carrier_y_capped_m.max(record.carrier_y_capped_m.abs());
-            existing.carrier_y_net_m += record.carrier_y_net_m;
-            existing.carrier_y_residual_m =
-                existing.carrier_y_residual_m.max(record.carrier_y_residual_m);
-            existing.clip_remainder_projected_m = existing
-                .clip_remainder_projected_m
-                .max(record.clip_remainder_projected_m.abs());
-            existing.clip_remainder_residual_m = existing
-                .clip_remainder_residual_m
-                .max(record.clip_remainder_residual_m);
-            existing.carrier_delta_m.0 += record.carrier_delta_m.0;
-            existing.carrier_delta_m.1 += record.carrier_delta_m.1;
-            existing.teammate_delta_m.0 += record.teammate_delta_m.0;
-            existing.teammate_delta_m.1 += record.teammate_delta_m.1;
-            existing.absorbed_m += record.absorbed_m;
-            existing.prediction_clipped |= record.prediction_clipped;
-            existing.cap_clipped |= record.cap_clipped;
-            existing.budget_clipped |= record.budget_clipped;
-            existing.projection_capped |= record.projection_capped;
-            existing.pair_infeasible |= record.pair_infeasible;
-            existing.pair_post_m = record.pair_post_m;
-            existing.pair_trigger_m = record.pair_trigger_m;
-            existing.pair_below_trigger |= record.pair_below_trigger;
-            existing.post_min_m = existing.post_min_m.min(record.post_min_m);
-            existing.swept_min_m = existing.swept_min_m.min(record.swept_min_m);
+            let existing = &mut rt.records[idx];
+            s7b0c_merge_pair_record(existing, record);
         } else {
             rt.records.push(record);
         }

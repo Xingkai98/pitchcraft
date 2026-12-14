@@ -243,7 +243,16 @@
       "projection_triggers",
       "constraint_infeasible_count",
       "endpoint_min_margin",
-      "carrier_end_y"
+      "carrier_end_y",
+      "carrier_y_aggregate_m",
+      "carrier_y_net_m",
+      "carrier_share_0_12_count",
+      "carrier_share_0_absorbed_count",
+      "carrier_prediction_pairs",
+      "pair_infeasible",
+      "cap_violation",
+      "fallback_0_5_count",
+      "pairs"
     ]
   },
   "round_trip": "shortest round-trip (Rust Display) / 17 significant digits",

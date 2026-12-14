@@ -221,6 +221,15 @@ struct WindowRec {
     endpoint_min_margin: f64,
     carrier_end_y: f64,
     segment_ran: bool,
+    carrier_y_aggregate_m: f64,
+    carrier_y_net_m: f64,
+    carrier_share_0_12_count: u64,
+    carrier_share_0_absorbed_count: u64,
+    carrier_prediction_pairs: u64,
+    pair_infeasible: bool,
+    cap_violation: bool,
+    fallback_0_5_count: u64,
+    pairs: Vec<motion::S1PairRecord>,
     sc_before: u64,
     beats_before: u64,
     legacy_before: u64,
@@ -542,6 +551,7 @@ pub(crate) struct SeedSummary {
     pub g8_nosep_failures: u64,
     pub g8_sep_guard_failures: u64,
     pub g8_max_abs_y_failures: u64,
+    pub g3_ratios: Vec<f64>,
     pub g3_n: usize,
     pub g3_median: f64,
     pub g3_p10: f64,
@@ -601,6 +611,15 @@ pub(crate) fn g3_p99(vals: &[f64]) -> f64 {
     let mut s = vals.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap());
     percentile(&s, 0.99)
+}
+
+fn window_g3_pass(sums: &[SeedSummary]) -> bool {
+    let vals: Vec<f64> = sums.iter().flat_map(|s| s.g3_ratios.iter().copied()).collect();
+    if vals.len() < 10 {
+        return false;
+    }
+    let med = median(&vals);
+    med >= 0.95 && med <= 1.00 && g3_p10(&vals) >= 0.90 && g3_p99(&vals) <= 1.052
 }
 
 // ===== hooks =====
@@ -1098,6 +1117,30 @@ pub(super) fn on_segment_done(
                 } else {
                     f64::NAN
                 };
+                w.carrier_y_aggregate_m = s1.aggregate_m;
+                w.carrier_y_net_m = s1.substep_net_m.iter().sum();
+                w.carrier_prediction_pairs = s1.records.len() as u64;
+                w.carrier_share_0_12_count = s1
+                    .records
+                    .iter()
+                    .filter(|p| {
+                        (p.carrier_share - CARRIER_SHARE).abs() < 1e-12
+                            && p.carrier_delta_m.1.abs() > 1e-12
+                    })
+                    .count() as u64;
+                w.carrier_share_0_absorbed_count = s1
+                    .records
+                    .iter()
+                    .filter(|p| {
+                        p.carrier_share.abs() < 1e-12
+                            && p.pair_post_m >= SAME_TEAM_MIN_DIST_M - 1e-9
+                    })
+                    .count() as u64;
+                w.pair_infeasible =
+                    s1.pair_infeasible || s1.records.iter().any(|p| p.pair_infeasible);
+                w.cap_violation = s1.cap_violation;
+                w.fallback_0_5_count = u64::from(s1.fallback_0_5_observed);
+                w.pairs = s1.records.clone();
                 w.shared_calls_delta =
                     mp.s7b_shot_setup_shared_calls.saturating_sub(w.sc_before);
                 w.beats_delta = mp.s7b_shot_setup_beats.saturating_sub(w.beats_before);
@@ -1603,9 +1646,16 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
                 || !(w.endpoint_min_margin >= -1e-9)
                 || !(w.min_swept >= SAME_TEAM_SWEPT_MIN_M - 1e-9)
                 || !(w.min_margin > -1e-9)
+                || w.carrier_y_aggregate_m.abs() > CARRIER_Y_CAP_M + KIN_EPS
             {
                 s.window_g8_failures += 1;
             }
+            s.carrier_share_0_12_count += w.carrier_share_0_12_count;
+            s.carrier_share_0_absorbed_count += w.carrier_share_0_absorbed_count;
+            s.carrier_prediction_pairs += w.carrier_prediction_pairs;
+            s.fallback_0_5_count += w.fallback_0_5_count;
+            s.pair_infeasible |= w.pair_infeasible;
+            s.cap_violation |= w.cap_violation;
             if w.carrier_end_y.is_finite() {
                 window_max_abs = window_max_abs.max((w.carrier_end_y - d.y_entry).abs());
             }
@@ -1614,10 +1664,16 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
         if d.complete && window_max_abs > MAX_ABS_Y_MAX {
             s.g8_max_abs_y_failures += 1;
         }
-        if let Some(w) = d.window_recs.last() {
-            if !w.cleared && w.carrier_end_y.is_finite() {
-                last_end = w.carrier_end_y;
-            }
+        // Final emitted Window endpoint: the last Window segment that actually
+        // integrated (segment_ran), regardless of a later cleared shot/tackle
+        // record. A cleared record has no endpoint evidence.
+        if let Some(w) = d
+            .window_recs
+            .iter()
+            .rev()
+            .find(|w| w.segment_ran && w.carrier_end_y.is_finite())
+        {
+            last_end = w.carrier_end_y;
         }
         // G8.1/G8.2/G8.5 end-of-drive gates apply only to completed drives.
         if d.complete && last_end.is_finite() {
@@ -1682,6 +1738,7 @@ fn build_summary(seed: u64, cand: Candidate, c: &Collector) -> SeedSummary {
             }
         }
     }
+    s.g3_ratios = g3_ratios.clone();
     if !g3_ratios.is_empty() {
         s.g3_n = g3_ratios.len();
         s.g3_median = median(&g3_ratios);
@@ -2080,8 +2137,8 @@ fn drive_json(d: &DriveRec) -> String {
 }
 
 fn window_json(w: &WindowRec) -> String {
-    format!(
-        "{{\"t\":{},\"class\":{},\"cleared\":{},\"zero_rng_ok\":{},\"min_margin\":{},\"min_swept\":{},\"projection_triggers\":{},\"constraint_infeasible_count\":{},\"endpoint_min_margin\":{},\"carrier_end_y\":{},\"segment_ran\":{}}}",
+    let mut out = format!(
+        "{{\"t\":{},\"class\":{},\"cleared\":{},\"zero_rng_ok\":{},\"min_margin\":{},\"min_swept\":{},\"projection_triggers\":{},\"constraint_infeasible_count\":{},\"endpoint_min_margin\":{},\"carrier_end_y\":{},\"segment_ran\":{},\"carrier_y_aggregate_m\":{},\"carrier_y_net_m\":{},\"carrier_share_0_12_count\":{},\"carrier_share_0_absorbed_count\":{},\"carrier_prediction_pairs\":{},\"pair_infeasible\":{},\"cap_violation\":{},\"fallback_0_5_count\":{},\"pairs\":[",
         jf(w.t),
         js(&w.class),
         jb(w.cleared),
@@ -2093,7 +2150,23 @@ fn window_json(w: &WindowRec) -> String {
         jf(w.endpoint_min_margin),
         jf(w.carrier_end_y),
         jb(w.segment_ran),
-    )
+        jf(w.carrier_y_aggregate_m),
+        jf(w.carrier_y_net_m),
+        w.carrier_share_0_12_count,
+        w.carrier_share_0_absorbed_count,
+        w.carrier_prediction_pairs,
+        jb(w.pair_infeasible),
+        jb(w.cap_violation),
+        w.fallback_0_5_count,
+    );
+    for (i, p) in w.pairs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&pair_json(p));
+    }
+    out.push_str("]}");
+    out
 }
 
 fn pair_json(p: &motion::S1PairRecord) -> String {
@@ -2237,7 +2310,8 @@ fn duration_from_env() -> f64 {
 #[ignore]
 fn s7b0c_pilot_6881_6883() {
     let dur = duration_from_env();
-    let mut sums = Vec::new();
+    let mut ac_sums = Vec::new();
+    let mut b_sums = Vec::new();
     for cand in [
         Candidate::APrime,
         Candidate::CPrime,
@@ -2248,37 +2322,47 @@ fn s7b0c_pilot_6881_6883() {
     ] {
         let got = run_window(cand, 6881..=6883, dur);
         assert_eq!(got.len(), 3);
-        for s in &got {
-            assert_seed_floors(s);
+        match cand {
+            Candidate::APrime | Candidate::CPrime => {
+                for s in &got {
+                    assert_seed_floors(s);
+                    assert!(!s.pair_infeasible, "A\"/C\" pair infeasible => STOP");
+                    assert!(!s.cap_violation, "A\"/C\" carrier cap => STOP");
+                    assert!(!s.missing_nominal, "A\"/C\" nominal missing => STOP");
+                    assert!(!s.reported_y_mismatch, "A\"/C\" reported_y != raw => STOP");
+                    assert_eq!(s.g8_end_failures, 0, "A\"/C\" end shot-y >0.30 => STOP");
+                    assert_eq!(s.g8_nosep_failures, 0, "A\"/C\" no-sep >0.25 => STOP");
+                    assert_eq!(s.kin_failures, 0, "A\"/C\" |kin|>K_i => STOP");
+                    assert_eq!(s.joint_failures, 0, "A\"/C\" joint bound => STOP");
+                    assert_eq!(s.g8_sep_guard_failures, 0, "A\"/C\" sep>0.80 => STOP");
+                    assert_eq!(s.g8_max_abs_y_failures, 0, "A\"/C\" max_abs_y>0.60 => STOP");
+                }
+                ac_sums.extend(got);
+            }
+            Candidate::BPrime => {
+                // B" is only the G3 negative-control direction; G8/S1/population
+                // and floors are report-only (v15.1 §7.2).
+                b_sums.extend(got);
+            }
+            _ => {
+                // A1/A2/A3-alone ablations are report-only.
+            }
         }
-        sums.extend(got);
     }
-    let contacts: u64 = sums.iter().map(|s| s.natural_contacts).sum();
-    let pc: usize = sums.iter().map(|s| s.pass_caught_drives).sum();
-    let op: usize = sums.iter().map(|s| s.open_play_drives).sum();
-    let share12: u64 = sums.iter().map(|s| s.carrier_share_0_12_count).sum();
-    let cpairs: u64 = sums.iter().map(|s| s.carrier_prediction_pairs).sum();
+    assert!(
+        !window_g3_pass(&b_sums),
+        "B\" must fail G3 in the pilot negative-control direction"
+    );
+    let contacts: u64 = ac_sums.iter().map(|s| s.natural_contacts).sum();
+    let pc: usize = ac_sums.iter().map(|s| s.pass_caught_drives).sum();
+    let op: usize = ac_sums.iter().map(|s| s.open_play_drives).sum();
+    let share12: u64 = ac_sums.iter().map(|s| s.carrier_share_0_12_count).sum();
+    let cpairs: u64 = ac_sums.iter().map(|s| s.carrier_prediction_pairs).sum();
     assert!(contacts >= 1, "pilot floor: natural contact");
     assert!(pc >= 1, "pilot floor: pass_caught");
     assert!(op >= 1, "pilot floor: open_play");
     assert!(share12 >= 1, "pilot floor: real applied 0.12 share");
     assert!(cpairs >= 1, "pilot floor: carrier prediction pair");
-    for s in &sums {
-        if matches!(s.candidate.as_str(), "A_prime" | "C_prime") {
-            assert_eq!(s.zero_rng_violations, 0, "A\"/C\" zero-RNG");
-            assert_eq!(s.call_site_violations, 0, "A\"/C\" call-site");
-            assert!(!s.pair_infeasible, "A\"/C\" pair infeasible => STOP");
-            assert!(!s.cap_violation, "A\"/C\" carrier cap => STOP");
-            assert!(!s.missing_nominal, "A\"/C\" nominal missing => STOP");
-            assert!(!s.reported_y_mismatch, "A\"/C\" reported_y != raw => STOP");
-            assert_eq!(s.g8_end_failures, 0, "A\"/C\" end shot-y >0.30 => STOP");
-            assert_eq!(s.g8_nosep_failures, 0, "A\"/C\" no-sep >0.25 => STOP");
-            assert_eq!(s.kin_failures, 0, "A\"/C\" |kin|>K_i => STOP");
-            assert_eq!(s.joint_failures, 0, "A\"/C\" joint bound => STOP");
-            assert_eq!(s.g8_sep_guard_failures, 0, "A\"/C\" sep>0.80 => STOP");
-            assert_eq!(s.g8_max_abs_y_failures, 0, "A\"/C\" max_abs_y>0.60 => STOP");
-        }
-    }
 }
 
 /// Calibration 6801–6840 + 6880 (separate sentinel stratum), A″/C″ only.
@@ -2307,6 +2391,15 @@ fn s7b0c_selection_6901_6940() {
     for cand in [Candidate::APrime, Candidate::CPrime, Candidate::BPrime] {
         let main = run_window(cand, 6901..=6940, dur);
         assert_eq!(main.len(), 40);
+        if cand == Candidate::BPrime {
+            // Negative control: only G3 direction is gate-bearing; G8/S1/
+            // population/floors are report-only.
+            assert!(
+                !window_g3_pass(&main),
+                "B\" selection negative control must fail G3"
+            );
+            continue;
+        }
         for s in &main {
             assert_seed_floors(s);
         }
@@ -2324,6 +2417,13 @@ fn s7b0c_extension_6941_6980() {
     for cand in [Candidate::APrime, Candidate::CPrime, Candidate::BPrime] {
         let all = run_window(cand, 6901..=6980, dur);
         assert_eq!(all.len(), 80, "extension rerun must cover 6901-6980");
+        if cand == Candidate::BPrime {
+            assert!(
+                !window_g3_pass(&all),
+                "B\" extension negative control must fail G3"
+            );
+            continue;
+        }
         for s in &all {
             assert_seed_floors(s);
         }
@@ -2976,6 +3076,36 @@ mod selftests {
     }
 
 
+
+    #[test]
+    fn s7b0c_s1_merge_preserves_remainder_signs() {
+        let mut existing = motion::S1PairRecord {
+            cap_clipped: true,
+            prediction_clipped: true,
+            teammate_y_remainder_sign: -1.0,
+            clip_remainder_sign: -1.0,
+            pre_share_vec_m: (0.0, -0.02),
+            ..Default::default()
+        };
+        let later = motion::S1PairRecord {
+            cap_clipped: true,
+            prediction_clipped: true,
+            teammate_y_remainder_sign: 0.0,
+            clip_remainder_sign: 0.0,
+            pre_share_vec_m: (0.0, -0.02),
+            ..Default::default()
+        };
+        motion::s7b0c_merge_pair_record_for_test(&mut existing, later);
+        assert_eq!(
+            existing.teammate_y_remainder_sign, -1.0,
+            "merge must keep the coherent cap remainder sign"
+        );
+        assert_eq!(
+            existing.clip_remainder_sign, -1.0,
+            "merge must keep the coherent clip remainder sign"
+        );
+    }
+
     #[test]
     fn s7b0c_s1_pair_infeasible_is_per_pair() {
         let mut states = [MotionState {
@@ -3067,10 +3197,15 @@ mod selftests {
         assert_eq!(good.window_g8_failures, 0);
         assert!((good.max_abs_y - 0.05).abs() < 1e-9);
         assert_eq!(good.g8_max_abs_y_failures, 0);
-        let mut bad = base;
+        let mut bad = base.clone();
         bad.projection_triggers = 1;
         bad.endpoint_min_margin = -0.1;
         bad.carrier_end_y = 35.0;
+        bad.carrier_y_aggregate_m = 0.11;
+        bad.pair_infeasible = true;
+        bad.carrier_share_0_12_count = 1;
+        bad.carrier_prediction_pairs = 1;
+        bad.fallback_0_5_count = 0;
         let mut d2 = DriveRec::default();
         d2.y_entry = 34.0;
         d2.entry = true;
@@ -3081,8 +3216,38 @@ mod selftests {
             Candidate::APrime,
             &Collector { seed: 2, drives: vec![d2], ..Collector::default() },
         );
-        assert!(s.window_g8_failures >= 1, "Window G8.6 bad fields must be red");
+        assert!(s.window_g8_failures >= 1, "Window G8.6/G8.4 bad fields must be red");
         assert!(s.g8_max_abs_y_failures >= 1, "Window carrier y drift must be red");
+        assert!(s.pair_infeasible, "Window S1 pair_infeasible must propagate");
+        assert_eq!(s.carrier_share_0_12_count, 1, "Window real 0.12 share counted");
+
+        // hold (34.5) -> shot-clear record (no segment): the last segment_ran
+        // Window endpoint is the emitted end; 0.5 > 0.30 must be red.
+        let mut hold45 = base.clone();
+        hold45.carrier_end_y = 34.5;
+        let cleared = WindowRec {
+            class: "shot".to_string(),
+            cleared: true,
+            segment_ran: false,
+            carrier_end_y: 0.0,
+            ..WindowRec::default()
+        };
+        let mut d3 = DriveRec::default();
+        d3.y_entry = 34.0;
+        d3.entry = true;
+        d3.complete = true;
+        d3.window_recs.extend([hold45, cleared]);
+        let s3 = build_summary(
+            3,
+            Candidate::APrime,
+            &Collector { seed: 3, drives: vec![d3], ..Collector::default() },
+        );
+        assert!(
+            (s3.max_end_shot_y - 0.5).abs() < 1e-9,
+            "hold->shot clear must use last segment_ran Window endpoint (0.5), got {}",
+            s3.max_end_shot_y
+        );
+        assert_eq!(s3.g8_end_failures, 1, "0.5 > 0.30 must be red");
     }
 
     #[test]
