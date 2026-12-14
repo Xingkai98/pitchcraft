@@ -1,0 +1,21 @@
+{
+  "actual_hard": false,
+  "carrier_y_aggregate_m": 0.0919180761453815,
+  "carrier_y_layer_m": -0.12604821299137306,
+  "joint_ok": true,
+  "kind": "other_player",
+  "layers_ok": true,
+  "max_abs_sep_push_y": 0.08609045032694951,
+  "max_abs_y": 0.46484762342929287,
+  "max_abs_y_minus_no_sep": 0.46484762342929287,
+  "max_abs_y_no_sep": 0,
+  "max_k_i": 0.43859533218399804,
+  "max_kin_dy": 0.1779563108441451,
+  "min_actual_pair_m": 2.4851916775890643,
+  "other_player_y_m": -1.4586483940187396,
+  "pair_rows": 60,
+  "path_ok": true,
+  "relative_over_0165": true,
+  "teammate_y_layer_m": 1.3580604870726454,
+  "total_sep_push_y": -0.22663611993746713
+}

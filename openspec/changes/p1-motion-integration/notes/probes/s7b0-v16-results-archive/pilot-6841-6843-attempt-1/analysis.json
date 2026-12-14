@@ -1,0 +1,16 @@
+{
+  "collection": {},
+  "forced": {
+    "not_applicable": true,
+    "pass": true
+  },
+  "gates": {},
+  "layer_sign_convention": "carrier_y_layer_m=carrier_y_net_m;carrier_y_aggregate_m=unsigned;other=sep_push_y-carrier-teammate",
+  "no_no_s1_shadow": true,
+  "relative_stop_absent": true,
+  "report_only": [],
+  "root": "/root/code/pitchcraft-s7b0c-v16-pilot/openspec/changes/p1-motion-integration/notes/probes/s7b0-v16-results/pilot-ALL",
+  "schema": "v16.1",
+  "stop": [],
+  "strata": {}
+}

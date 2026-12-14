@@ -1,0 +1,28 @@
+{
+  "analysis_status": "no_raw",
+  "analysis_stop": [],
+  "collection": {},
+  "no_mechanism_pass_claimed": true,
+  "pilot_floors": null,
+  "schema": "v16.1",
+  "stage": "pilot",
+  "status": {
+    "T_forced_s": 0.00151,
+    "analysis_status": "no_raw",
+    "analyze_exit": 0,
+    "arm_count": 0,
+    "build_raw_exit": 0,
+    "cargo_exit": 101,
+    "collection_ok": false,
+    "exit": 4,
+    "failure_preserved": true,
+    "forced_count": 6,
+    "forced_levels_collected": 6,
+    "gate_allowed": false,
+    "gate_stop_count": 0,
+    "raw_count": 0,
+    "raw_status": "incomplete",
+    "runtime_seconds": 47,
+    "stage": "pilot"
+  }
+}

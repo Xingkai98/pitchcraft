@@ -1,0 +1,375 @@
+S7B0C_V16_STAGE=pilot candidate=ALL test=s7b0c_v16_pilot_6841_6843 window=6841-6843 count=3
+PROBE_COMMIT=bad345dc6103b7743e45dd9769ad04bbbefed05b PROBE_TREE=42db5b707bb53bb7dcc17b51c32daaf27d574b3ce8f6c2b9ec0819eee95159dd MANIFEST=8037e7307bccb5f26f67a245b7fdd8af9a9a6532ccd624ac7d5292dc1e9847ff
+   Compiling fm-engine v0.1.0 (/root/code/pitchcraft-s7b0c-v16-pilot/engine)
+warning: variable does not need to be mutable
+    --> src/motion.rs:1246:9
+     |
+1246 |         mut cap_violation,
+     |         ----^^^^^^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `own_used_m`
+    --> src/motion.rs:1362:13
+     |
+1362 |         let own_used_m = cap_y_v.abs() * dt;
+     |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_own_used_m`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/motion.rs:5698:13
+     |
+5698 |         let mut rng = SeededRng::new(5);
+     |             ----^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: unused variable: `states`
+    --> src/s7b0c_probe.rs:2892:19
+     |
+2892 |         let (s1x, states) = s1_pair_fixture_with_targets(
+     |                   ^^^^^^ help: if this is intentional, prefix it with an underscore: `_states`
+
+warning: variable does not need to be mutable
+    --> src/s7b0c_probe.rs:3024:24
+     |
+3024 |         let mkdrive = |mut mutator: Box<dyn Fn(&mut DecisionRec, usize)>| {
+     |                        ----^^^^^^^
+     |                        |
+     |                        help: remove this `mut`
+
+warning: value assigned to `ok` is never read
+    --> src/lib.rs:7257:17
+     |
+7257 |                 ok = true;
+     |                 ^^^^^^^^^ this value is reassigned later and never used
+...
+7274 |         ok = v >= PASS_SPEED_MIN + 1e-9 && v < PASS_SPEED_MAX - 0.05;
+     |         ------------------------------------------------------------ `ok` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `tau` is never read
+    --> src/lib.rs:7372:13
+     |
+7372 |             tau = t2;
+     |             ^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: value assigned to `saw_corner_after_saved` is never read
+     --> src/lib.rs:17988:21
+      |
+17988 |                     saw_corner_after_saved = true;
+      |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: unused variable: `carry_plan`
+     --> src/lib.rs:20523:13
+      |
+20523 |         let carry_plan = CarrierPlan {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_carry_plan`
+
+warning: value assigned to `s` is never read
+     --> src/lib.rs:25971:9
+      |
+25971 |         s = s4_drive(&mut st, &mut rng, &mut events, &mut obs, s, 2.6);
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26047:13
+      |
+26047 |         let mut obs = observation::BehaviorObservationRecorder::disabled();
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `obs`
+     --> src/lib.rs:26047:13
+      |
+26047 |         let mut obs = observation::BehaviorObservationRecorder::disabled();
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_obs`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26190:13
+      |
+26190 |         let mut rng = SeededRng::new(207);
+      |             ----^^^
+      |             |
+      |             help: remove this `mut`
+
+warning: unused variable: `rng`
+     --> src/lib.rs:26190:13
+      |
+26190 |         let mut rng = SeededRng::new(207);
+      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rng`
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:26221:13
+      |
+26221 |         let mut s = s4_first_highlight_segment(&mut st, &mut events, 0.5);
+      |             ----^
+      |             |
+      |             help: remove this `mut`
+
+warning: function `point_seg_dist_m` is never used
+    --> src/lib.rs:1093:4
+     |
+1093 | fn point_seg_dist_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+     |    ^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `last_rng_after_decision` is never read
+    --> src/lib.rs:3241:5
+     |
+3158 | struct MotionProbe {
+     |        ----------- field in this struct
+...
+3241 |     last_rng_after_decision: Option<u64>,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `MotionProbe` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `ball_end` is never read
+    --> src/lib.rs:6846:5
+     |
+6837 | struct ParticipantEnds {
+     |        --------------- field in this struct
+...
+6846 |     ball_end: (f64, f64),
+     |     ^^^^^^^^
+     |
+     = note: `ParticipantEnds` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: constant `FORM_MIX_X` is never used
+    --> src/lib.rs:9826:7
+     |
+9826 | const FORM_MIX_X: f64 = 0.5;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_MIX_Y` is never used
+    --> src/lib.rs:9828:7
+     |
+9828 | const FORM_MIX_Y: f64 = 0.7;
+     |       ^^^^^^^^^^
+
+warning: constant `FORM_TRACK_Y` is never used
+    --> src/lib.rs:9830:7
+     |
+9830 | const FORM_TRACK_Y: f64 = 0.3;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_X` is never used
+    --> src/lib.rs:9832:7
+     |
+9832 | const FORM_SPREAD_X: f64 = 0.8;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_SPREAD_Y` is never used
+    --> src/lib.rs:9834:7
+     |
+9834 | const FORM_SPREAD_Y: f64 = 1.3;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_HOME` is never used
+    --> src/lib.rs:9836:7
+     |
+9836 | const FORM_CENTER_HOME: f64 = 0.358;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_AWAY` is never used
+    --> src/lib.rs:9837:7
+     |
+9837 | const FORM_CENTER_AWAY: f64 = 0.642;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_TRACK_X` is never used
+    --> src/lib.rs:9839:7
+     |
+9839 | const FORM_TRACK_X: f64 = 0.5;
+     |       ^^^^^^^^^^^^
+
+warning: constant `FORM_CENTER_OFFSET` is never used
+    --> src/lib.rs:9841:7
+     |
+9841 | const FORM_CENTER_OFFSET: f64 = 0.033;
+     |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `FORM_ATTACK_SIGN` is never used
+    --> src/lib.rs:9843:7
+     |
+9843 | const FORM_ATTACK_SIGN: f64 = 1.0;
+     |       ^^^^^^^^^^^^^^^^
+
+warning: constant `B_COMPACT` is never used
+    --> src/lib.rs:9956:7
+     |
+9956 | const B_COMPACT: u8 = 1;
+     |       ^^^^^^^^^
+
+warning: function `count_detail` is never used
+     --> src/lib.rs:18132:8
+      |
+18132 |     fn count_detail(s: &str, detail: &str) -> usize {
+      |        ^^^^^^^^^^^^
+
+warning: function `count_goals` is never used
+     --> src/lib.rs:18139:8
+      |
+18139 |     fn count_goals(s: &str) -> usize {
+      |        ^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_SHA256` is never used
+     --> src/lib.rs:22901:22
+      |
+22901 |     pub(crate) const S3B_STREAM_SHA256: [(u64, &str); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: constant `S3B_STREAM_COUNTS` is never used
+     --> src/lib.rs:22913:22
+      |
+22913 |     pub(crate) const S3B_STREAM_COUNTS: [(u64, usize, usize); 8] = [
+      |                      ^^^^^^^^^^^^^^^^^
+
+warning: `fm-engine` (lib test) generated 33 warnings (run `cargo fix --lib -p fm-engine --tests` to apply 11 suggestions)
+    Finished `release` profile [optimized] target(s) in 46.65s
+     Running unittests src/lib.rs (target/release/build/fm-engine/97d5cd87ee4a2cc3/out/fm_engine-97d5cd87ee4a2cc3)
+
+running 1 test
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:2833:5:
+assertion `left == right` failed: S7B0C_V16_STAGE must equal the frozen stage (unknown); refusing an undeclared seed window
+  left: "pilot"
+ right: "unknown"
+S7B0C_V16_FORCED_RAW {"level":0.2,"decisions":6,"max_abs_y":0.26695239677083293,"max_abs_y_no_sep":0.007448567351154622,"end_shot_y":0.26695239677083293,"no_sep_end":0.007448567351154622,"max_kin_dy":0.13598972103081763,"max_k_i":0.43859533218399804,"max_sep_push_y":0.07146112525987292,"max_carrier_y_aggregate_m":0.028282824866147114,"other_player_y_m":-0.4287986335929688,"align_active":true,"carrier_pairs":13,"prediction_clipped":true,"absorb_ok":true,"max_abs_y_minus_no_sep":0.2595038294196783,"turn_phase_speed_max":0,"v_des_zero_while_misaligned":true,"actual_hard":false,"predicted_hard":false,"pass":true}
+S7B0C_V16_FORCED_RAW {"level":0.3,"decisions":6,"max_abs_y":0.17286304577438472,"max_abs_y_no_sep":0.01160973532375209,"end_shot_y":0.17286304577438472,"no_sep_end":0.01160973532375209,"max_kin_dy":0.10332163580676479,"max_k_i":0.43859533218399804,"max_sep_push_y":0.06342766423968271,"max_carrier_y_aggregate_m":0.011823150867173964,"other_player_y_m":-0.028429764078701472,"align_active":true,"carrier_pairs":6,"prediction_clipped":false,"absorb_ok":true,"max_abs_y_minus_no_sep":0.16125331045063263,"turn_phase_speed_max":0,"v_des_zero_while_misaligned":true,"actual_hard":false,"predicted_hard":false,"pass":true}
+S7B0C_V16_FORCED_RAW {"level":0.4,"decisions":6,"max_abs_y":0.008646825624708754,"max_abs_y_no_sep":0.016230996713339607,"end_shot_y":0.008646825624708754,"no_sep_end":0.016230996713339607,"max_kin_dy":0.016230996713339607,"max_k_i":0.43859533218399804,"max_sep_push_y":0.007584171088630853,"max_carrier_y_aggregate_m":0.007584171088635786,"other_player_y_m":-0.05561725464999083,"align_active":true,"carrier_pairs":1,"prediction_clipped":false,"absorb_ok":true,"max_abs_y_minus_no_sep":-0.007584171088630853,"turn_phase_speed_max":0,"v_des_zero_while_misaligned":true,"actual_hard":false,"predicted_hard":false,"pass":true}
+S7B0C_V16_FORCED_RAW {"level":0.65,"decisions":6,"max_abs_y":0.027586392363637913,"max_abs_y_no_sep":0.030120745561895035,"end_shot_y":0.027586392363637913,"no_sep_end":0.030120745561895035,"max_kin_dy":0.030120745561895035,"max_k_i":0.43859533218399804,"max_sep_push_y":0.00553435319825013,"max_carrier_y_aggregate_m":0.005534353198246029,"other_player_y_m":-0.040585256787141664,"align_active":true,"carrier_pairs":1,"prediction_clipped":false,"absorb_ok":true,"max_abs_y_minus_no_sep":-0.002534353198257122,"turn_phase_speed_max":0,"v_des_zero_while_misaligned":true,"actual_hard":false,"predicted_hard":false,"pass":true}
+S7B0C_V16_FORCED_RAW {"level":0.7,"decisions":6,"max_abs_y":0.04617983510915025,"max_abs_y_no_sep":0.033298409960750064,"end_shot_y":0.04617983510915025,"no_sep_end":0.033298409960750064,"max_kin_dy":0.033298409960750064,"max_k_i":0.43859533218399804,"max_sep_push_y":0.005118574851600499,"max_carrier_y_aggregate_m":0.005118574851596475,"other_player_y_m":-0.03753621557837814,"align_active":true,"carrier_pairs":1,"prediction_clipped":false,"absorb_ok":true,"max_abs_y_minus_no_sep":0.012881425148400183,"turn_phase_speed_max":0,"v_des_zero_while_misaligned":true,"actual_hard":false,"predicted_hard":false,"pass":true}
+S7B0C_V16_FORCED_RAW {"level":0.75,"decisions":6,"max_abs_y":0.06486850031772917,"max_abs_y_no_sep":0.036599999999999966,"end_shot_y":0.06486850031772917,"no_sep_end":0.036599999999999966,"max_kin_dy":0.036599999999999966,"max_k_i":0.43859533218399804,"max_sep_push_y":0.00473149968227915,"max_carrier_y_aggregate_m":0.004731499682290141,"other_player_y_m":-0.03469766433678335,"align_active":true,"carrier_pairs":1,"prediction_clipped":false,"absorb_ok":true,"max_abs_y_minus_no_sep":0.028268500317729206,"turn_phase_speed_max":0,"v_des_zero_while_misaligned":true,"actual_hard":false,"predicted_hard":false,"pass":true}
+S7B0C_V16_T_FORCED_S 0.001510
+S7B0C_V16_OTHER_RAW {"kind":"other_player","other_player_y_m":-1.4586483940187396,"total_sep_push_y":-0.22663611993746713,"max_abs_sep_push_y":0.08609045032694951,"carrier_y_layer_m":-0.12604821299137306,"teammate_y_layer_m":1.3580604870726454,"max_abs_y":0.46484762342929287,"max_abs_y_no_sep":0,"max_abs_y_minus_no_sep":0.46484762342929287,"carrier_y_aggregate_m":0.0919180761453815,"max_kin_dy":0.1779563108441451,"max_k_i":0.43859533218399804,"joint_ok":true,"layers_ok":true,"path_ok":true,"relative_over_0165":true,"actual_hard":false,"min_actual_pair_m":2.4851916775890643,"pair_rows":60}
+
+thread 's7b0c_probe_v16::s7b0c_v16_pilot_6841_6843' (1232394) panicked at src/s7b0c_probe_v16.rs:3639:5:
+assertion `left == right` failed: arms_collected != 7
+  left: 0
+ right: 7
+test s7b0c_probe_v16::s7b0c_v16_pilot_6841_6843 ... FAILED
+
+failures:
+
+failures:
+    s7b0c_probe_v16::s7b0c_v16_pilot_6841_6843
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 469 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+STATUS analysis_status=no_raw gate_stops=0 raw=0 arms=0 forced=6 collection_ok=false
