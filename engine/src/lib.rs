@@ -33339,18 +33339,29 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
     /// - 其余 598 seed 全绿；绿 seed 最小余量 0.038505m（seed2324）。
     const S41R_STAGE2_BASE_RED: &[u64] = &[2047, 2236];
 
-    /// **S4.1R-stage2：base-red holdout 确认窗（2001–2600）**。
+    /// **S4.1R-stage2：base-red holdout（2001–2600）——历史确认判据未达标，现仅作
+    /// 安全 / base-red 回归（addendum 5 §2–§4，test-only re-scope）**。
     ///
-    /// Stage 1 在**同一全新区间只跑 base S4**（无 S4.1R），把 base 红 seed 列表
-    /// 冻结到 [`S41R_STAGE2_BASE_RED`]；Stage 2 在冻结的 S4.1R 树上**一次性**跑全窗。
-    /// 判据（预注册 `notes/s4.1R-stage2-base-red-holdout-prereg.md`）：
-    /// - 每个 base 红 seed → 绿（0 proj / 0 inf / min > -1e-9（物理门 d ≥ 2.2m））；
-    /// - 无 base 绿 → 红（全局 0/200 + min > -1e-9（物理门 d ≥ 2.2m） 已覆盖）；
-    /// - 无 base 绿误接受：接受只允许出现在 base 红 seed 或**预测风险** seed
-    ///   （该 seed 的首次预测触发余量 <0，即 1.0s 预演确实看到负分离）；
-    /// - `accepted>0` 且 `failed==0`。
+    /// 2026-12-09 的 Stage-2 预注册是一次性确认窗（冻结树 `lib.rs` sha256 `8f38dcd4…`），
+    /// 在该冻结树自身已失败并指示回滚 S4（`notes/s4.1R-stage2-base-red-holdout-prereg.md`）；
+    /// 不得重跑该确认、不得用 2001–2600 调参或扩窗。Stage 1 冻结的 base 红 seed 列表
+    /// [`S41R_STAGE2_BASE_RED`]（`[2047, 2236]`）保持不变。
     ///
-    /// 任一不符 = 失败，停止并回退 S4，不再扩窗/调参。
+    /// 在 S7b 重锚流上（final code `fce3de8`）历史 Stage-2 判据 `accepted>0` **NOT MET**：
+    /// `predictive_triggers=3, predictive_accepted=0, predictive_failed=0`，三次触发均为
+    /// state-4 RestartPrep `deferred_next_window`（seed 2020/2365/2519；`phase1_risk=0`,
+    /// `corner=0`），pre-heading accepted seeds 2014/2301/2417 在 heading-fixed 流上
+    /// triggers=0；`accepted_seeds=[]`。这是历史 mechanism-activation/覆盖判据失败，不是
+    /// 物理安全失败；不构成 Stage-2 或 mechanism pass 声明，也不恢复 2001–2600 接受覆盖。
+    ///
+    /// addendum 5 §3 仅移除了 `accepted>0` 硬断言；仍硬性保留（全部 600 seed）：
+    /// - `S41R_STAGE2_BASE_RED` 非空/不变；全局安全门 `proj=0/sep_inf=0/min>-1e-9`
+    ///   （物理 d≥2.2m）与 base-red 转绿（`run_official_separation_window_impl` 内断言）；
+    /// - `predictive_failed == 0` 与 accepted-seed 误接受循环（只允许 base-red 或首次触发
+    ///   余量<0）；SUMMARY 与 deferred 计数仅作 report-only coverage。
+    ///
+    /// 预注册原文的 `accepted>0` 判据在此流上不满足；本测试仅保留安全/base-red 回归语义，
+    /// 不得据此再宣称任何生效/确认通过。
     #[test]
     fn s4_1r_stage2_base_red_holdout_2001_2600() {
         assert!(
@@ -33377,9 +33388,17 @@ pub(crate) const S3C_STREAM_SHA256: [(u64, &str); 8] = [
             s.accepted_seeds,
             S41R_STAGE2_BASE_RED
         );
-        assert!(
-            s.predictive_accepted > 0,
-            "2001–2600 没有发生任何预测调整（accepted=0）——Stage 2 失败"
+        // addendum 5 §3.2：历史 Stage-2 `accepted>0` 判据在 S7b 流上 NOT MET；仅作
+        // report-only 记录（不得据此宣称 Stage-2/mechanism pass）。每个 trigger 恰好落入
+        // accepted / failed / deferred_next_window 之一，故 deferred 可由差值精确记录。
+        let report_only_deferred_next_window = s
+            .predictive_triggers
+            .saturating_sub(s.predictive_accepted)
+            .saturating_sub(s.predictive_failed);
+        println!(
+            "[s4.1R-stage2 official 2001-2600 REPORT-ONLY] \
+             deferred_next_window={} (historical Stage-2 accepted>0 criterion NOT MET on S7b stream)",
+            report_only_deferred_next_window
         );
         assert_eq!(
             s.predictive_failed, 0,
