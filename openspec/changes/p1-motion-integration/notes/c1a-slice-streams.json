@@ -2062,7 +2062,7 @@
           },
           "coverage_loss": "none for Phase-1 gate: full-stream OpenPlay (923) and two full-stream RestartPrep (1569,1996) samples found; constructed RestartPrep compensation retained; constructed OpenPlay coverage also added"
         },
-        "l2_seed298": "pre-fix STOP recorded in s7b-l2-seed298-stop.md; post-fix deterministic prefix/full regressions pass; final 300-seed L2 result pending in s7b-verification.md"
+        "l2_seed298": "pre-fix STOP recorded in s7b-l2-seed298-stop.md (sha256 d6a7410959ed195e4abc2d484e131cb9b8cb6c561d406b4f2f9ecd0fe22ee4d4); post-fix deterministic prefix/full regressions pass; final 300-seed L2 PASS (l2_cross_event_invariants, release, s7b-verification.md §5): gk_violations=0 bad_seeds=[] max_actual_keeper_dist_m=13.083000000 max_keeper_target_dist_m=12.554322000 shots_ball_line_ge_66_4475m=0"
       },
       "verification_summary": {
         "final_code_commit": "fce3de8",
@@ -2107,6 +2107,246 @@
         "l1_paired_report_only": "PASS 1/0 (report-only)",
         "notes": "see notes/s7b-verification.md, s7b-add4-holdout2001-stop.md, s7b-protocol-fallback-decision.md"
       }
+    },
+    "addendum5": {
+      "date": "2026-12-15",
+      "addendum_commit": "2a45acb7f75317c5733af30f5255d83579208d5a",
+      "addendum_records_commit": "b1ab15a221ad24cb90c5c630a00f0bf4ed414f9a",
+      "addendum_sha256": "239c6c533897ca3a7b0aaafc8ff63d4a62bb629f237723f42bb2abf68ccfa7b3",
+      "status": "addendum-5 test-only re-scope recorded; original addendum-4 STOP remains historical and its disposition is superseded by addendum 5; post-errata holdout rerun INCOMPLETE (interrupted at seed 2571/600; no PASS claimed) and must be completed; fallback not delivered pending that rerun and fresh independent review ACCEPT; committed locally and pushed to origin at user request for handoff 2026-12-15",
+      "scope": "test-only re-scope of s4_1r_stage2_base_red_holdout_2001_2600; production prefix identical to fce3de8; no production/predictive/threshold/seed/window/other-test/constant change",
+      "historical_stage2": {
+        "status": "NOT MET on S7b re-anchored stream; historical 2026-12-09 one-time Stage-2 prereg failed on its own frozen tree lib.rs sha256 8f38dcd4... and directed rollback to 7c452ab; no rerun/tuning/expansion; final-tree fce3de8 run is carried-forward default-suite regression; no Stage-2/mechanism-pass claim",
+        "prereg": "notes/s4.1R-stage2-base-red-holdout-prereg.md",
+        "prereg_sha256": "dc39232ca09e672f3afe13af4f11023b1196e305d15f53b04590f666ae5d2f77",
+        "original_stop_record": "notes/s7b-add4-holdout2001-stop.md",
+        "original_stop_record_sha256": "45c6364855ade2f2b3999fd7b21ed980ae6d74635d470636b29a026e7284a7f3",
+        "original_stop_record_commit": "619a96ad8e9b2b832a85ff7a153e1f8e50744263",
+        "original_stop_record_modified": false,
+        "new_errata_record": "notes/s7b-add4-holdout2001-stop-errata.md",
+        "new_errata_sha256": "a78799be458b8e6f9cebe074dc2c518284aa03f6fd1bdaff979ed0a4e3991607",
+        "historical_failure_log": "/tmp/s7b-logs/final_holdout2001.log (external, in-repo unprovable)",
+        "historical_failure_log_sha256": "98d027790d57a245cc093bd536464c0923ce3d53becd5f7deba30e33482afcee",
+        "historical_failure": "FAILED 0 passed/1 failed in 4386.80s on fce3de8; only failing assertion s.predictive_accepted > 0 (engine/src/lib.rs:33380-33383 at fce3de8)",
+        "physical_safety": "all passed: proj=0/600, sep_inf=0/600, min_margin_m=0.108638593 @seed2244, below_5cm=0/600, base_red=[2047,2236] green, predictive_failed=0, no base-green misacceptance"
+      },
+      "holdout_2001_2600": {
+        "disposition": "test-only re-scope; safety/base-red regression only; no Stage-2/mechanism-pass claim",
+        "classification": "historical mechanism-activation/coverage-criterion failure, not a physical safety failure",
+        "coverage_loss": "explicit: predictive_triggers=3, predictive_accepted=0, predictive_failed=0, accepted_seeds=[]; 2001-2600 acceptance coverage is lost; acceptance exercised elsewhere is implementation verification only and does not restore it or constitute a Stage-2/mechanism pass",
+        "trigger_seeds": [
+          {
+            "seed": 2020,
+            "first_t": 4303.0,
+            "state": 4,
+            "state_name": "RestartPrep",
+            "deferred_next_window": 1,
+            "triggers_phase1_risk": 0,
+            "triggers_corner": 0,
+            "model_checks": 1,
+            "model_mismatches": 0,
+            "accepted": 0
+          },
+          {
+            "seed": 2365,
+            "first_t": 4398.5,
+            "state": 4,
+            "state_name": "RestartPrep",
+            "deferred_next_window": 1,
+            "triggers_phase1_risk": 0,
+            "triggers_corner": 0,
+            "model_checks": 0,
+            "model_mismatches": 0,
+            "accepted": 0
+          },
+          {
+            "seed": 2519,
+            "first_t": 4122.5,
+            "state": 4,
+            "state_name": "RestartPrep",
+            "deferred_next_window": 1,
+            "triggers_phase1_risk": 0,
+            "triggers_corner": 0,
+            "model_checks": 0,
+            "model_mismatches": 0,
+            "accepted": 0
+          }
+        ],
+        "pre_heading_accepted_seeds_now_triggers_zero": [
+          2014,
+          2301,
+          2417
+        ],
+        "pre_heading_log": "/tmp/s7b-logs/holdout2001_rel.log (external, in-repo unprovable)",
+        "pre_heading_log_sha256": "2dd39c094b99361cbf2b77acb23148ef5ef06923d75c100c6c6e112783f5d6cb",
+        "pre_heading_reading": "6 triggers / 3 accepted (2014 and 2301 OpenPlay phase-1 risk; 2417 RestartPrep phase-2 risk)",
+        "acceptance_retained_elsewhere": "A windows accepted seeds 661/923/1798; holdout 1801-2000 seed 1996; Phase-1 full-stream samples 923/1569/1996; constructed OpenPlay/RestartPrep tests (implementation verification only; does not restore 2001-2600 acceptance or constitute a Stage-2/mechanism pass)"
+      },
+      "test_only_rescope_commit": {
+        "commit": "fceceee0dfb82f72d246576a7145475cafabd5dd",
+        "parent": "2a45acb7f75317c5733af30f5255d83579208d5a",
+        "changed_files": [
+          "engine/src/lib.rs"
+        ],
+        "diff_stat": "1 file changed, 32 insertions(+), 13 deletions(-)",
+        "diff_scope": "entirely inside #[cfg(test)] mod tests {",
+        "production_prefix_offset_bytes": 784344,
+        "production_prefix_sha256": "4b5f2747510cd8f6fddeb8495589bc0608057fe24b58757780c25702b5ebe764",
+        "production_prefix_identical_to": "fce3de8",
+        "lib_sha256_fce3de8": "8503fb614352f7db445c77dbe54bf3576a3f8246b768247d2acb445252514b48",
+        "lib_sha256_fceceee": "0b0444bc39eb1b1a6065cd3a95613c9b23ade26203f4670b14a134c15024f1ad",
+        "stripped_source_sha256": "cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0",
+        "removed_hard_assertion": "s.predictive_accepted > 0",
+        "kept_hard_assertions": [
+          "S41R_STAGE2_BASE_RED non-empty and unchanged [2047,2236]",
+          "global safety gates in run_official_separation_window_impl: proj=0, sep_inf=0, min_margin_m > -1e-9, physical d >= 2.2m, over all 600 seeds",
+          "base-red seeds green via global gate",
+          "predictive_failed == 0",
+          "accepted-seed misacceptance loop unchanged (accepted only on base-red or first-trigger margin < 0)",
+          "non-vacuity assertions intact",
+          "test remains default non-ignored and runs all 600 seeds"
+        ],
+        "report_only_added": "derived deferred_next_window = predictive_triggers - predictive_accepted - predictive_failed; printed as REPORT-ONLY line; SUMMARY print retained; no Stage-2/mechanism-pass claim",
+        "doc_comment": "updated to state historical Stage-2 criterion NOT MET on S7b stream, no Stage-2/mechanism-pass claim, safety/base-red regression only"
+      },
+      "post_errata_verification": {
+        "test": "tests::s4_1r_stage2_base_red_holdout_2001_2600",
+        "command": "cargo test --release --lib tests::s4_1r_stage2_base_red_holdout_2001_2600 -- --exact --nocapture",
+        "profile": "release, clean committed HEAD fceceee, safety-only regression, not a confirmation rerun",
+        "status": "INCOMPLETE_INTERRUPTED",
+        "duration_s": null,
+        "interruption": "interrupted for handoff at seed 2571/600 (571/600 SEED lines; no SUMMARY/test result line; no PASS claimed); rerun must be completed before delivery",
+        "log": "/tmp/s7b-logs/post_errata_holdout2001.log (external, in-repo unprovable)",
+        "log_sha256": "03b7a3b0eeaba9269bac4fe221907f32fba93eaad56f034299851421ea6d889d",
+        "summary": {
+          "predictive_triggers": 3,
+          "predictive_accepted": 0,
+          "predictive_failed": 0,
+          "min_margin_m": 0.1086,
+          "min_margin_seed": 2244,
+          "accepted_seeds": [],
+          "base_red": [
+            2047,
+            2236
+          ]
+        },
+        "report_only_deferred_next_window": 3,
+        "guards": {
+          "status": "PASS 18/18",
+          "log": "/tmp/s7b-logs/post_errata_guards.log (external, in-repo unprovable)",
+          "log_sha256": "49873293569149de8c4c3f89cc01b5b2b3a5de8f1783ca8d372b9c21bba6a639",
+          "s7b0a_stripped_source_hash_recorded": "PASS 1/0 0.01s; S7B0A_STRIPPED_SOURCE_SHA256 unchanged cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0",
+          "s7b0a_source_identity_default_build": "PASS 1/0",
+          "s7b_m1_commit_amax_policy_source_guards": "PASS 1/0",
+          "s7b_m3_m4_protocol_conformance_source_guards": "PASS 1/0",
+          "source_scanners": [
+            "p31_slot_layer_is_gone",
+            "p31_liveness_section_never_emits_events",
+            "p15_recorder_stays_out_of_the_decision_path",
+            "p15_full_time_source_is_the_stream_not_the_config_duration"
+          ],
+          "s7b0a_identity_fixtures": "8/8 PASS",
+          "s7b_legacy_reference_identity_matches_a777521": "PASS 1/0 40.45s",
+          "motion_metric_s3c_stream_fingerprint_guard": "PASS 1/0 45.60s"
+        },
+        "prior_production_record": "fce3de8 complete logged release default split (444 passed/1 historical holdout failure/20 ignored lib + integration defaults) remains production verification record; addendum 5 minimum profile = targeted post-errata rerun + source/strip/identity guards; full default split may be rerun if independent reviewer requires"
+      },
+      "signoffs": {
+        "a_window_cap_acknowledgements": {
+          "601_800": {
+            "accepted": 1,
+            "accepted_seed": 661,
+            "kind": "RestartPrep",
+            "failed": 1,
+            "thin_min_margin_m": 0.0481,
+            "old_cap": "0->1",
+            "status": "post-hoc registration; no longer independent acceptance confirmation"
+          },
+          "801_1000": {
+            "accepted": 1,
+            "accepted_seed": 923,
+            "kind": "OpenPlay",
+            "old_cap": "0->1",
+            "status": "post-hoc registration; no longer independent acceptance confirmation"
+          },
+          "1601_1800": {
+            "accepted": 1,
+            "accepted_seed": 1798,
+            "kind": "Loose",
+            "state": 2,
+            "old_cap": "0->1",
+            "status": "post-hoc registration; no longer independent acceptance confirmation"
+          },
+          "1001_1200": {
+            "accepted_old": 2,
+            "accepted_new": 0,
+            "cap_old": 2,
+            "cap_new": 0,
+            "status": "re-registered, not inherited"
+          },
+          "401_600": {
+            "cap": 3,
+            "accepted": 0,
+            "status": "unchanged"
+          },
+          "no_further_cap_raise_without_owner_ruling": true
+        },
+        "preview_fixture_ratification": {
+          "seed": 1569,
+          "fixture_horizon_s": 5400,
+          "criterion": "unchanged: 1.0s long-window RestartPrep preview sees negative-margin risk at decision boundary and same decision accepts a preregistered adjustment; production proj=0/sep_inf=0/min>0/rng_changes=0",
+          "context": "seed1113 lost its 1800s trigger; no qualifying 1800s RestartPrep accepted sample in allowed already-consumed ranges; 3201-4000 not reused; fixture-only, no prereg window/criterion change",
+          "strategy_correction": "pre-fix seed1113 strategy 9 target=None; seed1569 strategy 2; stale hold-adjustment wording removed",
+          "ratified": true,
+          "reviewer_alternative": "if independent reviewer objects to post-hoc horizon/seed, deterministic constructed preview fixture is accepted stronger alternative (supplement or replace)"
+        },
+        "ignored_deferral_waiver": {
+          "status": "accepted as coordinator-signed deferral under addendum 5 §5.3",
+          "omitted_test_count": 49,
+          "dossier": "notes/s7b-verification.md §8.3",
+          "pass_claimed_for_omitted_tests": false,
+          "residual_gap_and_followups_recorded": true,
+          "reviewer_follow_up": "if final independent reviewer requires core artifact-gate subset before ACCEPT, run it on clean committed HEAD with source-commit env vars and record it"
+        },
+        "base_exceptions_golden_phase1": {
+          "base_exceptions": "p16 provenance_carries_the_comparability_triple and p17a engine_source_fingerprint_covers_all_simulation_sources are pre-existing base-074760c source-list omissions of s7b0c_probe.rs; recorded exceptions, not fallback-caused reds and not relabeled passes",
+          "golden": "gm_canary_seeds remains expected red (S8b)",
+          "phase1": "original criterion satisfied: full-stream OpenPlay seed 923 + full-stream RestartPrep 1569/1996, safety/zero-RNG; constructed RestartPrep retained and constructed OpenPlay added; no 3-RestartPrep criterion errata invoked"
+        }
+      },
+      "records": {
+        "original_stop_record_sha256": "45c6364855ade2f2b3999fd7b21ed980ae6d74635d470636b29a026e7284a7f3",
+        "l2_seed298_stop_record": "notes/s7b-l2-seed298-stop.md",
+        "l2_seed298_stop_record_sha256": "d6a7410959ed195e4abc2d484e131cb9b8cb6c561d406b4f2f9ecd0fe22ee4d4",
+        "addendum5_sha256": "239c6c533897ca3a7b0aaafc8ff63d4a62bb629f237723f42bb2abf68ccfa7b3",
+        "new_stop_errata_record": "notes/s7b-add4-holdout2001-stop-errata.md",
+        "new_stop_errata_sha256": "a78799be458b8e6f9cebe074dc2c518284aa03f6fd1bdaff979ed0a4e3991607",
+        "addendum4_preserved": true,
+        "l2_stale_line_fix": "s7b.addendum4.coverage.l2_seed298 corrected from pending to final 300-seed PASS reading; historical addendum4 status preserved",
+        "evidence_to_commit_mapping": {
+          "676a252": "Continuous ShotSetup heading anchor production fix + fixtures/source guard",
+          "a2801d1": "NB1-NB3 test-only cleanups / explicit M1 opt-out guards",
+          "fce3de8": "S3C/A/L2/fixture/observation/p15/realism/JSON re-anchor",
+          "619a96a": "addendum-4 verification/decision/STOP/L2 records/tasks",
+          "2a45acb": "signed addendum 5 (records b1ab15a)",
+          "fceceee": "test-only re-scope of historical holdout test",
+          "post_errata_docs_commit": "addendum-5 errata, verification §12, JSON addendum5, decision §6, tasks 6.40, MF-1-MF-4 closure (hash reported in final delivery report)"
+        },
+        "mf_closure": "MF-1 stripped hash (fce3de8 + fceceee rerun cec27881.../prefix 4b5f2747...); MF-2 JSON line2065 L2 pending->PASS + addendum5 added/preserved addendum4 + verification §12/§10 stale/malformed fixes; MF-3 addendum5/STOP/L2/errata hashes preserved/recorded + evidence-to-commit map; MF-4 prior fce3de8 production split retained + addendum5 minimum profile (targeted PASS + 18/18 guards)",
+        "verification_note_final_hash": "reported in final delivery report",
+        "decision_note_final_hash": "reported in final delivery report"
+      },
+      "non_claims": [
+        "no Stage-2 or mechanism pass",
+        "no selection/terminal/non-inferiority claim",
+        "no S6/S8/S9/6.29 progress",
+        "no threshold/seed/window/constant change",
+        "no golden acceptance / MODEL_VERSION / L1 / benchmark change",
+        "no viewer change; engine-only",
+        "no push; local commits only",
+        "no rerun of one-time Stage-2 confirmation, no 2001-2600 selection/tuning reuse, no 3201-4000 reuse",
+        "fallback not delivered until fresh independent review of final tree (including 676a252 and fceceee) ACCEPTs"
+      ]
     }
   }
 }

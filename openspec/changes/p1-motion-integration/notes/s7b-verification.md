@@ -1,12 +1,16 @@
-# S7b-protocol-only fallback — implementation and verification record (addendum 4 final tree)
+# S7b-protocol-only fallback — implementation and verification record (addendum 4 final tree; addendum 5 test-only re-scope)
 
 Date: 2026-12-15. Base: `074760c` + fallback addendum-1 commit `aeb5408` (S7a intact).
-Worktree: `/root/code/pitchcraft-s7b-protocol`; branch `s7b-protocol/2026-12-14`; local commits
-only, not pushed. Status: **STOP / not delivered** — final-tree verification found a
-hard-gate failure in Stage-2 holdout 2001–2600 (`s7b-add4-holdout2001-stop.md`); under
-addendum 4 §5.2 any hard-gate failure is STOP. No threshold/seed/window/test/waiver change. This record claims no
-mechanism pass, selection, terminal, non-inferiority, S6/S8/S9/6.29 progress, golden
-acceptance, L1/benchmark change, or `MODEL_VERSION` change.
+Worktree: `/root/code/pitchcraft-s7b-protocol`; branch `s7b-protocol/2026-12-14`; committed locally; pushed to origin at user request for handoff (2026-12-15). Status: **not delivered — addendum 5 post-errata test-only re-scope; fresh
+independent review pending**. The addendum-4 final-tree release record on code commit
+`fce3de8` remains the production verification record. Its Stage-2 holdout 2001–2600 failure
+(`notes/s7b-add4-holdout2001-stop.md`, historical STOP under addendum 4 §5.2) is reclassified
+by signed addendum 5 as a historical Stage-2 acceptance/coverage-criterion failure (NOT MET),
+not a physical safety failure; no Stage-2/mechanism-pass claim is made. Test-only commit
+`fceceee` re-scoped only that historical assertion; the production prefix is byte-identical to
+`fce3de8` and the stripped hash is unchanged; the post-errata source/strip/identity guards PASS (§12); the post-errata safety-only holdout rerun was interrupted at seed 2571/600 during the handoff stop (INCOMPLETE; no PASS claimed) and must be completed before delivery (§12). No threshold/seed/window/other-test/waiver change. This record claims no mechanism
+pass, selection, terminal, non-inferiority, S6/S8/S9/6.29 progress, golden acceptance,
+L1/benchmark change, or `MODEL_VERSION` change.
 
 ## 0. Controlling documents and STOP records
 
@@ -22,15 +26,25 @@ acceptance, L1/benchmark change, or `MODEL_VERSION` change.
   `b9d2cbf65166ae51cbca74f6270dc6c5502e56267d5915a1c2f94e64dc05bb56`): Continuous
   ShotSetup entry/drive→window heading anchor, L2 seed 298, Phase-1/preview fixture coverage,
   NB1–NB3 cleanups, and final-tree verification profile.
+- **Owner addendum 5** `notes/s7b-protocol-owner-addendum-5.md` (commit `2a45acb`, records
+  commit `b1ab15a`, sha256
+  `239c6c533897ca3a7b0aaafc8ff63d4a62bb629f237723f42bb2abf68ccfa7b3`): historical S4.1R
+  Stage-2 holdout coverage re-scope (test-only), sign-offs, post-errata profile, review
+  requirement. It does not edit the original STOP record, frozen prereg bytes, or addenda 1–4.
 - STOP results-path errata `notes/s7b-v16.1a-pilot-stopped-errata.md` (sha256
   `b6c491bef4e2739680d0af54cda1dc658237ce0bc3b34b687aba484597398f93`): corrects the frozen
   STOP record's typo `notes/probes/s7b-v16-results/` → `notes/probes/s7b0-v16-results/`; STOP
   bytes (`090b7dac…`) unchanged.
-- In-repo addendum-4 holdout STOP record `notes/s7b-add4-holdout2001-stop.md` (Stage-2
-  holdout 2001–2600 `predictive_accepted=0` hard-gate failure; overall STOP, not delivered).
-- In-repo L2 seed-298 STOP record `notes/s7b-l2-seed298-stop.md` (pre-fix failure,
-  addendum-4 resolution, post-fix tests; L2 300-seed PASS; linked to overall STOP). External root-cause analysis
-  `/tmp/s7b-l2-reds-analysis.md` and external debug logs are marked 本仓内不可自证.
+- In-repo addendum-4 holdout STOP record `notes/s7b-add4-holdout2001-stop.md` (sha256
+  `45c6364855ade2f2b3999fd7b21ed980ae6d74635d470636b29a026e7284a7f3`; historical Stage-2
+  holdout 2001–2600 `predictive_accepted=0` hard-gate STOP, **not rewritten**). Under
+  addendum 5 its disposition is superseded by the new errata
+  `notes/s7b-add4-holdout2001-stop-errata.md` (sha256 `a78799be458b8e6f9cebe074dc2c518284aa03f6fd1bdaff979ed0a4e3991607`).
+- In-repo L2 seed-298 STOP record `notes/s7b-l2-seed298-stop.md` (sha256
+  `d6a7410959ed195e4abc2d484e131cb9b8cb6c561d406b4f2f9ecd0fe22ee4d4`; pre-fix failure,
+  addendum-4 resolution, post-fix tests; final 300-seed L2 PASS; linked to overall status).
+  External root-cause analysis `/tmp/s7b-l2-reds-analysis.md` and external debug logs are
+  marked 本仓内不可自证.
 - v16.1a pilot STOP docs (`s7b-v16.1a-pilot-stopped.md/-analysis.md/-analysis.json`) are the
   frozen records copied from records commit `92cfd3e`; not edited.
 
@@ -92,16 +106,29 @@ constant change; no v16.1 stage seeds (`6841–6843` etc.) and no reuse of 3201�
 - `fce3de8` — `chore(s7b): re-anchor S3C/A/L2/fixtures/JSON after addendum 4 heading fix`
   (`engine/src/lib.rs`, `observation.rs`, `p15_behavior_observation.rs`, `realism.rs`,
   `c1a-slice-streams.json`; no production code change).
-- Follow-up docs commit(s) after `fce3de8` contain this verification record, decision record,
-  STOP/errata records, L2 seed298 record, tasks 6.40 and final JSON status; their hash is
-  reported in the final delivery report.
-- Rollback: revert `676a252..fce3de8` plus docs commit(s) → `ba460a7` (fallback addendum-4
-  ruling; S7a intact). Revert the entire fallback change unit (all fallback commits after
-  `aeb5408`, including earlier protocol/M1–M5/re-anchor commits, this addendum-4 increment and
-  docs) → base `aeb5408`/`074760c` with S7a intact.
+- `619a96a` — `docs(s7b): record addendum 4 final-tree verification and holdout 2001-2600 STOP`
+  (addendum-4 verification/decision/STOP/L2 records, JSON and tasks; production code unchanged).
+- `2a45acb` — `docs(s7b): sign fallback addendum 5 (historical Stage-2 coverage rescope + sign-offs)`
+  (addendum-5 file only; records commit `b1ab15a`; sha256 `239c6c…`).
+- `fceceee` — `test(s7b): re-scope historical Stage-2 holdout to safety/base-red regression (addendum 5)`
+  (`engine/src/lib.rs` only, 32 insertions/13 deletions; diff entirely inside
+  `#[cfg(test)] mod tests {`; removes only the hard `s.predictive_accepted > 0` assertion,
+  updates the test doc comment, and adds the report-only derived deferred count to the SUMMARY
+  coverage; production prefix sha256 `4b5f2747…` is byte-identical to `fce3de8`; stripped hash
+  `cec27881…` unchanged).
+- Post-errata docs commit (this record + §12, new STOP errata, decision/JSON/tasks updates,
+  MF closure): hash reported in the final delivery report.
+- Rollback units:
+  - Revert `619a96a..post-errata-docs` (addendum-5 sign, test-only re-scope and docs) →
+    `619a96a` (addendum-4 STOP record state; production code at `fce3de8`).
+  - Revert `676a252..post-errata-docs` (the addendum-4 + addendum-5 increment) → `ba460a7`
+    (fallback addendum-4 ruling docs; S7a intact).
+  - Revert the entire fallback change unit (all fallback commits after `aeb5408`, including
+    earlier protocol/M1–M5/re-anchor commits, addenda 4–5, test-only re-scope and docs) →
+    base `aeb5408`/`074760c` with S7a intact.
 
-Reverting the fallback change unit returns to `aeb5408`/`074760c` with S7a intact;
-`notes/s7b-prereg.md` and frozen legacy-reference constants are untouched.
+`notes/s7b-prereg.md`, frozen prereg bytes (`s4.1R-stage2-base-red-holdout-prereg.md`), and
+frozen legacy-reference constants are untouched.
 
 ## 2. Identity, re-anchored pins, source hash
 
@@ -115,7 +142,8 @@ also PASS inside `/tmp/s7b-logs/final_lib_remaining2.log` at final code commit `
 The test asserts the independently frozen 8-seed legacy decision-RNG SHAs (`S3C_LEGACY_REF_RNG_SHA256`)
 and legacy streams remain exact; no legacy-reference constant changed. Legacy-reference constants
 `S3C_LEGACY_REF_STREAM_SHA256/COUNTS`, `S3C_LEGACY_REF_RNG_SHA256`,
-`S7B0A_LEGACY_REF_SEED42/401_*` untouched.
+`S7B0A_LEGACY_REF_SEED42/401_*` untouched. Post-errata guard rerun on test-only commit
+`fceceee` PASS 1/0 in 40.45s (`/tmp/s7b-logs/post_errata_guards.log`; §12).
 
 ### 2.2 S3C 8-seed default-stream re-anchor (heading-fixed stream)
 
@@ -152,7 +180,10 @@ production heading anchor, NB2 policy plumbing, and NB3 comment cleanup.
 `s7b0a_stripped_source_hash_recorded` PASS (log
 `/tmp/s7b-logs/final_s7b0a_stripped_source_hash_recorded.log`; PASS 1/0 in 0.03s; final
 constant `cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0`). Note this
-constant is supplementary; behavior pins above are authoritative.
+constant is supplementary; behavior pins above are authoritative. Post-errata `fceceee` rerun
+`s7b0a_stripped_source_hash_recorded` PASS 1/0 in 0.01s with the same constant; production
+prefix sha256 `4b5f2747510cd8f6fddeb8495589bc0608057fe24b58757780c25702b5ebe764` is
+byte-identical to `fce3de8` (`/tmp/s7b-logs/post_errata_guards.log`; §12).
 
 ## 3. Protocol / motion gates and source guards
 
@@ -220,12 +251,20 @@ the pre-heading `accepted=2`); 601/801/1601 caps 0→1 are explicit post-hoc reg
   min_margin_m=0.1395 min_margin_seed=1999`; seed 1996 (state4, first_t=first_accepted_t=3644.0,
   pair(1,5), margin −0.0873m, min +0.2961m, accepted_by_state[4]=1, proj=0/sep_inf=0);
   0/200 safety gates met.
-- **2001–2600 FAIL (hard-gate STOP)**: see `notes/s7b-add4-holdout2001-stop.md` and §9. Summary
+- **2001–2600 historical FAIL, reclassified by addendum 5**: on `fce3de8` the test failed
+  (`FAILED 0 passed / 1 failed`, 4386.80s; `/tmp/s7b-logs/final_holdout2001.log`; original
+  STOP record `notes/s7b-add4-holdout2001-stop.md`, sha256 `45c63648…`). Summary
   `predictive_triggers=3 predictive_accepted=0 predictive_failed=0 min_margin_m=0.1086
   min_margin_seed=2244 accepted_seeds=[] base_red=[2047,2236]`; global safety and base-red
-  greenness pass, Stage-2 `accepted>0` fails, all triggers deferred state-4 risks. Log
-  `/tmp/s7b-logs/final_holdout2001.log` (4386.80s, 0 passed/1 failed). Under addendum 4 §5.2
-  this is STOP; no waiver/seed/threshold/test change.
+  greenness passed, and the only failing hard assertion was the historical Stage-2 criterion
+  `s.predictive_accepted > 0`; all triggers were state-4 deferred next-window risks
+  (2020/2365/2519), and pre-heading accepted seeds 2014/2301/2417 have `triggers=0` on the
+  heading-fixed stream. Under addendum 4 §5.2 this was STOP. Addendum 5 §1–§4 reclassifies it
+  as a historical Stage-2 acceptance/coverage-criterion failure (NOT MET), not a physical
+  safety failure; test-only commit `fceceee` re-scopes this assertion (no production change;
+  production prefix identical to `fce3de8`; stripped hash unchanged); the post-errata
+  guards PASS and the safety-only holdout rerun (INCOMPLETE, interrupted at seed 2571/600) are in §12. No Stage-2/mechanism-pass claim; no
+  confirmation rerun, tuning, or 2001–2600 reuse occurred.
 
 ## 5. Full 300-seed L2 and report-only keeper/deep-shot metrics
 
@@ -394,8 +433,10 @@ prefix/full seed-298 regressions PASS (`shots=24 max_keeper_goal_dist_m=8.9251` 
 
 ### 8.1 Complete final-tree release default suite
 
-Complete final-tree release default suite run as a **complete logged split** on code commit
-`fce3de8` (final code binaries; debug profile separate in §8.2):
+Prior final-tree release default suite run as a **complete logged split** on production code
+commit `fce3de8` (final code binaries; debug profile separate in §8.2). This remains the
+production verification record under addendum 5 §6; the only later code change is the
+test-only re-scope in `fceceee`, whose minimum post-errata profile is in §12:
 
 - **Lib default tests** (expected 445 non-ignored + 20 ignored = 465):
   - `/tmp/s7b-logs/final_lib_default.log` — 230 passed / 0 failed (segment restarted after
@@ -405,10 +446,11 @@ Complete final-tree release default suite run as a **complete logged split** on 
   - `/tmp/s7b-logs/final_lib_remaining2.log` — **119 passed / 0 failed / 20 ignored** in
     3115.99s (completed segment).
   - `/tmp/s7b-logs/final_holdout2001.log` — `tests::s4_1r_stage2_base_red_holdout_2001_2600`
-    run separately as **FAILED 0 passed / 1 failed** in 4386.80s (see §4/§9 STOP).
+    run separately as historical **FAILED 0 passed / 1 failed** in 4386.80s on `fce3de8`
+    (see §4/§9; reclassified under addendum 5; post-errata rerun INCOMPLETE in §12).
   - Unique union across segments covers all 445 default lib tests: **444 passed**
     (including the 2 should-panic tests, rerun harmlessly in overlapping resume segments) and
-    **1 failed** (holdout 2001–2600); 20 ignored. No other lib failure.
+    **1 historical failed** (holdout 2001–2600); 20 ignored. No other lib failure.
 - **Integration defaults** (release final binaries):
   - p15: PASS 12 passed / 0 failed / 2 ignored, 1542.91s
   - p16: 34 passed / 1 failed (base exception `provenance_carries_the_comparability_triple`) /
@@ -420,8 +462,10 @@ Complete final-tree release default suite run as a **complete logged split** on 
   - p124: PASS 36 passed / 0 failed / 2 ignored, 3640.47s
   - realism: 7 passed / 1 failed (expected golden `gm_canary_seeds`) / 11 ignored, 3119.44s
     (includes full 300-seed L2).
-- Failure set: **new hard-gate STOP** holdout 2001–2600; expected golden `gm_canary_seeds`;
-  base p16/p17a provenance exceptions. No test was skipped/waived to hide a failure.
+- Failure set in this prior `fce3de8` production record: historical hard-gate STOP holdout
+  2001–2600 (now reclassified by addendum 5; post-errata targeted rerun INCOMPLETE in §12);
+  expected golden `gm_canary_seeds`; base p16/p17a provenance exceptions. No test was
+  skipped/waived to hide a failure.
 
 ### 8.2 Final-tree debug subset (profile waiver; not the literal debug full gate)
 
@@ -449,9 +493,13 @@ behavior branch in `engine/src` (`grep -RIn "cfg(debug\|debug_assertions" engine
 **Exact progress**: no full `--ignored` suite was run (runtime/scope; artifact gates require
 clean committed HEAD plus P124/P16/P17B_SOURCE_COMMIT and write ignored artifacts). Ran the
 required report-only `tests::s7b_l1_shot_distribution_paired_report` (result in §7) and the
-non-ignored qualified `motion::metric::tests::s3c_stream_fingerprint_guard` (§8.2). All other
-ignored tests are deferred below for a coordinator-signed waiver; default gates are covered
-by §8.1 and §7. Exact omitted set (gitignored artifact gates and diagnostic/statistical scans):
+non-ignored qualified `motion::metric::tests::s3c_stream_fingerprint_guard` (§8.2; also
+rerun PASS on `fceceee` in §12). All other ignored tests are deferred below; **addendum 5
+§5.3 accepts this enumerated 49-test deferral dossier as a coordinator-signed waiver**. No
+PASS is claimed for omitted tests; the residual artifact-gate gap and follow-ups are recorded.
+If the final independent reviewer requires the core artifact-gate subset before ACCEPT, run
+it on the clean committed HEAD with the source-commit env vars and record it. Default gates
+are covered by §8.1 and §7. Exact omitted set (gitignored artifact gates and diagnostic/statistical scans):
 
 - Lib (`engine/src/lib.rs` / `motion.rs` / `s7b0c_probe.rs`) ignored tests omitted (19):
   `motion::metric::tests::s5a_stream_fingerprint_guard`;
@@ -503,45 +551,60 @@ No artifact directories were written; default gates and report-only runs are rec
   golden acceptance/`MODEL_VERSION` change).
 - p16 `provenance_carries_the_comparability_triple` and p17a
   `engine_source_fingerprint_covers_all_simulation_sources`: pre-existing base `074760c`
-  source-list omission of `s7b0c_probe.rs`; not introduced by fallback.
-- **Hard-gate STOP — Stage-2 holdout 2001–2600**: `tests::s4_1r_stage2_base_red_holdout_2001_2600`
-  **FAILED** (4386.80s; `/tmp/s7b-logs/final_holdout2001.log`):
+  source-list omission of `s7b0c_probe.rs`; not introduced by fallback and not relabeled
+  passes (recorded base exceptions accepted by addendum 5 §5.4).
+- **Historical addendum-4 STOP — Stage-2 holdout 2001–2600**: on `fce3de8`,
+  `tests::s4_1r_stage2_base_red_holdout_2001_2600` **FAILED** (4386.80s;
+  `/tmp/s7b-logs/final_holdout2001.log`, sha256 `98d02779…`):
   `predictive_triggers=3 predictive_accepted=0 predictive_failed=0 min_margin_m=0.1086
   min_margin_seed=2244 accepted_seeds=[] base_red=[2047,2236]`. Global safety gates
-  (0/600 proj/sep_inf, min>-1e-9) and base-red greenness passed, but the pre-registered
-  Stage-2 efficacy assertion `accepted > 0` failed; all three triggers (2020/2365/2519,
-  state4) were deferred next-window risks. Pre-heading accepted seeds 2014/2301/2417 are gone
-  on the heading-fixed stream. Recorded in `notes/s7b-add4-holdout2001-stop.md`.
-- **STOP status**: STOP under addendum 4 §5.2 (“Any hard-gate failure is STOP”). No threshold,
-  seed, window, test, waiver, golden, or mechanism change is made or authorized; S7b-protocol-only
-  fallback is **not delivered** and returns for an owner decision / fresh review after ruling.
+  (0/600 proj/sep_inf, min>-1e-9, physical d≥2.2m) and base-red greenness passed; the only
+  failing assertion was the historical Stage-2 criterion `s.predictive_accepted > 0`; all
+  three triggers (2020/2365/2519, state4 RestartPrep) were deferred next-window risks
+  (`phase1_risk=0`, `corner=0`). Pre-heading accepted seeds 2014/2301/2417 have `triggers=0`
+  on the heading-fixed stream. Original STOP record
+  `notes/s7b-add4-holdout2001-stop.md` (sha256 `45c63648…`) remains unchanged.
+- **Addendum-5 disposition and status**: addendum 5 (`2a45acb`, sha256 `239c6c…`) reclassifies
+  the failure as a historical Stage-2 acceptance/coverage-criterion failure (NOT MET), not a
+  physical safety failure, explicitly records the coverage loss, and authorizes only a
+  test-only re-scope (`fceceee`) of this historical test; no Stage-2/mechanism-pass claim is
+  made. Original addendum-4 STOP disposition is historical and superseded by addendum 5; no
+  threshold, seed, window, other test, predictive logic, golden, or mechanism change is made
+  or authorized. Post-errata guards PASS; the targeted safety-only holdout rerun is INCOMPLETE (interrupted at seed 2571/600, no PASS claimed) and is in §12. S7b
+  fallback remains **not delivered** pending fresh independent review of the final tree
+  (including `676a252` and `fceceee`) ACCEPTing.
 
-### 9.1 Round-2 must-fix findings MF-1–MF-4 closure
+### 9.1 Round-2 must-fix findings MF-1–MF-4 closure (evidence-to-commit mapped)
 
 - **MF-1 (stripped source hash stale)**: final stripped hash updated to
-  `cec27881…a3d0` in `fce3de8`; `s7b0a_stripped_source_hash_recorded` PASS final log
-  (`final_s7b0a_stripped_source_hash_recorded.log`) and proven by independent NUL-joined
-  strip script; no false “recorded” claim remains.
-- **MF-2 (JSON/note stale)**: `c1a-slice-streams.json` updated with final S3C/seed401/addendum4
-  coverage/status; verification note rewritten with final counters, A re-registration
-  (1001–1200 accepted=0), L2 report metrics, scans and logs. All stale pre-fix statements removed.
-- **MF-3 (M6/M7 records uncommitted/corrected)**: decision record, STOP results-path errata,
-  in-repo L2 seed-298 record, new holdout-2001 STOP record and tasks 6.40 are committed here
-  with actual hashes/evidence; false completion claims corrected.
-- **MF-4 (final-tree verification profile)**: complete logged release default split
-  (444/445 lib pass with the holdout STOP; all 7 integration defaults recorded), final debug
-  subset 20/20 + changed-path debug tests, qualified S3C guard 1/0, all p15/p16/p124/p17a/
-  p17b/p18 results, L1 paired report-only, holdouts, and enumerated ignored-gate deferral
-  dossier recorded; only failures = holdout STOP + expected golden + base p16/p17a exceptions.
+  `cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0` in `fce3de8`;
+  `s7b0a_stripped_source_hash_recorded` PASS in prior final log and post-errata `fceceee`
+  rerun (0.01s, `/tmp/s7b-logs/post_errata_guards.log`, sha256 `49873293…`), independently
+  reproduced by the NUL-joined strip script; production prefix byte-identical to `fce3de8`.
+  Closed in test-only commit `fceceee` + post-errata docs commit.
+- **MF-2 (JSON/note stale)**: `c1a-slice-streams.json` line 2065 stale “L2 pending” corrected
+  to the final L2 PASS reading; `s7b.addendum5` added while historical `s7b.addendum4` is
+  preserved; verification note §12 added and its malformed §10 line/stale STOP claims fixed;
+  all stale pre-fix statements replaced. Closed in post-errata docs commit.
+- **MF-3 (records/hashes/evidence-to-commit)**: addendum-5 signed commit `2a45acb` (records
+  `b1ab15a`), original STOP record `45c63648…`, L2 record `d6a74109…`, new STOP errata
+  `a78799be458b8e6f9cebe074dc2c518284aa03f6fd1bdaff979ed0a4e3991607`, test-only commit `fceceee`, and evidence-to-commit mapping in §12.6 are
+  recorded; original STOP bytes are not rewritten. Closed in post-errata docs commit.
+- **MF-4 (final-tree verification profile)**: prior `fce3de8` complete logged release default
+  split (444 passed / 1 historical holdout failure / 20 ignored; all integration defaults),
+  debug subset 20/20 + changed-path debug tests, qualified S3C guard 1/0, all
+  p15/p16/p124/p17a/p17b/p18 results, L1 paired report-only, holdouts, and enumerated
+  ignored-gate deferral dossier remain recorded; addendum 5 §6 sets the post-errata minimum
+  profile = targeted `fceceee` holdout rerun (INCOMPLETE, interrupted at seed 2571/600) + source/strip/identity guards (18/18 PASS in §12; the holdout rerun must be completed; full default split available if the reviewer requires). Only other reds remain expected
+  golden + base p16/p17a exceptions. Closed in post-errata docs commit.
 
 ## 10. Logs and reproducible commands / hashes
 
-All `/tmp/s7b-logs/` paths are external (本仓内不可自证) unless archived in-repo below.
-Key final logs archived in `notes/s7b-add4-logs/` (if present) or reproducible with the exact
-commands and hashes listed in §8/§10. `All logs are external `/tmp/s7b-logs/` artifacts (本仓内不可自证); reproducible commands are
-the release debug/release test binaries from final code commit `fce3de8` with cargo test
-`--release`/debug, exact test names, and `--ignored`/`--nocapture` as shown above. SHA-256
-final-tree logs:
+All `/tmp/s7b-logs/` paths are external (本仓内不可自证). The prior final-tree logs below
+were produced from production code commit `fce3de8` using the release (or debug where noted)
+test binaries, exact test names, and `--release`/`--debug`/`--exact`/`--ignored`/`--nocapture`
+as shown above; the post-errata logs in §12 were produced from test-only commit `fceceee` in
+the same way. SHA-256 final-tree logs:
 
 | log | sha256 |
 |---|---|
@@ -566,6 +629,8 @@ final-tree logs:
 | final_s7b_m3_m4_protocol_conformance_source_guards.log | `4fa7f9feef73cd0f80f0058039fba0668549ddcb7a680fd54db565e91968a328` |
 | final_l1_paired.log | `7af746f7f84b6956279aa703910903730ef4d9c189a8438bfd983556eb923b31` |
 | final_p31_liveness.log | `e66a552f1a5d85b7912be59d76cf40901bb4ffbd2cad05f4fe03bed084fbe538` |
+| post_errata_holdout2001.log | `03b7a3b0eeaba9269bac4fe221907f32fba93eaad56f034299851421ea6d889d` |
+| post_errata_guards.log | `49873293569149de8c4c3f89cc01b5b2b3a5de8f1783ca8d372b9c21bba6a639` |
 
 Key scan/support logs:
 `add4_pins.log 27f10a8e08ff5ee647317abc9b2f3d18a637efca4a51228ad235c0eb3eb1b35f`;
@@ -603,8 +668,211 @@ Preview scans: `1_100 fb504e825e778f29f7430cb7752bca6c12fb55a960e7876e627bd2595d
 
 ## 11. Non-claims and residual notes
 
-No mechanism pass, no selection/extension/terminal/non-inferiority claim, no S6/S8/S9/6.29
-progress, no golden acceptance, no L1 baseline/benchmark/`MODEL_VERSION` change, no viewer
-change. Pre-existing separation horizon behavior (`closest_approach_sq`/`separation_horizon`)
-is disclosed residual, not patched. The fallback remains not delivered until a fresh
-independent review ACCEPTs.
+No Stage-2 or mechanism pass, no selection/extension/terminal/non-inferiority claim, no
+S6/S8/S9/6.29 progress, no golden acceptance, no L1 baseline/benchmark/`MODEL_VERSION`
+change, no viewer change. Pre-existing separation horizon behavior
+(`closest_approach_sq`/`separation_horizon`) is disclosed residual, not patched. The
+historical Stage-2 acceptance coverage loss on 2001–2600 is explicit and is not restored by
+acceptance exercised in other windows/fixtures. The original addendum-4 STOP record remains
+historical; its disposition is superseded by addendum 5 (§12). The fallback remains not
+delivered until a fresh independent review of the final tree (including `676a252` and
+`fceceee`) ACCEPTs.
+
+## 12. Addendum 5: historical Stage-2 holdout reclassification, test-only re-scope, and post-errata verification
+
+### 12.1 Controlling ruling and historical status
+
+Signed owner addendum 5 `notes/s7b-protocol-owner-addendum-5.md` (commit `2a45acb`, records
+commit `b1ab15a`, sha256
+`239c6c533897ca3a7b0aaafc8ff63d4a62bb629f237723f42bb2abf68ccfa7b3`) is the controlling ruling
+for this section. It does not edit the original owner artifact (`245eb806…5c29f`), addenda 1–4,
+frozen prereg bytes (`notes/s4.1R-stage2-base-red-holdout-prereg.md`, sha256
+`dc39232ca09e672f3afe13af4f11023b1196e305d15f53b04590f666ae5d2f77`), or the original STOP
+record `notes/s7b-add4-holdout2001-stop.md` (sha256
+`45c6364855ade2f2b3999fd7b21ed980ae6d74635d470636b29a026e7284a7f3`). That STOP record remains
+a historical record; only its disposition is superseded by the new errata
+`notes/s7b-add4-holdout2001-stop-errata.md` (sha256 `a78799be458b8e6f9cebe074dc2c518284aa03f6fd1bdaff979ed0a4e3991607`).
+
+The 2026-12-09 S4.1R Stage-2 prereg was a one-time confirmation on frozen tree `lib.rs`
+sha256 `8f38dcd4…`; it failed on its own frozen tree (seed 2047 remained red, triggers=0) and
+directed rollback of S4 to `7c452ab`, with no rerun, tuning, or expansion
+(`notes/s4.1R-stage2-base-red-holdout-prereg.md:4-5,62-72,78-116`). That historical failure
+and rollback remain facts. The final-tree run on `fce3de8` is a carried-forward
+default-suite regression, not a rerun of that confirmation; no Stage-2 pass or
+mechanism-activation claim is made. The 1801–2000 S4.1R window already follows the same
+safety-only regression convention.
+
+### 12.2 Failure classification and explicit coverage loss
+
+On final code commit `fce3de8`, `tests::s4_1r_stage2_base_red_holdout_2001_2600` failed
+(`FAILED 0 passed / 1 failed` in 4386.80s; `/tmp/s7b-logs/final_holdout2001.log`, 本仓内不可自证; sha256 `98d027790d57a245cc093bd536464c0923ce3d53becd5f7deba30e33482afcee`). The only
+failing assertion was the historical Stage-2 criterion `s.predictive_accepted > 0`
+(`engine/src/lib.rs:33380-33383` at `fce3de8`). All physical/safety gates and base-red checks
+passed: `proj=0/600`, `sep_infeasible=0/600`, `min_margin_m=0.108638593` @seed 2244
+(`below_5cm=0/600`), base-red `[2047, 2236]` green, `predictive_failed=0`, and no base-green
+misacceptance.
+
+The three predictive triggers were all state-4 RestartPrep `deferred_next_window` cases:
+seed 2020 (`first_t=4303.0`, `model_checks=1`, `model_mismatches=0`), seed 2365
+(`first_t=4398.5`, `model_checks=0`, `model_mismatches=0`), and seed 2519
+(`first_t=4122.5`, `model_checks=0`, `model_mismatches=0`); all had
+`deferred_next_window=1`, `triggers_phase1_risk=0`, `triggers_corner=0`, `accepted=0`, and
+`accepted_seeds=[]`. Under `restart_prep_predictive_adjust` this is correct by design:
+non-Corner RestartPrep next-window-only risks are deferred before candidate generation. This
+is a **historical mechanism-activation/coverage-criterion failure, not a physical safety
+failure**. On the pre-heading stream (external `/tmp/s7b-logs/holdout2001_rel.log`, 本仓内不可自证; sha256 `2dd39c094b99361cbf2b77acb23148ef5ef06923d75c100c6c6e112783f5d6cb`) the same test
+had 6 triggers / 3 accepted (2014 and 2301 OpenPlay phase-1 risk; 2417 RestartPrep phase-2
+risk). The addendum-4 heading anchor re-anchored the stream; those three seeds now have
+`triggers=0`, leaving only the three deferred RestartPrep next-window cases. No S7b change
+touched the predictive preview/deferral/candidate logic.
+
+**Explicit coverage loss:** the historical Stage-2 acceptance criterion on 2001–2600 is NOT
+MET (`predictive_triggers=3`, `predictive_accepted=0`, `predictive_failed=0`, deferred count
+3, `accepted_seeds=[]`; pre-heading accepted seeds 2014/2301/2417 have `triggers=0`).
+Acceptance remains exercised on other windows/fixtures for implementation verification only
+(A windows accepted seeds 661/923/1798, holdout 1801–2000 seed 1996, Phase-1 full-stream
+samples 923/1569/1996, constructed OpenPlay/RestartPrep tests); none restores 2001–2600
+acceptance coverage or constitutes a Stage-2/mechanism pass.
+Post-errata verification (see §12.4): guards 18/18 PASS; safety-only holdout rerun INCOMPLETE (interrupted at seed 2571/600; no PASS claimed).
+
+### 12.3 Test-only re-scope commit `fceceee`
+
+Commit `fceceee0dfb82f72d246576a7145475cafabd5dd` (`test(s7b): re-scope historical Stage-2
+holdout to safety/base-red regression (addendum 5)`) changes only `engine/src/lib.rs`
+(32 insertions / 13 deletions):
+
+- Removed only the hard assertion `s.predictive_accepted > 0` (the line-33380 assertion at
+  `fce3de8`), and updated the test doc comment to state the historical Stage-2 criterion is
+  NOT MET on the S7b stream, no Stage-2/mechanism-pass claim is made, and the test is a
+  safety/base-red regression only.
+- Kept hard and unchanged for all 600 seeds: `S41R_STAGE2_BASE_RED` non-empty and unchanged
+  `[2047, 2236]`; all global safety gates in `run_official_separation_window_impl`
+  (`proj=0`, `sep_inf=0`, `min_margin_m > -1e-9`, physical `d >= 2.2m`); base-red greenness
+  via the global gate; `predictive_failed == 0`; the accepted-seed misacceptance loop
+  (accepted only on base-red or first-trigger margin `< 0`); non-vacuity assertions; and the
+  default non-ignored 600-seed run.
+- Kept the SUMMARY print and added a report-only derived deferred count
+  (`predictive_triggers - predictive_accepted - predictive_failed`; each trigger resolves to
+  exactly one of accepted/failed/deferred). It prints
+  `[s4.1R-stage2 official 2001-2600 REPORT-ONLY] deferred_next_window=3 (historical Stage-2
+  accepted>0 criterion NOT MET on S7b stream)`. No other test, seed/window,
+  threshold/constant, production source, or predictive/deferral/candidate/acceptance code
+  changed.
+- Diff-scope proof: `git show --stat fceceee` touches only `engine/src/lib.rs`; the diff is
+  entirely inside `#[cfg(test)] mod tests {`. The production prefix (bytes before that
+  marker, offset 784344) is byte-identical to `fce3de8` with sha256
+  `4b5f2747510cd8f6fddeb8495589bc0608057fe24b58757780c25702b5ebe764` both before and after
+  (`engine/src/lib.rs` full sha256 `8503fb61…` at `fce3de8` → `0b0444bc…` at `fceceee`).
+  Stripped-source combined hash remains
+  `cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0`.
+
+### 12.4 Post-errata verification on `fceceee`
+
+Run on the committed test-only HEAD `fceceee0dfb82f72d246576a7145475cafabd5dd` (clean tree,
+release profile):
+
+- `cargo test --release --lib tests::s4_1r_stage2_base_red_holdout_2001_2600 -- --exact
+  --nocapture` (safety-only regression, not a confirmation rerun): **INCOMPLETE — interrupted
+  for handoff at seed 2571/600** (571 SEED lines, seed 2001..2571; no SUMMARY and no test
+  result line; no PASS claimed). Log `/tmp/s7b-logs/post_errata_holdout2001.log`
+  (本仓内不可自证; sha256 `03b7a3b0eeaba9269bac4fe221907f32fba93eaad56f034299851421ea6d889d`). The rerun must be completed (all 600 seeds; release
+  `--exact --nocapture`) before delivery; the prior complete `fce3de8` holdout record remains
+  the last 600-seed holdout evidence (safety gates and base-red greenness passed; triggers=3
+  deferred, accepted=0).
+- Source/strip/identity guards: **18/18 PASS** in `/tmp/s7b-logs/post_errata_guards.log`
+  (本仓内不可自证; sha256
+  `49873293569149de8c4c3f89cc01b5b2b3a5de8f1783ca8d372b9c21bba6a639`): `s7b0a_stripped_source_hash_recorded`
+  PASS 1/0 0.01s with unchanged
+  `S7B0A_STRIPPED_SOURCE_SHA256=cec27881a388da69f35ff89a47b667610701708a52a4c6f4b174148fdcd1a3d0`;
+  `s7b0a_source_identity_default_build`; `s7b_m1_commit_amax_policy_source_guards`;
+  `s7b_m3_m4_protocol_conformance_source_guards`; `p31_slot_layer_is_gone`;
+  `p31_liveness_section_never_emits_events`; `p15_recorder_stays_out_of_the_decision_path`;
+  `p15_full_time_source_is_the_stream_not_the_config_duration`; all 8 `s7b0a_identity_*`
+  fixtures; `s7b_legacy_reference_identity_matches_a777521` PASS 1/0 40.45s; and
+  `motion::metric::tests::s3c_stream_fingerprint_guard` PASS 1/0 45.60s.
+- The prior `fce3de8` final-tree release default suite (§8.1) remains the production
+  verification record (444 passed / 1 historical holdout failure / 20 ignored; integration
+  defaults; p16/p17a base exceptions; expected golden). Under addendum 5 §6 this targeted
+  rerun plus source/strip/identity guards is the minimum profile; a full default split may be
+  rerun if the independent reviewer requires it.
+
+### 12.5 Additional addendum 5 sign-offs
+
+- **A-window post-hoc cap acknowledgements (explicit, non-silent):** 601–800 `accepted=1`
+  seed 661 (RestartPrep), `failed=1`, thin min `+0.0481m`, old cap `0→1`; 801–1000
+  `accepted=1` seed 923 (OpenPlay), old cap `0→1`; 1601–1800 `accepted=1` seed 1798 (Loose,
+  state 2), old cap `0→1`. These are acknowledged as post-hoc registrations; those windows no
+  longer count as independent acceptance confirmation. 1001–1200 is re-registered
+  `accepted=2→0`, cap `2→0` (not inherited); 401–600 cap 3 unchanged with accepted=0. No
+  further cap raise is permitted without a new owner ruling.
+- **Preview fixture ratification:** reselection of seed 1569 at the 5400s full-match fixture
+  horizon after seed 1113 lost its 1800s trigger is ratified under the unchanged criterion
+  (1.0s long-window RestartPrep preview sees a negative-margin risk at a decision boundary
+  and the same decision accepts a preregistered adjustment; production safety/zero RNG).
+  Recorded: no qualifying 1800s RestartPrep accepted sample in the allowed already-consumed
+  ranges; 3201–4000 not reused; fixture-only, no prereg window/criterion change; strategy
+  correction (pre-fix seed 1113 strategy 9 `target=None`; seed 1569 strategy 2); stale “hold
+  adjustment” wording removed. If the independent reviewer objects to the post-hoc
+  horizon/seed, a deterministic constructed preview fixture is the accepted stronger
+  alternative (supplement or replace).
+- **`--ignored` deferral waiver:** the full `--ignored` artifact-gate suite was not run; the
+  enumerated 49-test deferral dossier in §8.3 is accepted as a coordinator-signed deferral.
+  No PASS is claimed for omitted tests; residual artifact-gate gap and follow-ups are
+  recorded. If the final independent reviewer requires the core artifact-gate subset before
+  ACCEPT, run it on clean committed HEAD with the source-commit env vars and record it.
+- **Base exceptions, golden, Phase-1:** p16
+  `provenance_carries_the_comparability_triple` and p17a
+  `engine_source_fingerprint_covers_all_simulation_sources` are pre-existing base-`074760c`
+  source-list omissions of `s7b0c_probe.rs` (recorded exceptions, not fallback-caused reds
+  and not relabeled passes); golden `gm_canary_seeds` remains expected red (S8b); Phase-1
+  original criterion is satisfied (full-stream OpenPlay seed 923 + full-stream RestartPrep
+  1569/1996, safety/zero-RNG; constructed RestartPrep retained and constructed OpenPlay
+  added), so no 3-RestartPrep criterion errata is invoked.
+
+### 12.6 Records, hashes, evidence-to-commit mapping, and MF closure
+
+Record hashes (all in-repo unless marked external; this note/JSON/decision final hashes are
+reported in the final delivery report):
+
+| record | commit/status | sha256 |
+|---|---|---|
+| addendum 5 signed | `2a45acb` (records `b1ab15a`) | `239c6c533897ca3a7b0aaafc8ff63d4a62bb629f237723f42bb2abf68ccfa7b3` |
+| original addendum-4 holdout STOP record | `619a96a` / historical, unchanged | `45c6364855ade2f2b3999fd7b21ed980ae6d74635d470636b29a026e7284a7f3` |
+| original L2 seed-298 STOP record | final L2 PASS; unchanged | `d6a7410959ed195e4abc2d484e131cb9b8cb6c561d406b4f2f9ecd0fe22ee4d4` |
+| new addendum-4 STOP errata (`s7b-add4-holdout2001-stop-errata.md`) | post-errata docs commit | `a78799be458b8e6f9cebe074dc2c518284aa03f6fd1bdaff979ed0a4e3991607` |
+| post-errata holdout log (INCOMPLETE, interrupted at seed 2571/600) | external `/tmp/s7b-logs/` | `03b7a3b0eeaba9269bac4fe221907f32fba93eaad56f034299851421ea6d889d` |
+| post-errata guards log | external `/tmp/s7b-logs/` | `49873293569149de8c4c3f89cc01b5b2b3a5de8f1783ca8d372b9c21bba6a639` |
+| prior final holdout log | external `/tmp/s7b-logs/final_holdout2001.log` | `98d027790d57a245cc093bd536464c0923ce3d53becd5f7deba30e33482afcee` |
+| prior pre-heading log | external `/tmp/s7b-logs/holdout2001_rel.log` | `2dd39c094b99361cbf2b77acb23148ef5ef06923d75c100c6c6e112783f5d6cb` |
+
+**Evidence-to-commit mapping:**
+
+| evidence | commit |
+|---|---|
+| Continuous ShotSetup heading anchor production fix, heading/seed298 fixtures, source guard | `676a252` |
+| NB1–NB3 test-only cleanups / explicit M1 opt-out guards | `a2801d1` |
+| S3C/A/L2/fixture/observation/p15/realism/JSON re-anchor | `fce3de8` |
+| Addendum-4 verification/decision/STOP/L2 records, tasks | `619a96a` |
+| Signed addendum 5 | `2a45acb` (records `b1ab15a`) |
+| Test-only re-scope of historical holdout test | `fceceee` |
+| Addendum-5 errata, verification §12, JSON `s7b.addendum5`, decision §6, tasks 6.40, MF closure | post-errata docs commit (hash in final delivery report) |
+
+**MF-1–MF-4 closure:** MF-1 closed by `fce3de8` hash update + `fceceee` post-errata guard
+PASS (`cec27881…`, prefix-identical production); MF-2 closed by JSON line 2065 L2 PASS fix,
+`s7b.addendum5` addition preserving `addendum4`, verification §12, and §10 malformed-line/
+stale-claim fixes in the post-errata docs commit; MF-3 closed by recording addendum 5/STOP/L2/
+errata hashes, preserving original STOP bytes, and this evidence-to-commit map; MF-4 closed by
+retaining the complete prior `fce3de8` production split and recording the addendum-5 minimum
+post-errata profile (18/18 guards PASS; targeted holdout rerun INCOMPLETE, interrupted at
+seed 2571/600; full default rerun available on reviewer request) in the post-errata docs commit.
+
+### 12.7 Non-claims and delivery gate
+
+All prior boundaries and non-claims remain: engine-only/no viewer; no S6/S8/S9/6.29; no
+Stage-2/mechanism/selection/terminal/non-inferiority claim; no threshold/seed/window/constant
+change; no golden/`MODEL_VERSION`/L1/benchmark change; committed locally, pushed to origin at user
+request for handoff (2026-12-15). The
+historical S4.1R Stage-2 confirmation is not rerun, 2001–2600 is not reused for selection/
+tuning, and 3201–4000 is not reused. The fallback remains **not delivered** until the post-errata holdout rerun is completed and
+a fresh independent review of the final tree (including heading-anchor commit `676a252` and
+test-only commit `fceceee`) ACCEPTs.
