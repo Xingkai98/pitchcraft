@@ -1964,7 +1964,7 @@
       "addendum_sha256": "b9d2cbf65166ae51cbca74f6270dc6c5502e56267d5915a1c2f94e64dc05bb56",
       "production_fix": "Continuous ShotSetup entry/drive→window heading anchor only; L2 seed 298 downstream keeper violation corrected without keeper/shot-gating/threshold/seed/window change",
       "reanchored_at": "2026-12-15",
-      "status": "re-anchored; final-tree verification pending (see s7b-verification.md)",
+      "status": "STOP: final-tree hard-gate failure in s4_1r_stage2_base_red_holdout_2001_2600 (predictive_accepted=0; see s7b-add4-holdout2001-stop.md); fallback not delivered",
       "coverage": {
         "phase1_gate": {
           "criterion": "proj=0 / sep_inf=0 / min>0 / rng_changes=0; one full-stream OpenPlay accepted sample plus two full-stream RestartPrep accepted samples; constructed RestartPrep compensation retained",
@@ -2063,6 +2063,49 @@
           "coverage_loss": "none for Phase-1 gate: full-stream OpenPlay (923) and two full-stream RestartPrep (1569,1996) samples found; constructed RestartPrep compensation retained; constructed OpenPlay coverage also added"
         },
         "l2_seed298": "pre-fix STOP recorded in s7b-l2-seed298-stop.md; post-fix deterministic prefix/full regressions pass; final 300-seed L2 result pending in s7b-verification.md"
+      },
+      "verification_summary": {
+        "final_code_commit": "fce3de8",
+        "lib_default": {
+          "expected": 445,
+          "passed": 444,
+          "failed": 1,
+          "ignored": 20,
+          "failed_test": "tests::s4_1r_stage2_base_red_holdout_2001_2600"
+        },
+        "holdout_2001_2600": {
+          "status": "FAILED",
+          "predictive_triggers": 3,
+          "predictive_accepted": 0,
+          "predictive_failed": 0,
+          "min_margin_m": 0.1086,
+          "min_margin_seed": 2244,
+          "base_red": [
+            2047,
+            2236
+          ],
+          "accepted_seeds": []
+        },
+        "l2_300": {
+          "status": "PASS",
+          "gk_violations": 0,
+          "bad_seeds": [],
+          "max_actual_keeper_dist_m": 13.083,
+          "max_keeper_target_dist_m": 12.554322,
+          "shots_ball_line_ge_66_4475m": 0
+        },
+        "integration_defaults": {
+          "p15": "PASS 12/0/2ignored",
+          "p16": "34/1(base)/4ignored",
+          "p17a": "23/1(base)/2ignored",
+          "p17b": "PASS 30/0/7ignored",
+          "p18": "PASS 6/0/2ignored",
+          "p124": "PASS 36/0/2ignored",
+          "realism": "7/1(golden expected)/11ignored"
+        },
+        "debug_subset": "PASS 20/0/0ignored",
+        "l1_paired_report_only": "PASS 1/0 (report-only)",
+        "notes": "see notes/s7b-verification.md, s7b-add4-holdout2001-stop.md, s7b-protocol-fallback-decision.md"
       }
     }
   }
